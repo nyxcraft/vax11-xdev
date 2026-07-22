@@ -135,7 +135,7 @@ freezesymtab()
 			hdr.a_bss += bs;
 		}
 	   assignindex:
-		if (    (sp->s_name[0] != 'L')
+		if (    (!sp->s_name || sp->s_name[0] != 'L')
 		     || (sp->s_tag != LABELID)
 		     || savelabels
 		     )			/*then, we will write it later on*/
@@ -721,7 +721,7 @@ int symwrite(symfile)
 		{
 			if (sp->s_tag >= IGNOREBOUND)
 				continue;
-			if ((sp->s_name[0] == 'L') && (sp->s_tag == LABELID) && !savelabels)
+			if (sp->s_name && (sp->s_name[0] == 'L') && (sp->s_tag == LABELID) && !savelabels)
 				continue;
 			symsout++;
 			sp->s_type = (sp->s_ptype != 0) ? sp->s_ptype : (sp->s_type & (~XFORW));
@@ -730,7 +730,7 @@ int symwrite(symfile)
 			for (i = 0; i < OLD_NLIST_SIZE; i++)
 				rec[i] = 0;
 			np = sp->s_name;			/* inline name, null-padded */
-			for (i = 0; i < OLD_NCPS && np[i]; i++)
+			for (i = 0; np && i < OLD_NCPS && np[i]; i++)
 				rec[i] = np[i];
 			rec[8]  = sp->s_type;			/* n_type  */
 			rec[9]  = sp->s_other;			/* n_other */
@@ -753,16 +753,17 @@ int symwrite(symfile)
 	{
 		if (sp->s_tag >= IGNOREBOUND)
 			continue;
-		if ((sp->s_name[0] == 'L') && (sp->s_tag == LABELID) && !savelabels)
+		if (sp->s_name && (sp->s_name[0] == 'L') && (sp->s_tag == LABELID) && !savelabels)
 			continue;
 		symsout++;
 
 #ifdef FLEXNAMES
 		name = sp->s_name;		/* save pointer */
-		if ( (sp->s_index = strlen(sp->s_name)) != 0){
+		if ( name && (sp->s_index = strlen(name)) != 0){
 			sp->s_nmx = stroff;	/* clobber pointer */
 			stroff += sp->s_index + 1;
 		} else {
+			sp->s_index = 0;	/* NULL/empty name: no string-table entry */
 			sp->s_nmx = 0;		/* clobber pointer */
 		}
 #endif
@@ -801,9 +802,9 @@ int symwrite(symfile)
 	{
 		if (sp->s_tag >= IGNOREBOUND) 
 			continue;
-		if ((sp->s_name[0] == 'L') && (sp->s_tag == LABELID) && !savelabels)
+		if (sp->s_name && (sp->s_name[0] == 'L') && (sp->s_tag == LABELID) && !savelabels)
 			continue;
-		sp->s_index = strlen(sp->s_name);
+		sp->s_index = sp->s_name ? strlen(sp->s_name) : 0;
 		if (sp->s_index)
 			bwrite(sp->s_name, sp->s_index + 1, symfile);
 	}
