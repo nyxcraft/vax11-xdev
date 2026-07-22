@@ -345,6 +345,9 @@ static int sig_g2h(int g)	/* guest (BSD) signal -> Linux host (0=none) */
 	case 8: return SIGFPE;   case 9: return SIGKILL; case 10: return SIGBUS;
 	case 11: return SIGSEGV; case 12: return SIGSYS; case 13: return SIGPIPE;
 	case 14: return SIGALRM; case 15: return SIGTERM;
+	case 16: return SIGURG;  case 17: return SIGSTOP; case 18: return SIGTSTP;
+	case 19: return SIGCONT; case 20: return SIGCHLD; case 21: return SIGTTIN;
+	case 22: return SIGTTOU; case 23: return SIGIO;   case 28: return SIGWINCH;
 	default: return 0;
 	}
 }
@@ -355,9 +358,32 @@ static int sig_h2g(int h)	/* Linux host signal -> guest (BSD) (0=not forwarded) 
 	if(h==SIGFPE)return 8;   if(h==SIGKILL)return 9; if(h==SIGBUS)return 10;
 	if(h==SIGSEGV)return 11; if(h==SIGSYS)return 12; if(h==SIGPIPE)return 13;
 	if(h==SIGALRM)return 14; if(h==SIGTERM)return 15;
+	if(h==SIGURG)return 16;  if(h==SIGSTOP)return 17; if(h==SIGTSTP)return 18;
+	if(h==SIGCONT)return 19; if(h==SIGCHLD)return 20; if(h==SIGTTIN)return 21;
+	if(h==SIGTTOU)return 22; if(h==SIGIO)return 23;   if(h==SIGWINCH)return 28;
 	return 0;
 }
 static void on_host_signal(int hs){ int g=sig_h2g(hs); if(g){ Pending[g]=1; SigRaised=1; } }
+
+/* SIG_DFL action for guest signal s: 0 = terminate, 1 = ignore, 2 = stop */
+static int sig_dfl_action(int s)
+{
+	switch(s){
+	case 16: case 19: case 20: case 23: case 28: return 1;	/* URG CONT CHLD IO WINCH */
+	case 17: case 18: case 21: case 22: return 2;		/* STOP TSTP TTIN TTOU */
+	default: return 0;
+	}
+}
+/* translate a host wait() status word to the guest's (exit<<8 | sig, or
+ * stopsig<<8 | 0177 when stopped); signal numbers mapped host->guest. */
+static int wait_status_42(int st)
+{
+	int s;
+	if(WIFEXITED(st))   return (WEXITSTATUS(st)&0xff)<<8;
+	if(WIFSIGNALED(st)){ s=sig_h2g(WTERMSIG(st)); if(!s)s=WTERMSIG(st); return s&0x7f; }
+	if(WIFSTOPPED(st)){  s=sig_h2g(WSTOPSIG(st));  if(!s)s=WSTOPSIG(st);  return ((s&0xff)<<8)|0177; }
+	return 0;
+}
 
 /* Catch the async terminal/kill/timer signals we forward to the guest.
  * Deliberately NOT the CPU-fault signals (SEGV/BUS/ILL/FPE/TRAP): catching
@@ -365,7 +391,8 @@ static void on_host_signal(int hs){ int g=sig_h2g(hs); if(g){ Pending[g]=1; SigR
  * reached from the emulated fault path instead, not from a host fault. */
 static void install_signal_handlers(void)
 {
-	int hs[] = { SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGALRM, SIGPIPE };
+	int hs[] = { SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGALRM, SIGPIPE,
+		     SIGCHLD, SIGCONT, SIGTSTP, SIGWINCH };
 	unsigned i;
 	for(i=0;i<sizeof hs/sizeof hs[0];i++) signal(hs[i], on_host_signal);
 }
@@ -376,7 +403,10 @@ static void deliver_one(int s)
 	uint32_t h=Gsig[s], arglist, scp, isp,ifp,iap,ipc,ips;
 	int k;
 	if(h==1) return;			/* SIG_IGN */
-	if(h==0){				/* SIG_DFL -> terminated by signal */
+	if(h==0){				/* SIG_DFL */
+		int a=sig_dfl_action(s);
+		if(a==1) return;					/* ignore */
+		if(a==2){ kill(getpid(),SIGSTOP); return; }		/* stop; resumes on SIGCONT */
 		fprintf(stderr, "apsim: terminated by guest signal %d (pc=0x%08x)\n", s, R[PC]);
 		exit(128+s);
 	}
@@ -583,6 +613,8 @@ static uint32_t sysarg(uint32_t argbase, int i){ return r32(argbase+4*i); }
 #define B_TIOCSETN 0x740a
 #define B_TIOCFLUSH 0x7410
 #define B_TIOCGWINSZ 0x7468	/* _IOR('t',104): 4.3+ curses window-size query */
+#define B_TIOCGPGRP 0x7477	/* _IOR('t',119): get tty foreground process group */
+#define B_TIOCSPGRP 0x7476	/* _IOW('t',118): set tty foreground process group */
 static int guest_flags_of(int fd)
 {
 	struct termios t; int fl=SG_ECHO|SG_CRMOD;
@@ -617,6 +649,8 @@ static int do_tty(int fd, uint32_t request, uint32_t argp)
 		wb(argp+0,13); wb(argp+1,13);		/* ispeed/ospeed = B9600 */
 		wb(argp+2,0177); wb(argp+3,025);	/* erase=DEL, kill=^U */
 		w16(argp+4, fl); return 0; }
+	case B_TIOCGPGRP: { int pg=tcgetpgrp(fd); if(pg<0) return errno; w32(argp,(uint32_t)pg); return 0; }
+	case B_TIOCSPGRP: { if(tcsetpgrp(fd,(pid_t)r32(argp))<0) return errno; return 0; }
 	case B_TIOCSETP: case B_TIOCSETN:
 		if(guest_flags_of(fd)<0) return ENOTTY;
 		apply_guest_flags(fd, r16(argp+4)); return 0;
@@ -890,7 +924,11 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		break; }
 	case 29:	/* pause */
 		pause(); e=EINTR; break;
-	case 39:	/* setpgrp */ rv=0; break;
+	case 39:	/* setpgrp (old 4.1, no-op) */ rv=0; break;
+	case 81:	/* getpgrp(pid) -> pgrp */
+		rv=getpgid((pid_t)sysarg(argbase,0)); if(rv<0)e=errno; break;
+	case 82:	/* setpgrp(pid, pgrp) */
+		rv=setpgid((pid_t)sysarg(argbase,0),(pid_t)sysarg(argbase,1)); if(rv<0)e=errno; break;
 	case 2: case 66: {	/* fork / vfork(66) -- real host fork; r1 flags parent(0)/child(1) */
 		pid_t pid=fork();
 		if(pid<0){ syscall_ret(0,0,errno); if(TraceSys)fprintf(stderr," -> err\n"); return; }
@@ -899,15 +937,23 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		CC_C=0;
 		if(TraceSys) fprintf(stderr," -> fork %s\n", pid==0?"child":"parent");
 		return; }
-	case 7: case 84: {	/* wait(&status); 84 = 4.2BSD SYS_wait */
-		int st; pid_t pid=wait(&st);
+	case 7: {	/* old (4.1) wait(&status) -- blocking, any child */
+		int st; pid_t pid=waitpid(-1,&st,0);
 		if(pid<0){ e=errno; break; }
-		/* translate host status to 4.1 (exitcode<<8 | signal) */
-		{ int gs = WIFEXITED(st) ? (WEXITSTATUS(st)<<8)
-			 : WIFSIGNALED(st) ? (WTERMSIG(st)&0x7f) : 0;
-		  R[0]=pid; R[1]=gs; CC_C=0;
-		  if(TraceSys) fprintf(stderr," -> pid %d st %x\n", pid, gs);
-		  return; } }
+		R[0]=pid; R[1]=wait_status_42(st); CC_C=0;
+		if(TraceSys) fprintf(stderr," -> pid %d st %x\n", pid, R[1]);
+		return; }
+	case 84: {	/* wait(&status) / wait3(&status, options, &rusage).  The 4.2/4.3
+			 * kernel distinguishes wait3 by all condition codes set on entry
+			 * (libc's `bispsw $0xf`): then options are in r0, &rusage in r1. */
+		int st, opts=0; uint32_t rup=0; pid_t pid;
+		if(CC_N&&CC_Z&&CC_V&&CC_C){ opts=(int)R[0] & (WNOHANG|WUNTRACED); rup=R[1]; }
+		pid=waitpid(-1,&st,opts);
+		if(pid<0){ e=errno; break; }
+		if(rup){ char z[72]; memset(z,0,sizeof z); guest_write(rup,z,sizeof z); }	/* rusage: zeroed */
+		R[0]=pid; R[1]=(pid==0)?0:wait_status_42(st); CC_C=0;	/* WNOHANG: pid 0 = none ready */
+		if(TraceSys) fprintf(stderr," -> pid %d st %x\n", pid, R[1]);
+		return; }
 	case 42: {	/* pipe -> r0=readfd, r1=writefd */
 		int fds[2];
 		if(pipe(fds)<0){ e=errno; break; }

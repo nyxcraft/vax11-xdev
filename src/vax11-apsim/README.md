@@ -52,7 +52,10 @@ truncate/ftruncate/mkdir/rmdir/mknod/rename), **directory reading** (`read()`
 on a directory fd, snapshot at `open()` into the guest's on-disk format --
 V7/4.1 16-byte records by default, 4.2 `struct direct` blocks with
 `APSIM_DIRFMT=4.2`), **process creation via real host
-fork — fork/execve/wait/pipe**, ids, time/gettimeofday, interval timers
+fork — fork/execve/wait/wait3/pipe**, **job control** (process groups via
+`getpgrp`/`setpgrp`, tty foreground group via `TIOCGPGRP`/`TIOCSPGRP`, async
+`SIGCHLD`, and the stop/continue signals with correct default actions), ids,
+time/gettimeofday, interval timers
 (`alarm`/`setitimer`/`getitimer`, ITIMER_REAL), `getrusage`, `sbrk`,
 **signal delivery** (both
 4.1 one-shot `ssig` and the 4.2 reliable `sigvec`/`sigblock`/`sigsetmask`/
@@ -105,8 +108,10 @@ tape; apsim corrects the stride in its own private copy of the table
   memory is a uniform sparse space that never faults (unmapped reads are 0,
   writes allocate).
 
-Still to do: networking (`socket` &c. absent) and job control (process groups /
-SIGTSTP-SIGCONT / async SIGCHLD).
+Still to do: networking (`socket` &c. absent).  Job control is present at the
+primitive level (process groups, tty foreground group, async SIGCHLD, stop/
+continue signals); interactive `csh` `^Z`/bg/fg end-to-end is not verified for
+lack of a controlling-tty test harness.
 
 ## Provenance / license
 

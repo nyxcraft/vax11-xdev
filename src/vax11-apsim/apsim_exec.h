@@ -611,6 +611,14 @@ static void exec(void)
 			cvtlp(v, dl, ops[5].addr); break; }
 
 		/* ---- misc used by libc ---- */
+		case 0xb8: {	/* bispsw src.rw -- OR into the PSW; we model the CC bits
+				 * (0..3); the trap-enable bits (4..7) are accepted but not
+				 * modeled.  libc's wait3 uses `bispsw $0xf` as its marker. */
+			int v=ops[0].val&0xffff;
+			if(v&1)CC_C=1; if(v&2)CC_V=1; if(v&4)CC_Z=1; if(v&8)CC_N=1; break; }
+		case 0xb9: {	/* bicpsw src.rw -- clear PSW bits (AND ~) */
+			int v=ops[0].val&0xffff;
+			if(v&1)CC_C=0; if(v&2)CC_V=0; if(v&4)CC_Z=0; if(v&8)CC_N=0; break; }
 		case 0xdc: {	/* movpsl -- rarely; give a plausible PSL */
 			uint32_t psl=(CC_N<<3)|(CC_Z<<2)|(CC_V<<1)|CC_C;
 			store_opnd(&ops[0],TYPL,psl); break; }
