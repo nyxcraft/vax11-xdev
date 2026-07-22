@@ -57,10 +57,14 @@ static void exec(void)
 		} else if(op==0xff){	/* ESCF: bugw (FF FE) / bugl (FF FD) */
 			op = 0x200 | rb(R[PC]++);
 		} else if(op==0xfe){
+			if(raise_fault(4)){ R[PC]=opc_pc; continue; }	/* -> SIGILL */
 			die("escape opcode 0x%02x unimplemented (pc=0x%08x)", op, opc_pc);
 		}
 		od = &Optab[op];
-		if(!od->seen) die("unknown opcode 0x%03x (pc=0x%08x)", op, opc_pc);
+		if(!od->seen){
+			if(raise_fault(4)){ R[PC]=opc_pc; continue; }	/* -> SIGILL */
+			die("unknown opcode 0x%03x (pc=0x%08x)", op, opc_pc);
+		}
 		na = od->nargs;
 
 		if(Trace){
@@ -78,14 +82,17 @@ static void exec(void)
 		switch(op){
 		/* ---- no-ops / control ---- */
 		case 0x01: break;			/* nop */
-		case 0x00: die("halt (pc=0x%08x)", opc_pc);	/* halt: user mode = illegal, treat as stop */
+		case 0x00:	/* halt: privileged in user mode -> reserved-instruction fault */
+			if(raise_fault(4)){ R[PC]=opc_pc; break; }	/* -> SIGILL */
+			die("halt (pc=0x%08x)", opc_pc);
 		case 0x2fd:	/* bugl (FF FD) -- always a reserved-instruction fault */
 		case 0x2fe:	/* bugw (FF FE) -- always a reserved-instruction fault */
+			if(raise_fault(4)){ R[PC]=opc_pc; break; }	/* -> SIGILL */
 			die("bugcheck (reserved instruction fault) 0x%03x (pc=0x%08x)", op, opc_pc);
-		case 0x03:	/* bpt -- breakpoint fault.  With no debugger attached and
-				 * no SIGTRAP handler a user process is killed by SIGTRAP;
-				 * apsim stops here.  (Routing it to a guest handler awaits
-				 * apsim signal-delivery support -- the known remaining gap.) */
+		case 0x03:	/* bpt -- breakpoint trap; deliver SIGTRAP to a guest handler
+				 * (adb/sdb breakpoints), else stop.  Trap semantics: R[PC]
+				 * already points past the bpt, so resume there. */
+			if(raise_fault(5)) break;			/* -> SIGTRAP */
 			die("breakpoint trap (SIGTRAP), no handler, at pc=0x%08x", opc_pc);
 		/* Privileged / system-context instructions.  In the user mode apsim
 		 * models these take a fault (reserved-to-privileged, or they need
@@ -100,11 +107,13 @@ static void exec(void)
 		case 0xda:	/* mtpr   -- move to processor register */
 		case 0xdb:	/* mfpr   -- move from processor register */
 		case 0xfc:	/* xfc    -- extended function call (implementation-reserved) */
+			if(raise_fault(4)){ R[PC]=opc_pc; break; }	/* -> SIGILL */
 			die("privileged/system instruction '%s' faults in user mode (pc=0x%08x)",
 			    od->name, opc_pc);
 		case 0xbd:	/* chme -- change mode to executive */
 		case 0xbe:	/* chms -- change mode to supervisor */
 		case 0xbf:	/* chmu -- change mode to user */
+			if(raise_fault(4)){ R[PC]=opc_pc; break; }	/* -> SIGILL */
 			die("change-mode '%s' unsupported: apsim models only chmk (user<->kernel syscalls) (pc=0x%08x)",
 			    od->name, opc_pc);
 
@@ -222,11 +231,11 @@ static void exec(void)
 			store_opnd(&ops[2],type,(uint32_t)r); setNZ(sext((uint32_t)r,type)); CC_V=(sext64((uint32_t)r,type)!=r);CC_C=0; break; }
 		case 0x86: case 0xa6: case 0xc6: {	/* divb2/divw2/divl2 */
 			int32_t a=sext(ops[1].val,type), b=sext(ops[0].val,type);
-			if(b==0){ CC_V=1; break; } int32_t r=a/b;
+			if(b==0){ if(raise_fault(8)) break; CC_V=1; break; } int32_t r=a/b;	/* div0 -> SIGFPE / V */
 			store_opnd(&ops[1],type,(uint32_t)r); setNZ(sext((uint32_t)r,type)); CC_V=0;CC_C=0; break; }
 		case 0x87: case 0xa7: case 0xc7: {	/* divb3/divw3/divl3 */
 			int32_t a=sext(ops[1].val,type), b=sext(ops[0].val,type);
-			if(b==0){ CC_V=1; break; } int32_t r=a/b;
+			if(b==0){ if(raise_fault(8)) break; CC_V=1; break; } int32_t r=a/b;	/* div0 -> SIGFPE / V */
 			store_opnd(&ops[2],type,(uint32_t)r); setNZ(sext((uint32_t)r,type)); CC_V=0;CC_C=0; break; }
 
 		/* ---- BIT logic ---- */
@@ -277,7 +286,8 @@ static void exec(void)
 		case 0x7b: {	/* ediv  divr.rl, divd.rq, quo.wl, rem.wl */
 			int64_t dvd=((int64_t)ops[1].val2<<32)|ops[1].val;
 			int32_t dvr=(int32_t)ops[0].val;
-			if(dvr==0){ CC_V=1; store_opnd(&ops[2],TYPL,0); store_opnd(&ops[3],TYPL,(uint32_t)dvd); break; }
+			if(dvr==0){ if(raise_fault(8)) break;		/* div0 -> SIGFPE */
+				CC_V=1; store_opnd(&ops[2],TYPL,0); store_opnd(&ops[3],TYPL,(uint32_t)dvd); break; }
 			{ int64_t q=dvd/dvr, r=dvd%dvr;
 			  CC_V=(q<-2147483648LL||q>2147483647LL);
 			  store_opnd(&ops[2],TYPL,(uint32_t)q); store_opnd(&ops[3],TYPL,(uint32_t)r);
@@ -548,7 +558,7 @@ static void exec(void)
 			cvtlp(packed_to_i64(ops[1].addr,ops[0].val&0xffff)*packed_to_i64(ops[3].addr,ops[2].val&0xffff), ops[4].val&0xffff, ops[5].addr); break; }
 		case 0x27: {	/* divp  l1,src1,l2,src2,l3,dst (dst = src2/src1) */
 			int64_t d=packed_to_i64(ops[1].addr,ops[0].val&0xffff);
-			if(d==0){ CC_V=1; break; }
+			if(d==0){ if(raise_fault(8)) break; CC_V=1; break; }	/* div0 -> SIGFPE / V */
 			cvtlp(packed_to_i64(ops[3].addr,ops[2].val&0xffff)/d, ops[4].val&0xffff, ops[5].addr); break; }
 		case 0x35: {	/* cmpp3  len,src1,src2 */
 			int len=ops[0].val&0xffff; int64_t a=packed_to_i64(ops[1].addr,len), b2=packed_to_i64(ops[2].addr,len);
@@ -608,6 +618,7 @@ static void exec(void)
 		default:
 			/* floating-point ops routed to fp_op if recognized there */
 			if(fp_dispatch(op, ops, type)) break;
+			if(raise_fault(4)){ R[PC]=opc_pc; break; }	/* -> SIGILL (else gap stays visible) */
 			die("unimplemented opcode 0x%02x %s (pc=0x%08x)", op, od->name, opc_pc);
 		}
 	}

@@ -443,6 +443,20 @@ static void do_sigreturn(uint32_t scp)
 	SigRaised=1;				/* a signal blocked during the handler may now deliver */
 }
 
+/* Route an emulated CPU fault/trap to a guest handler.  Returns 1 if a handler
+ * is installed (and the signal is not blocked) -- the caller aborts the current
+ * instruction and the main loop delivers the signal (SIGILL/SIGTRAP/SIGFPE).
+ * Returns 0 otherwise, so the caller reports the fault and halts and genuine
+ * emulation gaps (unimplemented opcodes) stay visible. */
+static int raise_fault(int s)
+{
+	if(s>0 && s<32 && Gsig[s]>1 && !(Gsigmask & sigbit(s))){
+		Pending[s]=1; SigRaised=1;
+		return 1;
+	}
+	return 0;
+}
+
 /* map a guest path to a host path under Root (static rotating buffers) */
 static char *hostpath(uint32_t gva)
 {

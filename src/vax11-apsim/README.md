@@ -89,8 +89,14 @@ tape; apsim corrects the stride in its own private copy of the table
   `sv_mask` are blocked while it runs, a real `struct sigcontext` is passed as
   `scp`, and `sigreturn(2)` (or a plain `ret`) restores it (honoring handler
   edits to `sc_pc`/`sc_sp`/`sc_mask`).  `SIG_DFL` terminates the guest.
-  Still to do: CPU-fault → guest-signal routing (SIGILL/SIGSEGV/SIGFPE to a
-  guest handler), sigaltstack, and job control.
+- **CPU-fault routing**: emulated faults reach a guest handler if one is
+  installed (else the fault is reported and apsim halts, so unimplemented
+  opcodes stay visible).  `bpt` -> SIGTRAP; reserved/privileged/illegal
+  instructions, user-mode `halt`, and unimplemented opcodes -> SIGILL;
+  integer/packed divide-by-zero -> SIGFPE.  There is no SIGSEGV path: guest
+  memory is a uniform sparse space that never faults (unmapped reads are 0,
+  writes allocate).
+  Still to do: sigaltstack and job control.
 
 ## Provenance / license
 
