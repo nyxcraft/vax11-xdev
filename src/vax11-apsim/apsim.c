@@ -474,6 +474,15 @@ static char *hostpath(uint32_t gva)
 	return b;
 }
 
+/* read a guest C string verbatim (no root mapping); rotating buffers */
+static char *gstr(uint32_t gva)
+{
+	static char bufs[2][1024]; static int gi;
+	char *b=bufs[gi^=1]; int i=0;
+	while(i<1023){ char c=rb(gva++); b[i++]=c; if(!c) break; }
+	b[i]=0; return b;
+}
+
 static void syscall_ret(uint32_t v1, uint32_t v2, int err)
 {
 	if(err){ CC_C=1; R[0]=err; }
@@ -841,7 +850,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		uint32_t old=Gsigmask; Gsigmask = sysarg(argbase,0); rv=old;
 		SigRaised=1;			/* unblocking may make a pending signal deliverable */
 		break; }
-	case 139: {	/* sigreturn(scp): restore the context saved at delivery */
+	case 103: {	/* sigreturn(scp): restore the context saved at delivery */
 		uint32_t scp=sysarg(argbase,0);
 		if(SigDepth<=0){ e=EINVAL; break; }
 		do_sigreturn(scp);		/* context fully replaced -- no syscall_ret */
@@ -863,6 +872,57 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 62: {	/* fstat(fd, buf) */
 		struct stat st;
 		if(fstat(sysarg(argbase,0),&st)<0) e=errno; else put_guest_stat42(sysarg(argbase,1),&st); break; }
+	/* ---- 4.2BSD filesystem / process syscalls (host passthrough) ---- */
+	case 14:	/* mknod(path, mode, dev) */
+		if(mknod(hostpath(sysarg(argbase,0)), sysarg(argbase,1), sysarg(argbase,2))<0) e=errno; break;
+	case 57:	/* symlink(target, linkpath) -- target stored verbatim, link created under root */
+		if(symlink(gstr(sysarg(argbase,0)), hostpath(sysarg(argbase,1)))<0) e=errno; break;
+	case 58: {	/* readlink(path, buf, bufsiz) -> byte count */
+		char tmp[1024]; uint32_t bs=sysarg(argbase,2);
+		int n=readlink(hostpath(sysarg(argbase,0)), tmp, sizeof tmp);
+		if(n<0){ e=errno; break; }
+		if((uint32_t)n>bs) n=bs;
+		guest_write(sysarg(argbase,1), tmp, n); rv=n; break; }
+	case 129:	/* truncate(path, length) */
+		if(truncate(hostpath(sysarg(argbase,0)), (off_t)(int32_t)sysarg(argbase,1))<0) e=errno; break;
+	case 130:	/* ftruncate(fd, length) */
+		if(ftruncate(sysarg(argbase,0), (off_t)(int32_t)sysarg(argbase,1))<0) e=errno; break;
+	case 136:	/* mkdir(path, mode) */
+		if(mkdir(hostpath(sysarg(argbase,0)), sysarg(argbase,1)&07777)<0) e=errno; break;
+	case 137:	/* rmdir(path) */
+		if(rmdir(hostpath(sysarg(argbase,0)))<0) e=errno; break;
+	case 120: {	/* readv(fd, iov, iovcnt) -- mirror of writev */
+		uint32_t fd=sysarg(argbase,0), iovp=sysarg(argbase,1), n=sysarg(argbase,2), i;
+		long tot=0;
+		for(i=0;i<n;i++){
+			uint32_t base=r32(iovp+i*8), len=r32(iovp+i*8+4);
+			if(len){ char *t=malloc(len); long rd=read(fd,t,len);
+				if(rd<0){ free(t); if(tot==0)e=errno; break; }
+				guest_write(base,t,rd); free(t);
+				tot+=rd; if(rd<(long)len) break; }
+		}
+		rv=tot; break; }
+	case 117: {	/* getrusage(who, rusage) -- zero-filled 72-byte 4.2 struct */
+		uint32_t rp=sysarg(argbase,1); char z[72];
+		memset(z,0,sizeof z); if(rp) guest_write(rp,z,sizeof z); rv=0; break; }
+	case 83: {	/* setitimer(which, newval, oldval) -- ITIMER_REAL via host */
+		int which=sysarg(argbase,0); uint32_t np=sysarg(argbase,1), op=sysarg(argbase,2);
+		struct itimerval nv, ov;
+		if(which!=ITIMER_REAL){ rv=0; break; }		/* VIRTUAL/PROF: accept as no-op */
+		memset(&nv,0,sizeof nv);
+		if(np){ nv.it_interval.tv_sec=(int32_t)r32(np+0); nv.it_interval.tv_usec=(int32_t)r32(np+4);
+			nv.it_value.tv_sec=(int32_t)r32(np+8);  nv.it_value.tv_usec=(int32_t)r32(np+12); }
+		if(setitimer(ITIMER_REAL,&nv,&ov)<0){ e=errno; break; }
+		if(op){ w32(op+0,ov.it_interval.tv_sec); w32(op+4,ov.it_interval.tv_usec);
+			w32(op+8,ov.it_value.tv_sec);  w32(op+12,ov.it_value.tv_usec); }
+		rv=0; break; }
+	case 86: {	/* getitimer(which, val) */
+		int which=sysarg(argbase,0); uint32_t vp=sysarg(argbase,1); struct itimerval ov;
+		if(which!=ITIMER_REAL){ if(vp){ int k; for(k=0;k<16;k+=4) w32(vp+k,0); } rv=0; break; }
+		if(getitimer(ITIMER_REAL,&ov)<0){ e=errno; break; }
+		if(vp){ w32(vp+0,ov.it_interval.tv_sec); w32(vp+4,ov.it_interval.tv_usec);
+			w32(vp+8,ov.it_value.tv_sec);  w32(vp+12,ov.it_value.tv_usec); }
+		rv=0; break; }
 	default:
 		fprintf(stderr, "apsim: syscall %u unimplemented -> EINVAL (pc=0x%08x)\n", code, R[PC]);
 		e=EINVAL; break;		/* real kernel fails unused/unknown numbers */

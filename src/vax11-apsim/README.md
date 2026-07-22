@@ -45,9 +45,12 @@ decimal (`cvtlp`/`cvtpl`/`movp`/`addp4`/`ashp`/`editpc`).
 **FP**: F/D format conversion to/from host double, the arithmetic/compare/
 convert/`poly`/`emod` ops.
 
-**Syscalls**: files (open/close/read/write/creat/lseek/unlink/link/access/
-chmod/stat/fstat/dup/dup2/chdir/umask), **process creation via real host
-fork — fork/execve/wait/pipe**, ids, time, `sbrk`, **signal delivery** (both
+**Syscalls**: files (open/close/read/write/readv/writev/creat/lseek/unlink/
+link/symlink/readlink/access/chmod/stat/lstat/fstat/dup/dup2/chdir/umask/
+truncate/ftruncate/mkdir/rmdir/mknod/rename), **process creation via real host
+fork — fork/execve/wait/pipe**, ids, time/gettimeofday, interval timers
+(`alarm`/`setitimer`/`getitimer`, ITIMER_REAL), `getrusage`, `sbrk`,
+**signal delivery** (both
 4.1 one-shot `ssig` and the 4.2 reliable `sigvec`/`sigblock`/`sigsetmask`/
 `sigreturn` API — handlers run on the guest stack via the CPU call convention,
 with a real `struct sigcontext` passed as `scp`, per-signal masking, and the
@@ -96,7 +99,11 @@ tape; apsim corrects the stride in its own private copy of the table
   integer/packed divide-by-zero -> SIGFPE.  There is no SIGSEGV path: guest
   memory is a uniform sparse space that never faults (unmapped reads are 0,
   writes allocate).
-  Still to do: sigaltstack and job control.
+
+Still to do: reading directories (4.2 `read()` on a directory fd returns raw
+`struct direct` blocks, which Linux refuses -- needs synthesizing the entries
+from host `readdir`), networking (`socket` &c. absent), job control
+(process groups / SIGTSTP-SIGCONT / async SIGCHLD), and `sigaltstack`.
 
 ## Provenance / license
 
