@@ -95,7 +95,8 @@ tape; apsim corrects the stride in its own private copy of the table
   pc); 4.2 `sigvec` is reliable — handler stays installed, the signal plus
   `sv_mask` are blocked while it runs, a real `struct sigcontext` is passed as
   `scp`, and `sigreturn(2)` (or a plain `ret`) restores it (honoring handler
-  edits to `sc_pc`/`sc_sp`/`sc_mask`).  `SIG_DFL` terminates the guest.
+  edits to `sc_pc`/`sc_sp`/`sc_mask`).  `SIG_DFL` terminates the guest.  A
+  handler installed with `SV_ONSTACK` runs on the `sigstack(2)` signal stack.
 - **CPU-fault routing**: emulated faults reach a guest handler if one is
   installed (else the fault is reported and apsim halts, so unimplemented
   opcodes stay visible).  `bpt` -> SIGTRAP; reserved/privileged/illegal
@@ -104,8 +105,8 @@ tape; apsim corrects the stride in its own private copy of the table
   memory is a uniform sparse space that never faults (unmapped reads are 0,
   writes allocate).
 
-Still to do: networking (`socket` &c. absent), job control (process groups /
-SIGTSTP-SIGCONT / async SIGCHLD), and `sigaltstack`.
+Still to do: networking (`socket` &c. absent) and job control (process groups /
+SIGTSTP-SIGCONT / async SIGCHLD).
 
 ## Provenance / license
 

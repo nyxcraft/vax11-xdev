@@ -320,7 +320,9 @@ static int Guid=1, Ggid=1;		/* guest credentials (APSIM_UID/GID) */
 static int Gsig_reliable[32];		/* 1 = installed via sigvec (4.2 reliable) */
 static uint32_t Gsig_mask[32];		/* sv_mask: extra signals blocked in the handler */
 static uint32_t Gsigmask;		/* current process blocked-signal mask */
-static int Gonstack;			/* sigstack onstack flag (alt stack unsupported) */
+static int Gonstack;			/* nonzero while running on the signal stack */
+static uint32_t AltSp;			/* signal stack pointer (sigstack ss_sp), 0 = none */
+static int Gsig_onstack[32];		/* per-signal SV_ONSTACK: run this handler on AltSp */
 static volatile sig_atomic_t Pending[32];	/* per-signal pending flags (set by catcher) */
 static volatile sig_atomic_t SigRaised;		/* cheap "something may be deliverable" gate */
 #define SIG_MAXNEST 16
@@ -385,9 +387,11 @@ static void deliver_one(int s)
 	SigSave[SigDepth].v=CC_V; SigSave[SigDepth].c=CC_C;
 	SigSave[SigDepth].oldmask=Gsigmask;
 	if(Gsig_reliable[s]){			/* 4.2: block sig+sv_mask, build sigcontext */
+		int was_onstack=Gonstack;
 		Gsigmask |= sigbit(s) | Gsig_mask[s];
+		if(Gsig_onstack[s] && AltSp && !Gonstack){ R[SP]=AltSp; Gonstack=1; }	/* run on the signal stack */
 		R[SP]-=28; scp=R[SP];		/* struct sigcontext: 7 longs */
-		w32(scp+0,(uint32_t)Gonstack); w32(scp+4,SigSave[SigDepth].oldmask);
+		w32(scp+0,(uint32_t)was_onstack); w32(scp+4,SigSave[SigDepth].oldmask);
 		w32(scp+8,isp); w32(scp+12,ifp); w32(scp+16,iap);
 		w32(scp+20,ipc); w32(scp+24,ips);
 		SigSave[SigDepth].scp=scp;
@@ -926,8 +930,9 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 108: {	/* sigvec(sig, vec, ovec): struct sigvec{sv_handler,sv_mask,sv_onstack} */
 		int sig=sysarg(argbase,0); uint32_t vec=sysarg(argbase,1), ovec=sysarg(argbase,2);
 		if(sig<1 || sig>=32){ e=EINVAL; break; }
-		if(ovec){ w32(ovec+0, Gsig[sig]); w32(ovec+4, Gsig_mask[sig]); w32(ovec+8, 0); }
-		if(vec){ Gsig[sig]=r32(vec+0); Gsig_mask[sig]=r32(vec+4); Gsig_reliable[sig]=1; }
+		if(ovec){ w32(ovec+0, Gsig[sig]); w32(ovec+4, Gsig_mask[sig]); w32(ovec+8, Gsig_onstack[sig]?1:0); }
+		if(vec){ Gsig[sig]=r32(vec+0); Gsig_mask[sig]=r32(vec+4); Gsig_reliable[sig]=1;
+			Gsig_onstack[sig] = (r32(vec+8) & 0x0001); }	/* SV_ONSTACK */
 		rv=0; break; }
 	case 109: {	/* sigblock(mask) -> old mask */
 		uint32_t old=Gsigmask; Gsigmask |= sysarg(argbase,0); rv=old; break; }
@@ -944,9 +949,11 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 111: {	/* sigpause(mask): unblock per mask and wait for a signal */
 		uint32_t old=Gsigmask; Gsigmask=sysarg(argbase,0);
 		pause(); Gsigmask=old; SigRaised=1; e=EINTR; break; }
-	case 112: {	/* sigstack(ss, oss) */
-		uint32_t oss=sysarg(argbase,1);
-		if(oss){ w32(oss+0,0); w32(oss+4,0); } rv=0; break; }
+	case 112: {	/* sigstack(ss, oss): struct sigstack{ char *ss_sp; int ss_onstack } */
+		uint32_t ss=sysarg(argbase,0), oss=sysarg(argbase,1);
+		if(oss){ w32(oss+0, AltSp); w32(oss+4, Gonstack?1:0); }
+		if(ss){ AltSp = r32(ss+0); }		/* new signal stack pointer */
+		rv=0; break; }
 	/* ---- 4.2BSD stat family (new 64-byte struct stat) ---- */
 	case 38: {	/* stat(path, buf) */
 		struct stat st; char *p=hostpath(sysarg(argbase,0));
