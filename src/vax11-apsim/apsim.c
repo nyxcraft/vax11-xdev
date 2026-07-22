@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <dirent.h>
 #include <errno.h>
 #include <time.h>
 #include <sys/stat.h>
@@ -483,6 +484,78 @@ static char *gstr(uint32_t gva)
 	b[i]=0; return b;
 }
 
+/* ---- directory reading -------------------------------------------------- *
+ * Unix reads directories with read() on the directory fd -- but Linux refuses
+ * read() on a directory, so at open() we snapshot the guest-visible directory
+ * into the guest's on-disk format and serve read()/lseek() from it.  Two eras:
+ *   V7/4.1 (default): fixed 16-byte records {u_short d_ino; char d_name[14]};
+ *     a zero d_ino marks a free slot; names <=14, null-padded.
+ *   4.2+ (APSIM_DIRFMT=4.2): variable `struct direct` {u_long d_ino; u_short
+ *     d_reclen; u_short d_namlen; char d_name[]} in DIRBLKSIZ (512) blocks,
+ *     entries never crossing a block (last entry's d_reclen fills to the end). */
+#define DIRBLKSIZ 512
+static int Dir42;			/* 0 = V7/4.1 16-byte, 1 = 4.2 struct direct */
+static struct dirsnap { int fd; unsigned char *buf; long len, off; } Dirs[64];
+
+static struct dirsnap *dir_find(int fd)
+{
+	int i; for(i=0;i<64;i++) if(Dirs[i].buf && Dirs[i].fd==fd) return &Dirs[i];
+	return 0;
+}
+static unsigned char *dir_build(const char *hp, long *plen)
+{
+	DIR *d=opendir(hp); struct dirent *de;
+	unsigned char *buf=0; long cap=0, len=0, blk=0, last=-1;
+	if(!d) return 0;
+	while((de=readdir(d))){
+		int nl=(int)strlen(de->d_name);
+		unsigned long ino=(unsigned long)de->d_ino;
+		if(!Dir42){			/* V7/4.1: fixed 16-byte record */
+			if(nl>14) continue;			/* old FS: names <= 14 */
+			if((uint16_t)ino==0) ino=1;		/* 0 would read as a free slot */
+			if(len+16>cap){ cap=len+16*64; buf=realloc(buf,cap); memset(buf+len,0,cap-len); }
+			buf[len+0]=ino; buf[len+1]=ino>>8;
+			memcpy(buf+len+2, de->d_name, nl);	/* null-padded within 14 */
+			len+=16;
+		} else {			/* 4.2: variable struct direct in 512-byte blocks */
+			int rl=8+((nl+1+3)&~3);
+			if((uint32_t)ino==0) ino=1;
+			if(rl>DIRBLKSIZ) continue;
+			if(len-blk+rl > DIRBLKSIZ){		/* close the current block */
+				if(last>=0){ long pad=blk+DIRBLKSIZ-last; buf[last+4]=pad; buf[last+5]=pad>>8; }
+				len=blk+DIRBLKSIZ; blk=len;
+			}
+			if(len+rl>cap){ long nc=len+rl+DIRBLKSIZ; buf=realloc(buf,nc); memset(buf+cap,0,nc-cap); cap=nc; }
+			buf[len+0]=ino; buf[len+1]=ino>>8; buf[len+2]=ino>>16; buf[len+3]=ino>>24;
+			buf[len+4]=rl; buf[len+5]=rl>>8; buf[len+6]=nl; buf[len+7]=nl>>8;
+			memcpy(buf+len+8, de->d_name, nl);	/* tail already zeroed */
+			last=len; len+=rl;
+		}
+	}
+	closedir(d);
+	if(Dir42 && len>blk){		/* extend the last entry to the block boundary */
+		if(last>=0){ long pad=blk+DIRBLKSIZ-last; buf[last+4]=pad; buf[last+5]=pad>>8; }
+		len=blk+DIRBLKSIZ;
+	}
+	if(len==0){ long z=Dir42?DIRBLKSIZ:16; buf=realloc(buf,z); memset(buf,0,z); len=z; }
+	*plen=len; return buf;
+}
+static void dir_open(int fd, const char *hp)
+{
+	int i;
+	if(dir_find(fd)) return;
+	for(i=0;i<64;i++) if(!Dirs[i].buf){
+		long len; unsigned char *b=dir_build(hp,&len);
+		if(!b) return;
+		Dirs[i].fd=fd; Dirs[i].buf=b; Dirs[i].len=len; Dirs[i].off=0; return;
+	}
+}
+static void dir_close(int fd)
+{
+	struct dirsnap *s=dir_find(fd);
+	if(s){ free(s->buf); s->buf=0; s->fd=-1; s->len=s->off=0; }
+}
+
 static void syscall_ret(uint32_t v1, uint32_t v2, int err)
 {
 	if(err){ CC_C=1; R[0]=err; }
@@ -654,7 +727,11 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		rv=write(fd,tmp,n); if(rv<0)e=errno; free(tmp); break; }
 	case 3: {	/* read(fd,buf,n) */
 		uint32_t fd=sysarg(argbase,0), buf=sysarg(argbase,1), n=sysarg(argbase,2);
-		char *tmp; if(n>16*1024*1024) n=16*1024*1024;
+		char *tmp; struct dirsnap *ds=dir_find(fd);
+		if(ds){	/* directory: serve struct-direct blocks from the snapshot */
+			long avail=ds->len-ds->off; if((long)n>avail) n=avail; if((long)n<0) n=0;
+			guest_write(buf, ds->buf+ds->off, n); ds->off+=n; rv=n; break; }
+		if(n>16*1024*1024) n=16*1024*1024;
 		tmp=malloc(n?n:1); if(!tmp){ e=ENOMEM; break; }
 		rv=read(fd,tmp,n);
 		if(Dbg) fprintf(stderr,"[read fd=%u n=%u -> %ld]\n",fd,n,rv);
@@ -670,14 +747,22 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		if(fl&02000) hf|=O_TRUNC;	/* FTRUNC  */
 		if(fl&04000) hf|=O_EXCL;	/* FEXCL   */
 		rv=open(p,hf,sysarg(argbase,2)&0777); if(rv<0)e=errno;
+		else { struct stat st;			/* snapshot directories for read() */
+			if(fstat(rv,&st)==0 && S_ISDIR(st.st_mode)) dir_open((int)rv,p); }
 		if(TraceSys||Dbg) fprintf(stderr,"{open %s = %ld}\n", p, rv);
 		break; }
 	case 6:	/* close */
+		dir_close((int)sysarg(argbase,0));
 		rv=close(sysarg(argbase,0)); if(rv<0)e=errno; break;
 	case 8: {	/* creat(path,mode) */
 		char *p=hostpath(sysarg(argbase,0));
 		rv=open(p,O_WRONLY|O_CREAT|O_TRUNC,sysarg(argbase,1)&0777); if(rv<0)e=errno; break; }
 	case 19: {	/* lseek(fd,off,whence) */
+		struct dirsnap *ds=dir_find((int)sysarg(argbase,0));
+		if(ds){	/* directory snapshot: seekdir/telldir/rewinddir use byte offsets */
+			int32_t o=(int32_t)sysarg(argbase,1); int wh=sysarg(argbase,2);
+			long no = wh==0?o : wh==1?ds->off+o : ds->len+o;
+			if(no<0)no=0; if(no>ds->len)no=ds->len; ds->off=no; rv=no; break; }
 		rv=lseek(sysarg(argbase,0),(int32_t)sysarg(argbase,1),sysarg(argbase,2));
 		if(rv<0)e=errno; break; }
 	case 20:	/* getpid */
@@ -1580,6 +1665,8 @@ int main(int argc, char **argv)
 	{ char *w=getenv("APSIM_WATCH"); if(w) g_watch=(uint32_t)strtoul(w,0,0); }
 	{ char *u=getenv("APSIM_UID"), *g=getenv("APSIM_GID");
 	  if(u) Guid=atoi(u); if(g) Ggid=atoi(g); }
+	{ char *df=getenv("APSIM_DIRFMT");	/* directory read format for read(dir) */
+	  Dir42 = df && (strstr(df,"4.2")||strstr(df,"4.3")||strchr(df,'n')); }
 	Progname = argv[ai];
 	initoptab();
 

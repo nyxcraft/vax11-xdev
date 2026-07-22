@@ -21,6 +21,7 @@ itself uses.
 
     APSIM_ROOT   guest-root directory (guest absolute paths resolve under it)
     APSIM_ENV    guest environment, '|'-separated (default TERM/HOME/PATH)
+    APSIM_DIRFMT directory read() format: V7/4.1 16-byte (default) or 4.2 (=4.2)
 
 ## Status
 
@@ -47,7 +48,10 @@ convert/`poly`/`emod` ops.
 
 **Syscalls**: files (open/close/read/write/readv/writev/creat/lseek/unlink/
 link/symlink/readlink/access/chmod/stat/lstat/fstat/dup/dup2/chdir/umask/
-truncate/ftruncate/mkdir/rmdir/mknod/rename), **process creation via real host
+truncate/ftruncate/mkdir/rmdir/mknod/rename), **directory reading** (`read()`
+on a directory fd, snapshot at `open()` into the guest's on-disk format --
+V7/4.1 16-byte records by default, 4.2 `struct direct` blocks with
+`APSIM_DIRFMT=4.2`), **process creation via real host
 fork — fork/execve/wait/pipe**, ids, time/gettimeofday, interval timers
 (`alarm`/`setitimer`/`getitimer`, ITIMER_REAL), `getrusage`, `sbrk`,
 **signal delivery** (both
@@ -100,10 +104,8 @@ tape; apsim corrects the stride in its own private copy of the table
   memory is a uniform sparse space that never faults (unmapped reads are 0,
   writes allocate).
 
-Still to do: reading directories (4.2 `read()` on a directory fd returns raw
-`struct direct` blocks, which Linux refuses -- needs synthesizing the entries
-from host `readdir`), networking (`socket` &c. absent), job control
-(process groups / SIGTSTP-SIGCONT / async SIGCHLD), and `sigaltstack`.
+Still to do: networking (`socket` &c. absent), job control (process groups /
+SIGTSTP-SIGCONT / async SIGCHLD), and `sigaltstack`.
 
 ## Provenance / license
 
