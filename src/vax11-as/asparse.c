@@ -690,6 +690,10 @@ restlab:
 		shiftover(CM);
 		expr(locxp, val);
 		stpt->s_desc = locxp->e_xvalue;
+#ifdef FLEXNAMES
+		stpt->s_name = savestr("");	/* .stabd has no name string; keep it */
+					/* non-NULL so symwrite() never derefs a NULL s_name */
+#endif
 		/*
 		 *
 		 *	Now, clobber everything but the

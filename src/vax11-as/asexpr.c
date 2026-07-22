@@ -418,7 +418,7 @@ char *tok_to_name(token)
 		int	i;
 		for (i = FIRSTTOKEN; i <= LASTTOKEN; i++)
 			tok_name[i] = "NOT ASSIGNED";
-		for (i = FIRSTTOKEN; i <= sizeof(tok_desc)/sizeof(struct Tok_Desc); i++){
+		for (i = FIRSTTOKEN; i < sizeof(tok_desc)/sizeof(struct Tok_Desc); i++){
 			tok_name[tok_desc[i].tok_which] = tok_desc[i].tok_name;
 		}
 		fixed = 1;
