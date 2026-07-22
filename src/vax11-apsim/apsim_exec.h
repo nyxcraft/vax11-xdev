@@ -43,8 +43,9 @@ static void exec(void)
 {
 	struct opnd ops[6];
 	for(;;){
-		if(R[PC]==SIG_RET_MAGIC) sigreturn_restore();	/* handler returned */
-		if(PendingSig) deliver_signal();		/* 4.1 sendsig() */
+		if(R[PC]==SIG_RET_MAGIC)			/* handler returned (sentinel) */
+			do_sigreturn(SigDepth>0 ? SigSave[SigDepth-1].scp : 0);
+		if(SigRaised) deliver_signals();		/* sendsig() between instructions */
 		uint32_t opc_pc = R[PC];
 		g_pcring[g_pcri] = opc_pc; g_pcri = (g_pcri+1)%PCRING_N;
 		if(g_pcn < PCRING_N) g_pcn++;

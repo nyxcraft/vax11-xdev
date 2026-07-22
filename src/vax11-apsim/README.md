@@ -47,9 +47,11 @@ convert/`poly`/`emod` ops.
 
 **Syscalls**: files (open/close/read/write/creat/lseek/unlink/link/access/
 chmod/stat/fstat/dup/dup2/chdir/umask), **process creation via real host
-fork — fork/execve/wait/pipe**, ids, time, `sbrk`, **4.1BSD one-shot signal
-delivery** (`ssig`/`kill`/`pause`/`alarm` — handlers run on the guest stack
-via the CPU call convention and resume the interrupted context), and the
+fork — fork/execve/wait/pipe**, ids, time, `sbrk`, **signal delivery** (both
+4.1 one-shot `ssig` and the 4.2 reliable `sigvec`/`sigblock`/`sigsetmask`/
+`sigreturn` API — handlers run on the guest stack via the CPU call convention,
+with a real `struct sigcontext` passed as `scp`, per-signal masking, and the
+interrupted context restored on return; `kill`/`pause`/`alarm` too), and the
 gtty/stty/ioctl `sgttyb` terminal model mapped onto host termios.  The
 genuine tape `/bin/sh` runs commands and multi-stage pipelines
 (`sort file | uniq | wc -l`), each stage a real forked process running a
@@ -79,14 +81,16 @@ tape; apsim corrects the stride in its own private copy of the table
 
 ## Known gaps (next iteration)
 
-- **Signal delivery** now works for the 4.1BSD one-shot model: the async
-  terminal/kill/timer signals (HUP/INT/QUIT/TERM/ALRM/PIPE) are caught and
-  delivered into a guest handler on the guest stack, with the interrupted
-  context saved/restored on return; `SIG_DFL` terminates the guest and the
-  disposition resets one-shot after each catch.  Still to do: the 4.2BSD
-  reliable-signal frame (`sigvec` masks + a real `sigreturn`/`sigcontext`,
-  so the `scp` handler argument is currently 0), CPU-fault → guest-signal
-  routing (SIGILL/SIGSEGV/SIGFPE to a guest handler), and job control.
+- **Signal delivery** works for both models.  The async terminal/kill/timer
+  signals (HUP/INT/QUIT/TERM/ALRM/PIPE) are caught and delivered into a guest
+  handler on the guest stack, with the interrupted context saved/restored on
+  return.  4.1 `ssig` is one-shot (disposition reverts, 3rd handler arg is the
+  pc); 4.2 `sigvec` is reliable — handler stays installed, the signal plus
+  `sv_mask` are blocked while it runs, a real `struct sigcontext` is passed as
+  `scp`, and `sigreturn(2)` (or a plain `ret`) restores it (honoring handler
+  edits to `sc_pc`/`sc_sp`/`sc_mask`).  `SIG_DFL` terminates the guest.
+  Still to do: CPU-fault → guest-signal routing (SIGILL/SIGSEGV/SIGFPE to a
+  guest handler), sigaltstack, and job control.
 
 ## Provenance / license
 

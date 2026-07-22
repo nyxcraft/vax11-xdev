@@ -295,25 +295,43 @@ static uint32_t Brk;			/* current guest program break */
 static uint32_t Gsig[32];		/* guest signal handlers (recorded) */
 static int Guid=1, Ggid=1;		/* guest credentials (APSIM_UID/GID) */
 
-/* ---- signal delivery (4.1BSD ssig one-shot semantics) ------------------ *
+/* ---- signal delivery (4.1 one-shot ssig + 4.2 reliable sigvec) --------- *
  * Gsig[s] is the guest's disposition for guest signal s: 0=SIG_DFL, 1=SIG_IGN,
- * else the handler address.  We install a host catcher for the async
- * terminal/kill/timer signals; on_host_signal records the *guest-numbered*
- * signal in PendingSig, and the main loop delivers it between instructions,
- * replicating 4.1 sendsig(): it calls handler(signo,code,scp) on the guest
- * stack via the CPU call convention, one-shot resets the disposition, and
- * resumes the interrupted context when the handler returns (a `ret` to the
- * sentinel PC SIG_RET_MAGIC).
+ * else the handler address.  Gsig_reliable[s] distinguishes the two ABIs:
+ *   - ssig (4.1): handler(sig, code, pc), one-shot (disposition reverts to
+ *     SIG_DFL on delivery), no masking.
+ *   - sigvec (4.2): handler(sig, code, scp) where scp -> a struct sigcontext
+ *     we build on the guest stack; the handler stays installed, and the signal
+ *     (plus sv_mask) is blocked while it runs.  On return the mask is restored
+ *     and, for the reliable path, the (possibly handler-edited) sigcontext is
+ *     honored -- so sigreturn(2) and handlers that adjust sc_pc/sc_sp work.
+ *
+ * A host catcher (on_host_signal) records async signals in Pending[]; the main
+ * loop delivers between instructions, replicating sendsig(): call the handler
+ * on the guest stack via the CPU call convention with a sentinel return PC, so
+ * a plain `ret` (the kernel trampoline's job on real BSD) lands back in us.
  *
  * 4.xBSD VAX and Linux signal numbers agree for most of 1-15 but differ at
  * 7 (BSD EMT vs Linux SIGBUS), 10 (BSD BUS vs Linux SIGUSR1) and 12 (BSD SYS
  * vs Linux SIGSYS=31), so both directions translate explicitly. */
 #define SIG_RET_MAGIC 0xfffffffeu	/* sentinel return PC = "signal return" */
-static volatile sig_atomic_t PendingSig;	/* pending guest signal number, 0=none */
+#define sigbit(s)     (1u<<((s)-1))	/* BSD sigmask(s) */
+static int Gsig_reliable[32];		/* 1 = installed via sigvec (4.2 reliable) */
+static uint32_t Gsig_mask[32];		/* sv_mask: extra signals blocked in the handler */
+static uint32_t Gsigmask;		/* current process blocked-signal mask */
+static int Gonstack;			/* sigstack onstack flag (alt stack unsupported) */
+static volatile sig_atomic_t Pending[32];	/* per-signal pending flags (set by catcher) */
+static volatile sig_atomic_t SigRaised;		/* cheap "something may be deliverable" gate */
 #define SIG_MAXNEST 16
-static struct sigsave { uint32_t r[16]; int n,z,v,c; } SigSave[SIG_MAXNEST];
+static struct sigsave {
+	uint32_t r[16]; int n,z,v,c;	/* full interrupted register/CC context */
+	uint32_t scp;			/* guest addr of the built sigcontext (0 = one-shot) */
+	uint32_t oldmask;		/* process mask to restore */
+} SigSave[SIG_MAXNEST];
 static int SigDepth;
 static void do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount);
+static uint32_t pack_ps(void){ return (CC_C?1:0)|(CC_V?2:0)|(CC_Z?4:0)|(CC_N?8:0); }
+static void unpack_ps(uint32_t ps){ CC_C=ps&1; CC_V=(ps>>1)&1; CC_Z=(ps>>2)&1; CC_N=(ps>>3)&1; }
 
 static int sig_g2h(int g)	/* guest (BSD) signal -> Linux host (0=none) */
 {
@@ -336,7 +354,7 @@ static int sig_h2g(int h)	/* Linux host signal -> guest (BSD) (0=not forwarded) 
 	if(h==SIGALRM)return 14; if(h==SIGTERM)return 15;
 	return 0;
 }
-static void on_host_signal(int hs){ int g=sig_h2g(hs); if(g) PendingSig=g; }
+static void on_host_signal(int hs){ int g=sig_h2g(hs); if(g){ Pending[g]=1; SigRaised=1; } }
 
 /* Catch the async terminal/kill/timer signals we forward to the guest.
  * Deliberately NOT the CPU-fault signals (SEGV/BUS/ILL/FPE/TRAP): catching
@@ -349,44 +367,80 @@ static void install_signal_handlers(void)
 	for(i=0;i<sizeof hs/sizeof hs[0];i++) signal(hs[i], on_host_signal);
 }
 
-/* Deliver PendingSig to the guest between instructions (4.1 one-shot). */
-static void deliver_signal(void)
+/* Enter guest handler for signal s (sendsig()). */
+static void deliver_one(int s)
 {
-	int s = PendingSig, k; uint32_t h, arglist;
-	PendingSig = 0;
-	if(s<1 || s>=32) return;
-	h = Gsig[s];
+	uint32_t h=Gsig[s], arglist, scp, isp,ifp,iap,ipc,ips;
+	int k;
 	if(h==1) return;			/* SIG_IGN */
 	if(h==0){				/* SIG_DFL -> terminated by signal */
 		fprintf(stderr, "apsim: terminated by guest signal %d (pc=0x%08x)\n", s, R[PC]);
 		exit(128+s);
 	}
 	if(SigDepth>=SIG_MAXNEST) die("signal nesting too deep (sig %d)", s);
+	isp=R[SP]; ifp=R[FP]; iap=R[AP]; ipc=R[PC]; ips=pack_ps();
 	for(k=0;k<16;k++) SigSave[SigDepth].r[k]=R[k];		/* save interrupted context */
 	SigSave[SigDepth].n=CC_N; SigSave[SigDepth].z=CC_Z;
 	SigSave[SigDepth].v=CC_V; SigSave[SigDepth].c=CC_C;
+	SigSave[SigDepth].oldmask=Gsigmask;
+	if(Gsig_reliable[s]){			/* 4.2: block sig+sv_mask, build sigcontext */
+		Gsigmask |= sigbit(s) | Gsig_mask[s];
+		R[SP]-=28; scp=R[SP];		/* struct sigcontext: 7 longs */
+		w32(scp+0,(uint32_t)Gonstack); w32(scp+4,SigSave[SigDepth].oldmask);
+		w32(scp+8,isp); w32(scp+12,ifp); w32(scp+16,iap);
+		w32(scp+20,ipc); w32(scp+24,ips);
+		SigSave[SigDepth].scp=scp;
+	} else {				/* 4.1 one-shot: disposition reverts; arg3=pc */
+		Gsig[s]=0; scp=ipc; SigSave[SigDepth].scp=0;
+	}
 	SigDepth++;
-	Gsig[s]=0;				/* 4.1 one-shot: disposition reverts to default */
-	/* handler(signo, code, scp): push args right-to-left + arg count, then
-	 * enter through the CPU call convention with a sentinel return PC. */
-	R[SP]-=4; w32(R[SP], 0);		/* arg3 scp (context ptr; 0 for now) */
-	R[SP]-=4; w32(R[SP], 0);		/* arg2 code */
-	R[SP]-=4; w32(R[SP], (uint32_t)s);	/* arg1 signo */
-	R[SP]-=4; w32(R[SP], 3);		/* arg count */
-	arglist = R[SP];
-	R[PC] = SIG_RET_MAGIC;			/* do_call records this as the frame return PC */
+	/* handler(signo, code, scp): push args right-to-left + count, enter via
+	 * the CPU call convention with a sentinel return PC. */
+	R[SP]-=4; w32(R[SP], scp);		/* arg3: scp (4.2) or interrupted pc (4.1) */
+	R[SP]-=4; w32(R[SP], 0);		/* arg2: code */
+	R[SP]-=4; w32(R[SP], (uint32_t)s);	/* arg1: signo */
+	R[SP]-=4; w32(R[SP], 3);
+	arglist=R[SP];
+	R[PC]=SIG_RET_MAGIC;			/* do_call records this as the frame return PC */
 	do_call(h, arglist, 1, 3);
 }
 
-/* Resume the interrupted context after the handler returns to SIG_RET_MAGIC. */
-static void sigreturn_restore(void)
+/* Deliver at most one pending, unblocked signal between instructions. */
+static void deliver_signals(void)
+{
+	int s;
+	SigRaised = 0;
+	for(s=1;s<32;s++){
+		if(!Pending[s]) continue;
+		if(Gsigmask & sigbit(s)) continue;	/* blocked: leave pending */
+		Pending[s]=0;
+		deliver_one(s);				/* control now in the handler */
+		return;
+	}
+}
+
+/* Restore the interrupted context on signal return (sentinel `ret`, or an
+ * explicit sigreturn(2)).  r0..r11 come from the saved frame; for the reliable
+ * path the CPU/mask state comes from the (possibly handler-edited) sigcontext
+ * at scp, so sigreturn honors changes to sc_pc/sc_sp/sc_mask. */
+static void do_sigreturn(uint32_t scp)
 {
 	int k;
 	if(SigDepth<=0) die("signal return with no saved context (pc=0x%08x)", R[PC]);
 	SigDepth--;
-	for(k=0;k<16;k++) R[k]=SigSave[SigDepth].r[k];
-	CC_N=SigSave[SigDepth].n; CC_Z=SigSave[SigDepth].z;
-	CC_V=SigSave[SigDepth].v; CC_C=SigSave[SigDepth].c;
+	for(k=0;k<12;k++) R[k]=SigSave[SigDepth].r[k];		/* r0..r11 */
+	if(scp){						/* 4.2 reliable */
+		Gonstack=(int)r32(scp+0); Gsigmask=r32(scp+4);
+		R[SP]=r32(scp+8); R[FP]=r32(scp+12); R[AP]=r32(scp+16);
+		R[PC]=r32(scp+20); unpack_ps(r32(scp+24));
+	} else {						/* 4.1 one-shot */
+		R[SP]=SigSave[SigDepth].r[SP]; R[FP]=SigSave[SigDepth].r[FP];
+		R[AP]=SigSave[SigDepth].r[AP]; R[PC]=SigSave[SigDepth].r[PC];
+		CC_N=SigSave[SigDepth].n; CC_Z=SigSave[SigDepth].z;
+		CC_V=SigSave[SigDepth].v; CC_C=SigSave[SigDepth].c;
+		Gsigmask=SigSave[SigDepth].oldmask;
+	}
+	SigRaised=1;				/* a signal blocked during the handler may now deliver */
 }
 
 /* map a guest path to a host path under Root (static rotating buffers) */
@@ -707,16 +761,16 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		rv=tot; break; }
 	case 34:	/* nice */ rv=0; break;
 	case 27:	/* alarm(sec) */ rv=alarm(sysarg(argbase,0)); break;
-	case 48: {	/* ssig(sig, handler) -> old handler  (4.1 signal()) */
+	case 48: {	/* ssig(sig, handler) -> old handler  (4.1 one-shot signal()) */
 		int sig=sysarg(argbase,0); uint32_t h=sysarg(argbase,1);
-		if(sig>=1 && sig<32){ rv=Gsig[sig]; Gsig[sig]=h; }
+		if(sig>=1 && sig<32){ rv=Gsig[sig]; Gsig[sig]=h; Gsig_reliable[sig]=0; Gsig_mask[sig]=0; }
 		else e=EINVAL;
 		break; }
 	case 37: {	/* kill(pid,sig) */
 		int pid=(int)sysarg(argbase,0), gsig=(int)sysarg(argbase,1);
 		int self = getenv("APSIM_DET") ? 4242 : (int)getpid();
 		if(pid==self || pid==(int)getpid()){	/* kill self == raise: deliver in-loop */
-			if(gsig>=1 && gsig<32){ PendingSig=gsig; rv=0; } else e=EINVAL;
+			if(gsig>=1 && gsig<32){ Pending[gsig]=1; SigRaised=1; rv=0; } else e=EINVAL;
 		} else {				/* other process: translate BSD->host signal */
 			int hs = (gsig>=1 && gsig<32) ? sig_g2h(gsig) : gsig;
 			rv=kill(pid, hs?hs:gsig); if(rv<0)e=errno;
@@ -760,21 +814,28 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		uint32_t buf=sysarg(argbase,0); clock_t c=clock();
 		w32(buf+0,(uint32_t)c); w32(buf+4,0); w32(buf+8,0); w32(buf+12,0);
 		rv=(long)time(0)*60; break; }
-	/* ---- 4.2BSD signal syscalls (reliable-signal API) ------------------
-	 * The sandbox never delivers a guest signal, so a batch tool (as, ld,
-	 * cc) only needs these to SUCCEED: the handler it installs is recorded
-	 * but never invoked. This is what lets the genuine 4.2/4.3 as run. */
-	case 108: {	/* sigvec(sig, vec, ovec): struct sigvec{handler,mask,onstack} */
+	/* ---- 4.2BSD reliable-signal API (sigvec/sigblock/sigsetmask/sigreturn) */
+	case 108: {	/* sigvec(sig, vec, ovec): struct sigvec{sv_handler,sv_mask,sv_onstack} */
 		int sig=sysarg(argbase,0); uint32_t vec=sysarg(argbase,1), ovec=sysarg(argbase,2);
 		if(sig<1 || sig>=32){ e=EINVAL; break; }
-		if(ovec){ w32(ovec+0, Gsig[sig]); w32(ovec+4, 0); w32(ovec+8, 0); }
-		if(vec) Gsig[sig] = r32(vec+0);		/* sv_handler */
+		if(ovec){ w32(ovec+0, Gsig[sig]); w32(ovec+4, Gsig_mask[sig]); w32(ovec+8, 0); }
+		if(vec){ Gsig[sig]=r32(vec+0); Gsig_mask[sig]=r32(vec+4); Gsig_reliable[sig]=1; }
 		rv=0; break; }
-	case 109:	/* sigblock(mask) -> old mask (none blocked in sandbox) */
-	case 110:	/* sigsetmask(mask) -> old mask */
-		rv=0; break;
-	case 111:	/* sigpause(mask) */
-		pause(); e=EINTR; break;
+	case 109: {	/* sigblock(mask) -> old mask */
+		uint32_t old=Gsigmask; Gsigmask |= sysarg(argbase,0); rv=old; break; }
+	case 110: {	/* sigsetmask(mask) -> old mask */
+		uint32_t old=Gsigmask; Gsigmask = sysarg(argbase,0); rv=old;
+		SigRaised=1;			/* unblocking may make a pending signal deliverable */
+		break; }
+	case 139: {	/* sigreturn(scp): restore the context saved at delivery */
+		uint32_t scp=sysarg(argbase,0);
+		if(SigDepth<=0){ e=EINVAL; break; }
+		do_sigreturn(scp);		/* context fully replaced -- no syscall_ret */
+		if(TraceSys) fprintf(stderr," -> sigreturn\n");
+		return; }
+	case 111: {	/* sigpause(mask): unblock per mask and wait for a signal */
+		uint32_t old=Gsigmask; Gsigmask=sysarg(argbase,0);
+		pause(); Gsigmask=old; SigRaised=1; e=EINTR; break; }
 	case 112: {	/* sigstack(ss, oss) */
 		uint32_t oss=sysarg(argbase,1);
 		if(oss){ w32(oss+0,0); w32(oss+4,0); } rv=0; break; }
