@@ -1,0 +1,1356 @@
+/*
+ * apsim -- a user-mode VAX simulator for running genuine 4.1BSD VAX
+ * binaries on a modern (LP64) Linux host.  The VAX analogue of
+ * ~/pdp11-bsd28-apsim: VAX user-mode instructions are emulated, 4.1BSD
+ * `chmk' syscalls become host syscalls, and guest paths resolve under a
+ * bundled root directory.
+ *
+ *   apsim [-s] [-p pid] program [args...]
+ *     -s   trace each syscall
+ *     -t   trace each instruction
+ *
+ * The operand-decode model is driven by this toolchain's own as/instrs
+ * table (the same source das uses), so every instruction's operand
+ * count / access class / data type comes straight from the assembler's
+ * own definitions rather than being hand-transcribed.
+ *
+ * Runs on the LP64 host; the guest is a 32-bit little-endian VAX.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <time.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/time.h>
+#include <sys/select.h>
+#include <sys/wait.h>
+#include <signal.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+
+/* ---- guest memory: sparse 2-level page table over the 4 GB VA space ---- */
+#define PGBITS	12
+#define PGSZ	(1u<<PGBITS)
+#define PGMASK	(PGSZ-1)
+#define L1BITS	10
+#define L2BITS	(32-PGBITS-L1BITS)		/* 10 */
+static unsigned char **L1[1u<<L1BITS];		/* [1024] -> [1024] -> page */
+
+static unsigned char *pageptr(uint32_t va, int alloc)
+{
+	uint32_t i1 = va>>(PGBITS+L2BITS);
+	uint32_t i2 = (va>>PGBITS)&((1u<<L2BITS)-1);
+	unsigned char **l2 = L1[i1];
+	if(!l2){
+		if(!alloc) return 0;
+		l2 = calloc(1u<<L2BITS, sizeof *l2);
+		L1[i1] = l2;
+	}
+	if(!l2[i2]){
+		if(!alloc) return 0;
+		l2[i2] = calloc(PGSZ, 1);
+	}
+	return l2[i2];
+}
+
+static void fault(uint32_t va, const char *what);
+
+/* free every allocated guest page (used by exec to start a fresh image) */
+static void mem_reset(void)
+{
+	uint32_t i,j;
+	for(i=0;i<(1u<<L1BITS);i++){
+		unsigned char **l2=L1[i];
+		if(!l2) continue;
+		for(j=0;j<(1u<<L2BITS);j++) free(l2[j]);
+		free(l2); L1[i]=0;
+	}
+}
+
+static unsigned char rb(uint32_t va)
+{
+	unsigned char *p = pageptr(va, 0);
+	/* an unmapped page reads as zero: bss and fresh stack are
+	 * zero-filled memory in a real address space, and the guest never
+	 * sees a fault for touching them.  (Writes allocate on demand.) */
+	if(!p) return 0;
+	return p[va&PGMASK];
+}
+uint32_t g_watch;		/* APSIM_WATCH: report writes into [g_watch,g_watch+4) */
+uint32_t g_pc;			/* current instruction PC, for watchpoint reporting */
+static void wb(uint32_t va, unsigned char v)
+{
+	unsigned char *p = pageptr(va, 1);
+	if(g_watch && va>=g_watch && va<g_watch+4)
+		fprintf(stderr,"[watch %08x <- %02x @pc=%08x  (was %02x)]\n", va, v, g_pc, p[va&PGMASK]);
+	p[va&PGMASK] = v;
+}
+static uint32_t r32(uint32_t va){ return rb(va)|(rb(va+1)<<8)|(rb(va+2)<<16)|((uint32_t)rb(va+3)<<24); }
+static uint16_t r16(uint32_t va){ return rb(va)|(rb(va+1)<<8); }
+static void w32(uint32_t va,uint32_t v){ wb(va,v); wb(va+1,v>>8); wb(va+2,v>>16); wb(va+3,v>>24); }
+static void w16(uint32_t va,uint16_t v){ wb(va,v); wb(va+1,v>>8); }
+
+/* copy between host and guest */
+static void guest_read(uint32_t va, void *dst, size_t n)
+{ unsigned char *d=dst; while(n--) *d++ = rb(va++); }
+static void guest_write(uint32_t va, const void *src, size_t n)
+{ const unsigned char *s=src; while(n--) wb(va++, *s++); }
+
+/* ---- CPU state --------------------------------------------------------- */
+static uint32_t R[16];			/* r0..r11, ap=12, fp=13, sp=14, pc=15 */
+#define AP 12
+#define FP 13
+#define SP 14
+#define PC 15
+static int CC_N, CC_Z, CC_V, CC_C;	/* condition codes */
+
+static int Trace, TraceSys, Dbg;
+static const char *Progname;
+
+/* operand-signature model (constants, Optab, initoptab w/ the mnegw fix,
+ * tybytes) is the shared generic VAX-11 layer -- see vaxisa/vaxisa.h. */
+#include "vaxisa.h"
+#include "vaxfp.h"	/* bit-exact VAX F/D softfloat (the arithmetic core below) */
+
+/* ---- traps ------------------------------------------------------------- */
+static void die(const char *fmt, ...) __attribute__((noreturn));
+#include <stdarg.h>
+static void die(const char *fmt, ...)
+{
+	va_list ap; va_start(ap,fmt);
+	fprintf(stderr, "apsim: "); vfprintf(stderr, fmt, ap); fprintf(stderr, "\n");
+	va_end(ap); exit(2);
+}
+static void fault(uint32_t va, const char *what)
+{
+	die("%s fault at 0x%08x (pc=0x%08x)", what, va, R[PC]);
+}
+
+/* ---- operand decode ---------------------------------------------------- *
+ * Each operand is resolved to a descriptor: either a register (regnum>=0)
+ * or a memory address.  For read/modify operands the value is loaded now;
+ * for write/modify we keep where to store; for address/branch we keep the
+ * effective address / target.  Auto-increment/decrement side effects are
+ * applied as the specifier is decoded, exactly as the CPU does. */
+struct opnd {
+	int isreg;		/* value/target is a register (regnum), else memory (addr) */
+	int reg;
+	uint32_t addr;
+	uint32_t val;		/* loaded value (read/modify), low 32 bits for Q/D */
+	uint32_t val2;		/* high 32 bits for TYPQ/TYPD */
+	uint32_t val3, val4;	/* upper 64 bits for TYPH / octaword (16 bytes) */
+	int lit;		/* operand was a short-literal/immediate */
+};
+
+static uint32_t loadn(uint32_t a, int nb)
+{ return nb==1?(uint32_t)rb(a) : nb==2?(uint32_t)r16(a) : r32(a); }
+static void storen(uint32_t a, int nb, uint32_t v)
+{ if(nb==1) wb(a,v); else if(nb==2) w16(a,v); else w32(a,v); }
+
+/* decode one operand specifier at *pc, advancing *pc; access=ACCx, type=TYPx */
+static void decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
+{
+	int nb = tybytes(type);
+	int spec, mode, reg;
+	o->isreg=0; o->reg=-1; o->addr=0; o->val=0; o->val2=0; o->val3=0; o->val4=0; o->lit=0;
+
+	if(access==ACCB){		/* branch displacement, no specifier byte */
+		int32_t d;
+		if(nb==1) d=(int8_t)rb(*pc), *pc+=1;
+		else d=(int16_t)r16(*pc), *pc+=2;
+		o->addr = *pc + d;	/* target (pc already past displacement) */
+		return;
+	}
+	spec = rb((*pc)++);
+	mode = (spec>>4)&0xf; reg = spec&0xf;
+
+	if(mode<4){			/* short literal 0..63 */
+		o->lit=1; o->val=spec; o->val2=0;
+		if(type==TYPF||type==TYPD){
+			/* 6-bit float short literal -> F/D bit pattern */
+			int frac=spec&7, exp=(spec>>3)&7;
+			uint32_t f = ((uint32_t)(exp+128)<<7) | ((uint32_t)frac<<4);
+			if(type==TYPF){ o->val=f; }
+			else { o->val=(f<<16); o->val2=0; }  /* D low word carries the F-ish bits swapped */
+			/* NB: exact D short-literal layout handled where used */
+			o->val=f; o->val2=0;
+		}
+		return;
+	}
+	if(mode==4){			/* indexed: [Rx] then base specifier follows */
+		int ireg = reg;
+		struct opnd base;
+		decode_opnd(pc, access, type, &base);	/* base operand */
+		/* index scales by operand size; only meaningful for memory bases */
+		base.addr += R[ireg]*nb;
+		*o = base;
+		if(!o->isreg){
+			if(access==ACCR||access==ACCM){
+				o->val=loadn(o->addr,nb);
+				if(nb>=8) o->val2=r32(o->addr+4);
+				if(nb>=16){ o->val3=r32(o->addr+8); o->val4=r32(o->addr+12); }
+			}
+		}
+		return;
+	}
+	switch(mode){
+	case 5:				/* Rn */
+		o->isreg=1; o->reg=reg;
+		if(access==ACCR||access==ACCM){
+			o->val=R[reg];
+			if(nb>=8) o->val2=R[(reg+1)&15];
+			if(nb>=16){ o->val3=R[(reg+2)&15]; o->val4=R[(reg+3)&15]; }
+		}
+		return;
+	case 6:				/* (Rn) */
+		o->addr=R[reg]; break;
+	case 7:				/* -(Rn) */
+		R[reg]-=nb; o->addr=R[reg]; break;
+	case 8:				/* (Rn)+  or  immediate if reg==PC */
+		if(reg==PC){		/* #immediate: nb bytes follow */
+			o->lit=1; o->addr=*pc;
+			o->val=loadn(*pc,nb<8?nb:4);
+			if(nb>=8) o->val2=r32(*pc+4);
+			if(nb>=16){ o->val3=r32(*pc+8); o->val4=r32(*pc+12); }
+			*pc+=nb;
+			return;
+		}
+		o->addr=R[reg]; R[reg]+=nb; break;
+	case 9:				/* *(Rn)+  or  *#absolute if reg==PC */
+		if(reg==PC){ o->addr=r32(*pc); *pc+=4; }
+		else { o->addr=r32(R[reg]); R[reg]+=4; }
+		break;
+	case 10: case 11:		/* byte displacement (deferred if 11) */
+	case 12: case 13:		/* word displacement (deferred if 13) */
+	case 14: case 15: {		/* long displacement (deferred if 15) */
+		int dn = (mode>>1)==5?1 : (mode>>1)==6?2 : 4;
+		int32_t d;
+		uint32_t ea;
+		if(dn==1) d=(int8_t)rb(*pc), *pc+=1;
+		else if(dn==2) d=(int16_t)r16(*pc), *pc+=2;
+		else d=(int32_t)r32(*pc), *pc+=4;
+		ea = (reg==PC ? *pc : R[reg]) + d;
+		if(mode&1) ea=r32(ea);	/* deferred: one more indirection */
+		o->addr=ea;
+		break; }
+	default: die("bad addressing mode %d (pc=0x%08x)", mode, R[PC]);
+	}
+	if(access==ACCR||access==ACCM){
+		o->val=loadn(o->addr,nb<8?nb:4);
+		if(nb==8) o->val2=r32(o->addr+4);
+	}
+}
+
+/* store a result back to a write/modify operand */
+static void store_opnd(struct opnd *o, int type, uint32_t v)
+{
+	int nb=tybytes(type);
+	if(o->isreg){
+		if(nb==1) R[o->reg]=(R[o->reg]&~0xffu)|(v&0xff);
+		else if(nb==2) R[o->reg]=(R[o->reg]&~0xffffu)|(v&0xffff);
+		else R[o->reg]=v;
+	} else storen(o->addr,nb,v);
+}
+static void store_opnd_q(struct opnd *o, uint32_t lo, uint32_t hi)
+{
+	if(o->isreg){ R[o->reg]=lo; R[(o->reg+1)&15]=hi; }
+	else { w32(o->addr,lo); w32(o->addr+4,hi); }
+}
+/* store an octaword / H_floating result (16 bytes = 4 longwords) */
+static void store_opnd_o(struct opnd *o, uint32_t v0, uint32_t v1, uint32_t v2, uint32_t v3)
+{
+	if(o->isreg){ R[o->reg]=v0; R[(o->reg+1)&15]=v1; R[(o->reg+2)&15]=v2; R[(o->reg+3)&15]=v3; }
+	else { w32(o->addr,v0); w32(o->addr+4,v1); w32(o->addr+8,v2); w32(o->addr+12,v3); }
+}
+
+/* sign-extend a loaded operand value of the given type to 32 bits */
+static int32_t sext(uint32_t v, int type)
+{
+	if(type==TYPB) return (int8_t)v;
+	if(type==TYPW) return (int16_t)v;
+	return (int32_t)v;
+}
+
+/* ---- syscalls (chmk) --------------------------------------------------- */
+static const char *Root;		/* guest root dir (APSIM_ROOT) */
+static uint32_t Brk;			/* current guest program break */
+static uint32_t Gsig[32];		/* guest signal handlers (recorded) */
+static int Guid=1, Ggid=1;		/* guest credentials (APSIM_UID/GID) */
+
+/* map a guest path to a host path under Root (static rotating buffers) */
+static char *hostpath(uint32_t gva)
+{
+	static char bufs[4][2048]; static int bi;
+	char *b = bufs[bi=(bi+1)&3];
+	char g[1024]; int i=0;
+	while(i<1023){ char c=rb(gva++); g[i++]=c; if(!c) break; }
+	g[i]=0;
+	/* device files pass through to the host (the controlling terminal,
+	 * /dev/null, etc.) rather than being rewritten under the guest root --
+	 * curses/rogue open /dev/tty for their raw-mode terminal I/O */
+	if(!strncmp(g,"/dev/",5)) snprintf(b,2048,"%s",g);
+	else if(Root && g[0]=='/') snprintf(b,2048,"%s%s",Root,g);
+	else snprintf(b,2048,"%s",g);
+	return b;
+}
+
+static void syscall_ret(uint32_t v1, uint32_t v2, int err)
+{
+	if(err){ CC_C=1; R[0]=err; }
+	else { CC_C=0; R[0]=v1; R[1]=v2; }
+}
+
+/* fetch syscall arg i (0-based) from the calls frame: ap+4 + 4*i */
+static uint32_t sysarg(uint32_t argbase, int i){ return r32(argbase+4*i); }
+
+/* ---- terminal (gtty/stty/ioctl on 4.1 sgttyb) -------------------------- *
+ * 4.1 uses old-style ioctl codes (('t'<<8)|n) and the 6-byte sgttyb:
+ * char ispeed,ospeed,erase,kill; short flags.  We reflect the flags onto
+ * host termios (raw/cbreak/echo) so interactive/curses guests behave. */
+#define SG_XTABS 0x0400
+#define SG_RAW   0x0020
+#define SG_CRMOD 0x0010
+#define SG_ECHO  0x0008
+#define SG_CBREAK 0x0002
+#define B_TIOCGETP 0x7408
+#define B_TIOCSETP 0x7409
+#define B_TIOCSETN 0x740a
+#define B_TIOCFLUSH 0x7410
+#define B_TIOCGWINSZ 0x7468	/* _IOR('t',104): 4.3+ curses window-size query */
+static int guest_flags_of(int fd)
+{
+	struct termios t; int fl=SG_ECHO|SG_CRMOD;
+	if(tcgetattr(fd,&t)!=0) return -1;		/* not a tty */
+	fl=0;
+	if(t.c_lflag&ECHO) fl|=SG_ECHO;
+	if(!(t.c_lflag&ICANON)) fl|= (t.c_lflag&ISIG)?SG_CBREAK:SG_RAW;
+	if(t.c_oflag&OPOST) fl|=SG_CRMOD;
+	return fl;
+}
+static void apply_guest_flags(int fd, int fl)
+{
+	struct termios t;
+	if(getenv("APSIM_TTYDBG")){ char b[80]; sprintf(b,"[TIOCSETP fd=%d fl=0x%x raw=%d cbreak=%d echo=%d crmod=%d]\n", fd, fl, !!(fl&SG_RAW),!!(fl&SG_CBREAK),!!(fl&SG_ECHO),!!(fl&SG_CRMOD)); write(2,b,strlen(b)); }
+	if(tcgetattr(fd,&t)!=0) return;
+	if(fl&SG_RAW){ cfmakeraw(&t); }
+	else {
+		t.c_lflag |= ISIG|IEXTEN;
+		if(fl&SG_CBREAK) t.c_lflag &= ~ICANON; else t.c_lflag |= ICANON;
+		if(fl&SG_ECHO) t.c_lflag |= ECHO; else t.c_lflag &= ~ECHO;
+		t.c_oflag = (fl&SG_CRMOD)? (t.c_oflag|OPOST) : (t.c_oflag&~OPOST);
+	}
+	tcsetattr(fd,TCSANOW,&t);
+}
+/* returns errno (0 = ok) */
+static int do_tty(int fd, uint32_t request, uint32_t argp)
+{
+	int fl;
+	switch(request & 0xffff){	/* match old-style code; ignore IOC_IN/OUT+size bits */
+	case B_TIOCGETP: {
+		fl=guest_flags_of(fd); if(fl<0) return ENOTTY;
+		wb(argp+0,13); wb(argp+1,13);		/* ispeed/ospeed = B9600 */
+		wb(argp+2,0177); wb(argp+3,025);	/* erase=DEL, kill=^U */
+		w16(argp+4, fl); return 0; }
+	case B_TIOCSETP: case B_TIOCSETN:
+		if(guest_flags_of(fd)<0) return ENOTTY;
+		apply_guest_flags(fd, r16(argp+4)); return 0;
+	case B_TIOCFLUSH:
+		return 0;
+	case B_TIOCGWINSZ: {	/* 4.3+ curses reads the window size here */
+		struct winsize w;
+		if(guest_flags_of(fd)<0) return ENOTTY;
+		memset(&w,0,sizeof w);		/* zero => guest falls back to termcap li#/co# */
+		ioctl(fd, TIOCGWINSZ, &w);	/* report the real host tty size when available */
+		w16(argp+0, w.ws_row); w16(argp+2, w.ws_col);
+		w16(argp+4, w.ws_xpixel); w16(argp+6, w.ws_ypixel);
+		return 0; }
+	default:
+		if(guest_flags_of(fd)<0) return ENOTTY;
+		return 0;			/* accept other tty ioctls silently */
+	}
+}
+
+/* write a host struct stat into the guest's 32-byte 4.1 stat layout */
+static void put_guest_stat(uint32_t dst, struct stat *st)
+{
+	w16(dst+0, st->st_dev); w16(dst+2, (uint16_t)st->st_ino);
+	w16(dst+4, st->st_mode); w16(dst+6, st->st_nlink);
+	w16(dst+8, st->st_uid); w16(dst+10, st->st_gid);
+	w16(dst+12, st->st_rdev); w16(dst+14, 0);
+	w32(dst+16, (uint32_t)st->st_size);
+	w32(dst+20, (uint32_t)st->st_atime);
+	w32(dst+24, (uint32_t)st->st_mtime);
+	w32(dst+28, (uint32_t)st->st_ctime);
+}
+
+/* 4.2BSD grew struct stat: 4-byte ino, spare-padded times, and st_blksize/
+ * st_blocks -- a 64-byte layout on VAX (pcc aligns long to 4).  stat/lstat/
+ * fstat got new syscall numbers (38/40/62) for it; the old 18/28 stay for
+ * 4.1 compat.  Fields as/ld/cc actually read: dev, ino, mode, size, times. */
+static void put_guest_stat42(uint32_t d, struct stat *st)
+{
+	w16(d+0, st->st_dev);      w32(d+4, (uint32_t)st->st_ino);
+	w16(d+8, st->st_mode);     w16(d+10, st->st_nlink);
+	w16(d+12, st->st_uid);     w16(d+14, st->st_gid);
+	w16(d+16, st->st_rdev);
+	w32(d+20, (uint32_t)st->st_size);
+	w32(d+24, (uint32_t)st->st_atime); w32(d+28, 0);
+	w32(d+32, (uint32_t)st->st_mtime); w32(d+36, 0);
+	w32(d+40, (uint32_t)st->st_ctime); w32(d+44, 0);
+	w32(d+48, 1024);				/* st_blksize */
+	w32(d+52, (uint32_t)((st->st_size+511)/512));	/* st_blocks */
+	w32(d+56, 0); w32(d+60, 0);			/* st_spare4[2] */
+}
+
+static uint32_t load_aout(const char *path);
+static uint32_t setup_stack(int argc, char **argv, char **envp);
+
+/* execve: gather argv/envp out of the OLD guest image, tear it down, load
+ * the new binary, and rebuild the stack -- then the exec() loop resumes at
+ * the new entry.  Runs in the same host process (usually a forked child),
+ * so this simply reinitializes the emulated state.  Returns 0 on success
+ * (no syscall return -- new image), or an errno. */
+static int do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
+{
+	char *path = strdup(hostpath(pathva));
+	char *argv[256], *envp[256]; int argc=0, envc=0, i;
+	uint32_t p;
+	FILE *tf;
+	uint32_t entry, sp;
+	/* verify it exists and is a VAX a.out before destroying the old image */
+	tf=fopen(path,"rb");
+	if(!tf){ free(path); return errno; }
+	{ unsigned char m[4]; uint32_t mag;
+	  if(fread(m,1,4,tf)!=4){ fclose(tf); free(path); return ENOEXEC; }
+	  mag=m[0]|m[1]<<8|m[2]<<16|(uint32_t)m[3]<<24; fclose(tf);
+	  if(mag!=0407 && mag!=0410 && mag!=0413){ free(path); return ENOEXEC; } }
+	/* copy argv strings to host memory (still reading the old image) */
+	for(p=argvva; argc<255; p+=4){
+		uint32_t s=r32(p); if(!s) break;
+		char b[1024]; int n=0; while(n<1023){ char c=rb(s+n); b[n++]=c; if(!c)break; } b[n]=0;
+		argv[argc++]=strdup(b);
+	}
+	argv[argc]=0;
+	for(p=envpva; envpva && envc<255; p+=4){
+		uint32_t s=r32(p); if(!s) break;
+		char b[1024]; int n=0; while(n<1023){ char c=rb(s+n); b[n++]=c; if(!c)break; } b[n]=0;
+		envp[envc++]=strdup(b);
+	}
+	envp[envc]=0;
+	/* tear down and load the new image */
+	mem_reset();
+	entry = load_aout(path);
+	sp = setup_stack(argc, argv, envc?envp:0);
+	for(i=0;i<16;i++) R[i]=0;
+	R[SP]=sp; R[FP]=sp; R[AP]=sp; R[PC]=entry+2;
+	CC_N=CC_Z=CC_V=CC_C=0;
+	free(path);
+	for(i=0;i<argc;i++) free(argv[i]);
+	for(i=0;i<envc;i++) free(envp[i]);
+	return 0;
+}
+
+static void do_syscall(uint32_t code, uint32_t argbase)
+{
+	/* argbase points at ap+NBPW (first arg word), per kernel trap.c */
+	int e=0; long rv=0, rv2=0;
+	if(code==0){ code=r32(argbase); argbase+=4; }	/* indirect */
+	if(TraceSys) fprintf(stderr,"[sys %u]", code);
+	switch(code){
+	case 1:	/* exit */
+		exit(sysarg(argbase,0)&0xff);
+	case 4: {	/* write(fd,buf,n) */
+		uint32_t fd=sysarg(argbase,0), buf=sysarg(argbase,1), n=sysarg(argbase,2);
+		char *tmp=malloc(n?n:1); guest_read(buf,tmp,n);
+		rv=write(fd,tmp,n); if(rv<0)e=errno; free(tmp); break; }
+	case 3: {	/* read(fd,buf,n) */
+		uint32_t fd=sysarg(argbase,0), buf=sysarg(argbase,1), n=sysarg(argbase,2);
+		char *tmp; if(n>16*1024*1024) n=16*1024*1024;
+		tmp=malloc(n?n:1); if(!tmp){ e=ENOMEM; break; }
+		rv=read(fd,tmp,n);
+		if(Dbg) fprintf(stderr,"[read fd=%u n=%u -> %ld]\n",fd,n,rv);
+		if(rv<0)e=errno; else guest_write(buf,tmp,rv); free(tmp); break; }
+	case 5: {	/* open(path,flags[,mode]) -- v7/4.1 use flags 0/1/2 with a
+			 * separate creat(2); 4.2+ fold O_CREAT/O_TRUNC/... into
+			 * open via the high bits below, which we translate. */
+		char *p=hostpath(sysarg(argbase,0)); int fl=sysarg(argbase,1);
+		int hf = (fl&3)==0?O_RDONLY:(fl&3)==1?O_WRONLY:O_RDWR;
+		if(fl&0004) hf|=O_NONBLOCK;	/* FNDELAY */
+		if(fl&0010) hf|=O_APPEND;	/* FAPPEND */
+		if(fl&01000) hf|=O_CREAT;	/* FCREAT  */
+		if(fl&02000) hf|=O_TRUNC;	/* FTRUNC  */
+		if(fl&04000) hf|=O_EXCL;	/* FEXCL   */
+		rv=open(p,hf,sysarg(argbase,2)&0777); if(rv<0)e=errno;
+		if(TraceSys||Dbg) fprintf(stderr,"{open %s = %ld}\n", p, rv);
+		break; }
+	case 6:	/* close */
+		rv=close(sysarg(argbase,0)); if(rv<0)e=errno; break;
+	case 8: {	/* creat(path,mode) */
+		char *p=hostpath(sysarg(argbase,0));
+		rv=open(p,O_WRONLY|O_CREAT|O_TRUNC,sysarg(argbase,1)&0777); if(rv<0)e=errno; break; }
+	case 19: {	/* lseek(fd,off,whence) */
+		rv=lseek(sysarg(argbase,0),(int32_t)sysarg(argbase,1),sysarg(argbase,2));
+		if(rv<0)e=errno; break; }
+	case 20:	/* getpid */
+		rv=getenv("APSIM_DET")?4242:getpid(); break;
+	case 64:	/* getpagesize -> NBPG*CLSIZE = 1024 on VAX */
+		rv=1024; break;
+	case 89:	/* getdtablesize */ rv=20; break;
+	case 93: {	/* select(nfds, rfds, wfds, efds, timeout) -- guest fd == host
+			 * fd.  rogue's nap() uses select(0,0,0,0,&tv) purely to
+			 * sleep, so the common path is timeout-only; the fd masks
+			 * are handled generally too (32-bit guest fd_set words). */
+		uint32_t nfds=sysarg(argbase,0);
+		uint32_t rp=sysarg(argbase,1), wp=sysarg(argbase,2), ep=sysarg(argbase,3);
+		uint32_t tp=sysarg(argbase,4);
+		fd_set rset, wset, eset, *rpp=0, *wpp=0, *epp=0;
+		struct timeval tv, *tvp=0;
+		uint32_t nw; int i, b, fd;
+		if(nfds>256) nfds=256;
+		FD_ZERO(&rset); FD_ZERO(&wset); FD_ZERO(&eset);
+		if(rp){ for(i=0;i<(int)nfds;i++) if(r32(rp+(i/32)*4)&(1u<<(i%32))) FD_SET(i,&rset); rpp=&rset; }
+		if(wp){ for(i=0;i<(int)nfds;i++) if(r32(wp+(i/32)*4)&(1u<<(i%32))) FD_SET(i,&wset); wpp=&wset; }
+		if(ep){ for(i=0;i<(int)nfds;i++) if(r32(ep+(i/32)*4)&(1u<<(i%32))) FD_SET(i,&eset); epp=&eset; }
+		if(tp){ tv.tv_sec=(int32_t)r32(tp+0); tv.tv_usec=(int32_t)r32(tp+4); tvp=&tv; }
+		do rv=select((int)nfds, rpp, wpp, epp, tvp); while(rv<0 && errno==EINTR);
+		if(rv<0){ e=errno; break; }
+		nw=(nfds+31)/32;	/* write the ready masks back (cleared on timeout) */
+		if(rp) for(i=0;i<(int)nw;i++){ uint32_t w=0; for(b=0;b<32;b++){ fd=i*32+b; if(fd<(int)nfds&&FD_ISSET(fd,&rset)) w|=(1u<<b);} w32(rp+i*4,w); }
+		if(wp) for(i=0;i<(int)nw;i++){ uint32_t w=0; for(b=0;b<32;b++){ fd=i*32+b; if(fd<(int)nfds&&FD_ISSET(fd,&wset)) w|=(1u<<b);} w32(wp+i*4,w); }
+		if(ep) for(i=0;i<(int)nw;i++){ uint32_t w=0; for(b=0;b<32;b++){ fd=i*32+b; if(fd<(int)nfds&&FD_ISSET(fd,&eset)) w|=(1u<<b);} w32(ep+i*4,w); }
+		break; }
+	case 116: {	/* gettimeofday(tvp, tzp) */
+		uint32_t tvp=sysarg(argbase,0), tzp=sysarg(argbase,1);
+		struct timeval htv; unsigned char b[8]; uint32_t sec, usec;
+		{ char *ep=getenv("APSIM_EPOCH");
+		  if(ep){ sec=(uint32_t)strtol(ep,0,10); usec=0; }
+		  else { gettimeofday(&htv,0); sec=(uint32_t)htv.tv_sec; usec=(uint32_t)htv.tv_usec; } }
+		if(tvp){ memcpy(b,&sec,4); memcpy(b+4,&usec,4); guest_write(tvp,(char*)b,8); }
+		if(tzp){ memset(b,0,8); guest_write(tzp,(char*)b,8); }
+		rv=0; break; }
+	case 24:	/* getuid -> r0=real, r1=effective (settable via APSIM_UID) */
+		rv=Guid; rv2=Guid; break;
+	case 47:	/* getgid */
+		rv=Ggid; rv2=Ggid; break;
+	case 13: {	/* time -- APSIM_EPOCH pins the guest clock (unix seconds) */
+		char *ep=getenv("APSIM_EPOCH");
+		rv= ep ? strtol(ep,0,10) : (getenv("APSIM_DET")?1000000000:time(0)); break; }
+	case 17: {	/* sbrk/break(addr) -- set program break */
+		uint32_t na=sysarg(argbase,0);
+		Brk=na; rv=0; break; }
+	case 31:	/* stty(fd, argp) == ioctl TIOCSETP */
+		e=do_tty(sysarg(argbase,0), B_TIOCSETP, sysarg(argbase,1)); break;
+	case 32:	/* gtty(fd, argp) == ioctl TIOCGETP */
+		e=do_tty(sysarg(argbase,0), B_TIOCGETP, sysarg(argbase,1)); break;
+	case 54:	/* ioctl(fd, request, argp) */
+		e=do_tty(sysarg(argbase,0), sysarg(argbase,1), sysarg(argbase,2)); break;
+	case 18: {	/* stat(path, buf) */
+		struct stat st; char *p=hostpath(sysarg(argbase,0));
+		if(stat(p,&st)<0) e=errno; else put_guest_stat(sysarg(argbase,1),&st); break; }
+	case 28: {	/* fstat(fd, buf) */
+		struct stat st;
+		if(fstat(sysarg(argbase,0),&st)<0) e=errno; else put_guest_stat(sysarg(argbase,1),&st); break; }
+	case 10:	/* unlink(path) */
+		if(unlink(hostpath(sysarg(argbase,0)))<0) e=errno; break;
+	case 12:	/* chdir(path) */
+		if(chdir(hostpath(sysarg(argbase,0)))<0) e=errno; break;
+	case 33:	/* access(path, mode) */
+		if(access(hostpath(sysarg(argbase,0)), sysarg(argbase,1))<0) e=errno; break;
+	case 15:	/* chmod(path, mode) */
+		if(chmod(hostpath(sysarg(argbase,0)), sysarg(argbase,1)&07777)<0) e=errno; break;
+	case 9:	/* link(name1, name2) */
+		if(link(hostpath(sysarg(argbase,0)), hostpath(sysarg(argbase,1)))<0) e=errno; break;
+	case 128:	/* rename(from, to) */
+		if(rename(hostpath(sysarg(argbase,0)), hostpath(sysarg(argbase,1)))<0) e=errno; break;
+	case 41: {	/* dup(oldfd) or dup2 when the 0100 bit is set on oldfd */
+		uint32_t of=sysarg(argbase,0);
+		if(of & 0100) rv=dup2(of & ~0100, sysarg(argbase,1));	/* dup2(old,new) */
+		else rv=dup(of);
+		if(rv<0)e=errno; break; }
+	case 90:	/* dup2(oldd, newd) -- 4.2/4.3 real dup2 (sh pipe fd wiring) */
+		rv=dup2(sysarg(argbase,0), sysarg(argbase,1)); if(rv<0)e=errno; break;
+	case 92: {	/* fcntl(fd, cmd, arg) -- cmds 0..4 (F_DUPFD/GETFD/SETFD/
+			 * GETFL/SETFL) share numbers with the host; FD_CLOEXEC==1
+			 * both.  Used by sh/cc for close-on-exec + fd duplication. */
+		int fd=sysarg(argbase,0), cmd=sysarg(argbase,1), arg=sysarg(argbase,2);
+		rv=fcntl(fd, cmd, arg); if(rv<0)e=errno; break; }
+	case 60:	/* umask(mask) */
+		rv=umask(sysarg(argbase,0)&0777); break;
+	case 36:	/* sync */
+		break;
+	case 23:	/* setuid */ case 46: /* setgid */
+		rv=0; break;			/* accepted (no-op in the sandbox) */
+	case 126:	/* setreuid */ case 127: /* setregid */
+		rv=0; break;			/* accepted (no-op in the sandbox) */
+	case 121: {	/* writev(fd, iov, iovcnt) -- 4.2 perror() uses this */
+		uint32_t fd=sysarg(argbase,0), iovp=sysarg(argbase,1), n=sysarg(argbase,2), i;
+		long tot=0;
+		for(i=0;i<n;i++){
+			uint32_t base=r32(iovp+i*8), len=r32(iovp+i*8+4);
+			if(len){ char *tmp=malloc(len); guest_read(base,tmp,len);
+				long w=write(fd,tmp,len); free(tmp);
+				if(w<0){ if(tot==0)e=errno; break; }
+				tot+=w; if(w<(long)len) break; }
+		}
+		rv=tot; break; }
+	case 34:	/* nice */ rv=0; break;
+	case 27:	/* alarm(sec) */ rv=alarm(sysarg(argbase,0)); break;
+	case 48: {	/* ssig(sig, handler) -> old handler  (4.1 signal()) */
+		int sig=sysarg(argbase,0); uint32_t h=sysarg(argbase,1);
+		if(sig>=1 && sig<32){ rv=Gsig[sig]; Gsig[sig]=h; }
+		else e=EINVAL;
+		break; }
+	case 37:	/* kill(pid,sig) */
+		rv=kill((int)sysarg(argbase,0), sysarg(argbase,1)); if(rv<0)e=errno; break;
+	case 29:	/* pause */
+		pause(); e=EINTR; break;
+	case 39:	/* setpgrp */ rv=0; break;
+	case 2: case 66: {	/* fork / vfork(66) -- real host fork; r1 flags parent(0)/child(1) */
+		pid_t pid=fork();
+		if(pid<0){ syscall_ret(0,0,errno); if(TraceSys)fprintf(stderr," -> err\n"); return; }
+		if(pid==0){ R[0]=getppid(); R[1]=1; }	/* child */
+		else { R[0]=pid; R[1]=0; }		/* parent: child pid */
+		CC_C=0;
+		if(TraceSys) fprintf(stderr," -> fork %s\n", pid==0?"child":"parent");
+		return; }
+	case 7: case 84: {	/* wait(&status); 84 = 4.2BSD SYS_wait */
+		int st; pid_t pid=wait(&st);
+		if(pid<0){ e=errno; break; }
+		/* translate host status to 4.1 (exitcode<<8 | signal) */
+		{ int gs = WIFEXITED(st) ? (WEXITSTATUS(st)<<8)
+			 : WIFSIGNALED(st) ? (WTERMSIG(st)&0x7f) : 0;
+		  R[0]=pid; R[1]=gs; CC_C=0;
+		  if(TraceSys) fprintf(stderr," -> pid %d st %x\n", pid, gs);
+		  return; } }
+	case 42: {	/* pipe -> r0=readfd, r1=writefd */
+		int fds[2];
+		if(pipe(fds)<0){ e=errno; break; }
+		R[0]=fds[0]; R[1]=fds[1]; CC_C=0;
+		if(TraceSys) fprintf(stderr," -> pipe %d,%d\n", fds[0], fds[1]);
+		return; }
+	case 11:	/* exec(path, argv) -- envp inherited (kept as current) */
+		e=do_execve(sysarg(argbase,0), sysarg(argbase,1), 0);
+		if(e==0) return;		/* new image running */
+		break;
+	case 59:	/* execve(path, argv, envp) */
+		e=do_execve(sysarg(argbase,0), sysarg(argbase,1), sysarg(argbase,2));
+		if(e==0) return;
+		break;
+	case 43: {	/* times(buf) -> fill tms, return clock */
+		uint32_t buf=sysarg(argbase,0); clock_t c=clock();
+		w32(buf+0,(uint32_t)c); w32(buf+4,0); w32(buf+8,0); w32(buf+12,0);
+		rv=(long)time(0)*60; break; }
+	/* ---- 4.2BSD signal syscalls (reliable-signal API) ------------------
+	 * The sandbox never delivers a guest signal, so a batch tool (as, ld,
+	 * cc) only needs these to SUCCEED: the handler it installs is recorded
+	 * but never invoked. This is what lets the genuine 4.2/4.3 as run. */
+	case 108: {	/* sigvec(sig, vec, ovec): struct sigvec{handler,mask,onstack} */
+		int sig=sysarg(argbase,0); uint32_t vec=sysarg(argbase,1), ovec=sysarg(argbase,2);
+		if(sig<1 || sig>=32){ e=EINVAL; break; }
+		if(ovec){ w32(ovec+0, Gsig[sig]); w32(ovec+4, 0); w32(ovec+8, 0); }
+		if(vec) Gsig[sig] = r32(vec+0);		/* sv_handler */
+		rv=0; break; }
+	case 109:	/* sigblock(mask) -> old mask (none blocked in sandbox) */
+	case 110:	/* sigsetmask(mask) -> old mask */
+		rv=0; break;
+	case 111:	/* sigpause(mask) */
+		pause(); e=EINTR; break;
+	case 112: {	/* sigstack(ss, oss) */
+		uint32_t oss=sysarg(argbase,1);
+		if(oss){ w32(oss+0,0); w32(oss+4,0); } rv=0; break; }
+	/* ---- 4.2BSD stat family (new 64-byte struct stat) ---- */
+	case 38: {	/* stat(path, buf) */
+		struct stat st; char *p=hostpath(sysarg(argbase,0));
+		if(stat(p,&st)<0) e=errno; else put_guest_stat42(sysarg(argbase,1),&st); break; }
+	case 40: {	/* lstat(path, buf) */
+		struct stat st; char *p=hostpath(sysarg(argbase,0));
+		if(lstat(p,&st)<0) e=errno; else put_guest_stat42(sysarg(argbase,1),&st); break; }
+	case 62: {	/* fstat(fd, buf) */
+		struct stat st;
+		if(fstat(sysarg(argbase,0),&st)<0) e=errno; else put_guest_stat42(sysarg(argbase,1),&st); break; }
+	default:
+		fprintf(stderr, "apsim: syscall %u unimplemented -> EINVAL (pc=0x%08x)\n", code, R[PC]);
+		e=EINVAL; break;		/* real kernel fails unused/unknown numbers */
+	}
+	syscall_ret((uint32_t)rv,(uint32_t)rv2,e);
+	if(TraceSys) fprintf(stderr, e?" -> err %d\n":" -> %ld\n", e, rv);
+}
+
+/* ---- calls / callg / ret ---------------------------------------------- *
+ * VAX procedure call: push args (calls) or point at arg list (callg), build
+ * a call frame [saved PSW+mask+regs+ap+fp+pc], set ap/fp, enter at
+ * entry+2 (past the 2-byte register save mask). */
+static void do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount)
+{
+	uint16_t mask = r16(dest);
+	uint32_t sp = R[SP], i;
+	int spa = sp & 3;		/* stack-alignment bytes, recorded in frame */
+	sp &= ~3u;
+	/* push saved registers r11..r0 per mask: r11 highest address, r0 the
+	 * lowest, so a ret restoring r0..r11 from low to high matches */
+	for(i=12;i-- > 0;)
+		if(mask & (1u<<i)){ sp-=4; w32(sp,R[i]); }
+	sp-=4; w32(sp,R[PC]);		/* saved PC (return addr) */
+	sp-=4; w32(sp,R[FP]);		/* saved FP */
+	sp-=4; w32(sp,R[AP]);		/* saved AP */
+	/* frame longword: SPA<31:30> | S<29> | mask<27:16> | saved PSW<15:0> */
+	sp-=4; w32(sp, ((uint32_t)spa<<30) | ((uint32_t)(is_calls?1:0)<<29)
+		       | ((uint32_t)(mask&0xfff)<<16));
+	sp-=4; w32(sp,0);		/* condition-handler longword (0) */
+	R[FP]=sp;			/* fp points at the condition-handler word */
+	R[AP]=arglist;
+	R[SP]=sp;
+	CC_N=CC_Z=CC_V=CC_C=0;		/* entry mask would set trap-enables; cc cleared */
+	R[PC]=dest+2;			/* enter past the 2-byte register-save mask */
+	(void)argcount;
+}
+
+static void do_ret(void)
+{
+	uint32_t sp=R[FP];
+	uint32_t frameword;
+	uint16_t mask; int spa, s; uint32_t i;
+	sp+=4;				/* skip condition-handler longword */
+	frameword=r32(sp); sp+=4;
+	mask=(frameword>>16)&0x0fff; spa=(frameword>>30)&3; s=(frameword>>29)&1;
+	R[AP]=r32(sp); sp+=4;
+	R[FP]=r32(sp); sp+=4;
+	R[PC]=r32(sp); sp+=4;
+	for(i=0;i<12;i++)
+		if(mask&(1u<<i)){ R[i]=r32(sp); sp+=4; }
+	sp += spa;			/* undo calls' longword alignment */
+	if(s){				/* calls: remove the arg count word + args */
+		uint32_t n = r32(sp) & 0xff;
+		sp += 4 + 4*n;
+	}
+	R[SP]=sp;
+}
+
+/* ---- helpers for setting integer condition codes ---------------------- */
+static void setNZ(int32_t v){ CC_N=v<0; CC_Z=v==0; }
+
+/* sign-extend by type width to 64 for overflow checks */
+static int64_t sext64(uint32_t v,int type)
+{
+	if(type==TYPB) return (int8_t)v;
+	if(type==TYPW) return (int16_t)v;
+	return (int32_t)v;
+}
+static uint32_t maskby(uint32_t v,int type)
+{
+	if(type==TYPB) return v&0xff;
+	if(type==TYPW) return v&0xffff;
+	return v;
+}
+
+/* ---- packed decimal + editpc (4.1 printf %d/%e/%f go through these) ----- *
+ * A packed decimal string of `len' digits occupies len/2+1 bytes: two
+ * digits per byte, most-significant digit in the low nibble of the first
+ * byte, and the sign in the low nibble of the last byte (0xC/0xA/0xE/0xF
+ * positive, 0xB/0xD negative). */
+static int packed_digit(uint32_t addr, int len, int i /*0=MS*/)
+{
+	int nbytes=len/2+1, d=len-1-i, ni=d+1, bi=nbytes-1-ni/2, b=rb(addr+bi);
+	return (ni&1)? (b>>4)&0xf : b&0xf;
+}
+static int packed_sign_neg(uint32_t addr, int len)
+{
+	int s=rb(addr+len/2)&0xf; return (s==0x0b||s==0x0d);
+}
+/* read a packed-decimal string as a signed 64-bit integer (values wider than
+ * ~18 digits overflow -- rare; the same practical limit as cvtlp above). */
+static int64_t packed_to_i64(uint32_t addr, int len)
+{
+	int64_t v=0; int k;
+	for(k=0;k<len;k++) v=v*10+packed_digit(addr,len,k);
+	return packed_sign_neg(addr,len) ? -v : v;
+}
+/* val is 64-bit so the intermediate 17-digit packed values the float path
+ * builds (e.g. 1.5e16) don't overflow; the real cvtlp instruction still
+ * passes a 32-bit longword, which promotes cleanly. */
+static void cvtlp(int64_t val, int len, uint32_t dst)
+{
+	int nbytes=len/2+1, i, neg=val<0;
+	uint64_t a = neg? (uint64_t)(-val) : (uint64_t)val;
+	for(i=0;i<nbytes;i++) wb(dst+i,0);
+	wb(dst+nbytes-1, neg?0x0d:0x0c);		/* sign nibble */
+	for(i=0;i<len;i++){				/* i=0 => least significant */
+		int ni=i+1, bi=nbytes-1-ni/2, dig=a%10; a/=10;
+		unsigned char b=rb(dst+bi);
+		wb(dst+bi, (ni&1)? (b&0x0f)|(dig<<4) : (b&0xf0)|dig);
+	}
+	/* CC after cvtlp: N=neg&&nonzero, Z=zero, V=digits lost (a!=0) */
+	CC_N = neg && (val!=0); CC_Z = (val==0); CC_V = (a!=0); CC_C=0;
+}
+static void editpc(int len, uint32_t src, uint32_t patt, uint32_t dst)
+{
+	int neg = packed_sign_neg(src,len);
+	int signif=0, srci=0, zero=1, k;
+	unsigned char fill=0x20, plus=0x20, minus='-', signch;
+	uint32_t dp=dst; int b;
+	for(k=0;k<len;k++) if(packed_digit(src,len,k)) zero=0;
+	signch = neg?minus:plus;
+	for(;;){
+		b=rb(patt++);
+		if(b==0x00) break;			/* EO$END */
+		if(b==0x01){ if(!signif){ wb(dp++,signch); signif=1; } continue; }/* END_FLOAT */
+		if(b==0x02){ signif=0; continue; }	/* CLEAR_SIGNIF */
+		if(b==0x03){ signif=1; continue; }	/* SET_SIGNIF */
+		if(b==0x04){ wb(dp++,signch); continue; }/* STORE_SIGN */
+		if(b==0x40){ fill=rb(patt++); continue; }		/* LOAD_FILL */
+		if(b==0x41){ signch=rb(patt++); continue; }		/* LOAD_SIGN */
+		if(b==0x42){ int c=rb(patt++); plus=c; if(!neg)signch=c; continue; }/* LOAD_PLUS */
+		if(b==0x43){ int c=rb(patt++); minus=c; if(neg)signch=c; continue; }/* LOAD_MINUS */
+		if(b==0x44){ int c=rb(patt++); wb(dp++, signif?c:fill); continue; }/* INSERT */
+		if(b==0x45){ (void)rb(patt++); continue; }		/* BLANK_ZERO (approx) */
+		if((b&0xf0)==0x80){ int n=b&0xf; while(n--) wb(dp++,fill); continue; }/* FILL */
+		if((b&0xf0)==0x90){ int n=b&0xf; while(n-- && srci<len){	/* MOVE */
+			int dig=packed_digit(src,len,srci++); if(dig) signif=1;
+			wb(dp++, signif? '0'+dig : fill); } continue; }
+		if((b&0xf0)==0xa0){ int n=b&0xf; while(n-- && srci<len){	/* FLOAT */
+			int dig=packed_digit(src,len,srci++);
+			if(dig && !signif){ wb(dp++,signch); signif=1; }
+			wb(dp++, signif? '0'+dig : fill); } continue; }
+		/* unknown operator: stop defensively */
+		break;
+	}
+	R[0]=0; R[1]=src; R[2]=0; R[3]=patt; R[4]=0; R[5]=dp;
+	CC_N = neg && !zero; CC_Z = zero; CC_V = 0; CC_C = signif;
+}
+
+/* the main execution loop lives in exec(); FP ops are dispatched here.
+ * Returns 1 if the opcode was a recognized/handled FP instruction. */
+static int fp_dispatch(int op, struct opnd *ops, int type);
+
+#include "apsim_exec.h"
+
+/* ---- FP11 floating point ----------------------------------------------- *
+ * VAX F/D formats: sign, 8-bit excess-128 exponent, hidden-1 fraction,
+ * stored word-swapped.  The normalized fraction is in [0.5,1) -- the hidden
+ * bit has weight 1/2 -- so a stored (sign,exp,frac) denotes
+ *   (1 + frac/2^fbits) * 2^(exp-129)
+ * (the -129, not -128, is the /2 for the hidden bit being the half place;
+ * getting this wrong made every constant read 2x too large). */
+/* (The former host-`double` VAX-float converters lived here.  All FP is now
+ * done bit-exactly in software via cross/vaxfp.h -- no host float/double is
+ * used anywhere in the instruction emulation, so results are identical on
+ * every host.) */
+/* ---- bit-exact (softfloat) helpers: unpack raw operand, store Vfp, set CC --
+ * The host-double path above is 3 mantissa bits short of VAX D and does not
+ * reproduce real-VAX results; these use vaxfp.h so add/sub/mul/div/cmp/mov/mneg
+ * and F<->D/int converts are bit-for-bit correct (verified: apsim then rebuilds
+ * the genuine libnm.a byte-for-byte). */
+static Vfp vfp_op(struct opnd *o, int isd)
+{ return isd ? vfp_unpack_d(o->val,o->val2) : vfp_unpack_f(o->val); }
+static void vfp_setcc(Vfp v)
+{ CC_N = (v.cls==VFP_NORM && v.sign); CC_Z = (v.cls==VFP_ZERO); CC_V=0; CC_C=0; }
+static int vfp_store(struct opnd *o, Vfp v, int isd)
+{
+	if(isd){ uint32_t lo,hi; vfp_pack_d(v,&lo,&hi); store_opnd_q(o,lo,hi); }
+	else store_opnd(o, TYPF, vfp_pack_f(v));
+	vfp_setcc(v); return 1;
+}
+/* G_floating (0xFD escape, 8 bytes): reuses Vfp/vaxfp; opcode low byte mirrors
+ * the F range (addg2=0x40 like addf2, movg=0x50 like movf).  H_floating uses
+ * the 128-bit Hfp path over the 16-byte (val..val4) operand descriptor. */
+static Vfp vfp_op_g(struct opnd *o){ return vfp_unpack_g(o->val, o->val2); }
+static int vfp_store_g(struct opnd *o, Vfp v)
+{ uint32_t lo,hi; vfp_pack_g(v,&lo,&hi); store_opnd_q(o,lo,hi); vfp_setcc(v); return 1; }
+static Hfp hfp_op(struct opnd *o){ return hfp_unpack(o->val,o->val2,o->val3,o->val4); }
+static void hfp_setcc(Hfp v){ CC_N=(v.cls==VFP_NORM&&v.sign); CC_Z=(v.cls==VFP_ZERO); CC_V=0; CC_C=0; }
+static int hfp_store(struct opnd *o, Hfp v)
+{ uint32_t a,b,c,d; hfp_pack(v,&a,&b,&c,&d); store_opnd_o(o,a,b,c,d); hfp_setcc(v); return 1; }
+
+static int fp_dispatch_gh(int op, struct opnd *ops)
+{
+	switch(op){
+	/* ---- G arithmetic (2- & 3-operand; sub/div = ops[1] OP ops[0]) ---- */
+	case 0x140: return vfp_store_g(&ops[1], vfp_add(vfp_op_g(&ops[1]),vfp_op_g(&ops[0]),VAXFP_FBITS_G));
+	case 0x141: return vfp_store_g(&ops[2], vfp_add(vfp_op_g(&ops[0]),vfp_op_g(&ops[1]),VAXFP_FBITS_G));
+	case 0x142: return vfp_store_g(&ops[1], vfp_sub(vfp_op_g(&ops[1]),vfp_op_g(&ops[0]),VAXFP_FBITS_G));
+	case 0x143: return vfp_store_g(&ops[2], vfp_sub(vfp_op_g(&ops[1]),vfp_op_g(&ops[0]),VAXFP_FBITS_G));
+	case 0x144: return vfp_store_g(&ops[1], vfp_mul(vfp_op_g(&ops[1]),vfp_op_g(&ops[0]),VAXFP_FBITS_G));
+	case 0x145: return vfp_store_g(&ops[2], vfp_mul(vfp_op_g(&ops[0]),vfp_op_g(&ops[1]),VAXFP_FBITS_G));
+	case 0x146: return vfp_store_g(&ops[1], vfp_div(vfp_op_g(&ops[1]),vfp_op_g(&ops[0]),VAXFP_FBITS_G));
+	case 0x147: return vfp_store_g(&ops[2], vfp_div(vfp_op_g(&ops[1]),vfp_op_g(&ops[0]),VAXFP_FBITS_G));
+	case 0x150: return vfp_store_g(&ops[1], vfp_op_g(&ops[0]));			/* movg  */
+	case 0x152: return vfp_store_g(&ops[1], vfp_neg(vfp_op_g(&ops[0])));		/* mnegg */
+	case 0x153: vfp_setcc(vfp_op_g(&ops[0])); return 1;				/* tstg  */
+	case 0x151: { int c=vfp_cmp(vfp_op_g(&ops[0]),vfp_op_g(&ops[1]));		/* cmpg  */
+		CC_N=c<0; CC_Z=c==0; CC_V=0; CC_C=0; return 1; }
+	/* ---- G conversions ---- */
+	case 0x133: return vfp_store(&ops[1], vfp_round_to(vfp_op_g(&ops[0]),VAXFP_FBITS_F), 0);	/* cvtgf */
+	case 0x199: return vfp_store_g(&ops[1], vfp_unpack_f(ops[0].val));		/* cvtfg */
+	case 0x14c: return vfp_store_g(&ops[1], vfp_from_long((int8_t)ops[0].val));	/* cvtbg */
+	case 0x14d: return vfp_store_g(&ops[1], vfp_from_long((int16_t)ops[0].val));	/* cvtwg */
+	case 0x14e: return vfp_store_g(&ops[1], vfp_from_long((int32_t)ops[0].val));	/* cvtlg */
+	case 0x148: { int32_t r=vfp_to_long(vfp_op_g(&ops[0]),0); store_opnd(&ops[1],TYPB,r&0xff); setNZ((int8_t)r);CC_V=0;CC_C=0; return 1; } /* cvtgb */
+	case 0x149: { int32_t r=vfp_to_long(vfp_op_g(&ops[0]),0); store_opnd(&ops[1],TYPW,r&0xffff); setNZ((int16_t)r);CC_V=0;CC_C=0; return 1; } /* cvtgw */
+	case 0x14a: { int32_t r=vfp_to_long(vfp_op_g(&ops[0]),0); store_opnd(&ops[1],TYPL,r); setNZ(r);CC_V=0;CC_C=0; return 1; }		/* cvtgl  */
+	case 0x14b: { int32_t r=vfp_to_long(vfp_op_g(&ops[0]),1); store_opnd(&ops[1],TYPL,r); setNZ(r);CC_V=0;CC_C=0; return 1; }		/* cvtrgl */
+	case 0x14f: {	/* acbg limit,add,index.m,disp -- add then compare-and-branch */
+		Vfp lim=vfp_op_g(&ops[0]), add=vfp_op_g(&ops[1]), idx=vfp_op_g(&ops[2]);
+		idx=vfp_add(idx,add,VAXFP_FBITS_G); vfp_store_g(&ops[2],idx);
+		if(add.sign ? vfp_cmp(idx,lim)>=0 : vfp_cmp(idx,lim)<=0) R[15]=ops[3].addr;
+		return 1; }
+	case 0x155: {	/* polyg x, degree, tbl -> r0:r1 (Horner, like polyd) */
+		Vfp x=vfp_op_g(&ops[0]), acc=vfp_zero(); int deg=ops[1].val&0xffff, k;
+		uint32_t tbl=ops[2].addr, lo, hi;
+		for(k=0;k<=deg;k++){
+			Vfp c=vfp_unpack_g(r32(tbl+k*8), r32(tbl+k*8+4));
+			acc=vfp_add(vfp_mul(acc,x,VAXFP_FBITS_G), c, VAXFP_FBITS_G);
+		}
+		vfp_pack_g(acc,&lo,&hi); R[0]=lo; R[1]=hi; R[2]=0; R[3]=tbl;
+		vfp_setcc(acc); return 1; }
+	case 0x154: {	/* emodg mulr, mulrx.rw, muld, int.wl, fract.wg */
+		Vfp mulr=vfp_op_g(&ops[0]), muld=vfp_op_g(&ops[2]);
+		Vfp prod=vfp_mul(mulr,muld,VAXFP_FBITS_G);	/* mulrx extension bits ignored */
+		int32_t ip=vfp_to_long(prod,0);
+		Vfp fp=vfp_sub(prod, vfp_from_long(ip), VAXFP_FBITS_G);
+		store_opnd(&ops[3],TYPL,(uint32_t)ip); vfp_store_g(&ops[4],fp);
+		return 1; }
+
+	/* ---- H_floating (128-bit) + octaword move/clear ---- */
+	case 0x160: return hfp_store(&ops[1], hfp_add(hfp_op(&ops[1]),hfp_op(&ops[0])));	/* addh2 */
+	case 0x161: return hfp_store(&ops[2], hfp_add(hfp_op(&ops[0]),hfp_op(&ops[1])));	/* addh3 */
+	case 0x162: return hfp_store(&ops[1], hfp_sub(hfp_op(&ops[1]),hfp_op(&ops[0])));	/* subh2 */
+	case 0x163: return hfp_store(&ops[2], hfp_sub(hfp_op(&ops[1]),hfp_op(&ops[0])));	/* subh3 */
+	case 0x164: return hfp_store(&ops[1], hfp_mul(hfp_op(&ops[1]),hfp_op(&ops[0])));	/* mulh2 */
+	case 0x165: return hfp_store(&ops[2], hfp_mul(hfp_op(&ops[0]),hfp_op(&ops[1])));	/* mulh3 */
+	case 0x166: return hfp_store(&ops[1], hfp_div(hfp_op(&ops[1]),hfp_op(&ops[0])));	/* divh2 */
+	case 0x167: return hfp_store(&ops[2], hfp_div(hfp_op(&ops[1]),hfp_op(&ops[0])));	/* divh3 */
+	case 0x170: return hfp_store(&ops[1], hfp_op(&ops[0]));				/* movh  */
+	case 0x172: return hfp_store(&ops[1], hfp_neg(hfp_op(&ops[0])));			/* mnegh */
+	case 0x173: hfp_setcc(hfp_op(&ops[0])); return 1;				/* tsth  */
+	case 0x171: { int c=hfp_cmp(hfp_op(&ops[0]),hfp_op(&ops[1]));			/* cmph  */
+		CC_N=c<0; CC_Z=c==0; CC_V=0; CC_C=0; return 1; }
+	case 0x17c: store_opnd_o(&ops[0],0,0,0,0); CC_N=0;CC_Z=1;CC_V=0;CC_C=0; return 1;	/* clrh/clro */
+	case 0x17e: store_opnd(&ops[1],TYPL,ops[0].addr);				/* movah/movao */
+		CC_N=((int32_t)ops[0].addr<0); CC_Z=(ops[0].addr==0); CC_V=0; return 1;
+	case 0x17f: R[SP]-=4; w32(R[SP],ops[0].addr);					/* pushah/pushao */
+		CC_N=((int32_t)ops[0].addr<0); CC_Z=(ops[0].addr==0); CC_V=0; return 1;
+	case 0x17d: {	/* movo: raw octaword (16-byte) move */
+		uint32_t a=ops[0].val,b=ops[0].val2,c=ops[0].val3,d=ops[0].val4;
+		store_opnd_o(&ops[1],a,b,c,d);
+		CC_N=((int32_t)d<0); CC_Z=(!a&&!b&&!c&&!d); CC_V=0;CC_C=0; return 1; }
+	case 0x16c: return hfp_store(&ops[1], hfp_from_long((int8_t)ops[0].val));	/* cvtbh */
+	case 0x16d: return hfp_store(&ops[1], hfp_from_long((int16_t)ops[0].val));	/* cvtwh */
+	case 0x16e: return hfp_store(&ops[1], hfp_from_long((int32_t)ops[0].val));	/* cvtlh */
+	case 0x168: { int32_t r=hfp_to_long(hfp_op(&ops[0]),0); store_opnd(&ops[1],TYPB,r&0xff); setNZ((int8_t)r);CC_V=0;CC_C=0; return 1; }	/* cvthb */
+	case 0x169: { int32_t r=hfp_to_long(hfp_op(&ops[0]),0); store_opnd(&ops[1],TYPW,r&0xffff); setNZ((int16_t)r);CC_V=0;CC_C=0; return 1; }	/* cvthw */
+	case 0x16a: { int32_t r=hfp_to_long(hfp_op(&ops[0]),0); store_opnd(&ops[1],TYPL,r); setNZ(r);CC_V=0;CC_C=0; return 1; }	/* cvthl  */
+	case 0x16b: { int32_t r=hfp_to_long(hfp_op(&ops[0]),1); store_opnd(&ops[1],TYPL,r); setNZ(r);CC_V=0;CC_C=0; return 1; }	/* cvtrhl */
+	case 0x198: return hfp_store(&ops[1], vfp_to_hfp(vfp_unpack_f(ops[0].val)));			/* cvtfh */
+	case 0x132: return hfp_store(&ops[1], vfp_to_hfp(vfp_unpack_d(ops[0].val,ops[0].val2)));		/* cvtdh */
+	case 0x156: return hfp_store(&ops[1], vfp_to_hfp(vfp_unpack_g(ops[0].val,ops[0].val2)));		/* cvtgh */
+	case 0x1f6: return vfp_store(&ops[1], vfp_round_to(hfp_to_vfp(hfp_op(&ops[0])),VAXFP_FBITS_F), 0);	/* cvthf */
+	case 0x1f7: return vfp_store(&ops[1], vfp_round_to(hfp_to_vfp(hfp_op(&ops[0])),VAXFP_FBITS_D), 1);	/* cvthd */
+	case 0x176: return vfp_store_g(&ops[1], vfp_round_to(hfp_to_vfp(hfp_op(&ops[0])),VAXFP_FBITS_G));	/* cvthg */
+	case 0x16f: {	/* acbh limit,add,index.m,disp */
+		Hfp lim=hfp_op(&ops[0]), add=hfp_op(&ops[1]), idx=hfp_op(&ops[2]);
+		idx=hfp_add(idx,add); hfp_store(&ops[2],idx);
+		if(add.sign ? hfp_cmp(idx,lim)>=0 : hfp_cmp(idx,lim)<=0) R[15]=ops[3].addr;
+		return 1; }
+	case 0x175: {	/* polyh x, degree, tbl -> r0:r3 */
+		Hfp x=hfp_op(&ops[0]), acc=hfp_zero(); int deg=ops[1].val&0xffff, k;
+		uint32_t tbl=ops[2].addr, a,b,c,d;
+		for(k=0;k<=deg;k++){ Hfp cf=hfp_unpack(r32(tbl+k*16),r32(tbl+k*16+4),r32(tbl+k*16+8),r32(tbl+k*16+12));
+			acc=hfp_add(hfp_mul(acc,x),cf); }
+		hfp_pack(acc,&a,&b,&c,&d); R[0]=a;R[1]=b;R[2]=c;R[3]=d; R[4]=0;R[5]=tbl; hfp_setcc(acc); return 1; }
+	case 0x174: {	/* emodh mulr,mulrx.rw,muld,int.wl,fract.wh */
+		Hfp mulr=hfp_op(&ops[0]), muld=hfp_op(&ops[2]), prod=hfp_mul(mulr,muld);
+		int32_t ip=hfp_to_long(prod,0); Hfp fp=hfp_sub(prod,hfp_from_long(ip));
+		store_opnd(&ops[3],TYPL,(uint32_t)ip); hfp_store(&ops[4],fp); return 1; }
+	}
+	return 0;
+}
+
+/* ---- VAX Vector Architecture (VAX 6000-400 / 9000) -------------------------
+ * 16 vector registers V0-V15, each 64 elements x 64 bits; VLR (7-bit length),
+ * VMR (64-bit mask, one bit per element), VCR (7-bit count).  All ops ride the
+ * 0xFD escape (opcode 0x1xx; see as/instrs.esc).  The Va/Vb/Vc register numbers
+ * and the mask/exception flags are packed into a 16-bit VECTOR CONTROL WORD --
+ * a normal read operand (ops[0]): <15>MOE <14>MTF <13>MI/EXC <12>0 <11:8>Va
+ * <7:4>Vb <3:0>Vc.  Semantics per the VSI VAX MACRO & Instruction Set Ref, Ch10:
+ * VV = Va OP Vb -> Vc; VS = scalar OP Vb -> Vc; masked so only elements i<VLR
+ * with VMR<i> matching MTF (when MOE=1) are written.  Float uses vaxfp softfloat.
+ */
+static uint64_t Vreg[16][64];	/* [register][element] */
+static int Vlr = 0;		/* vector length register (0..64) */
+static uint64_t Vmr = 0;	/* vector mask register (bit i = element i) */
+static int Vcr = 0;		/* vector count register */
+
+static Vfp vec_unpack(uint64_t e, int dt)	/* dt: 1=G,2=F,3=D */
+{
+	if(dt==2) return vfp_unpack_f((uint32_t)e);
+	if(dt==1) return vfp_unpack_g((uint32_t)e, (uint32_t)(e>>32));
+	return vfp_unpack_d((uint32_t)e, (uint32_t)(e>>32));
+}
+static uint64_t vec_pack(Vfp v, int dt)
+{
+	uint32_t lo,hi;
+	if(dt==2) return vfp_pack_f(v);
+	if(dt==1) vfp_pack_g(v,&lo,&hi); else vfp_pack_d(v,&lo,&hi);
+	return (uint64_t)lo | ((uint64_t)hi<<32);
+}
+static int vec_fbits(int dt){ return dt==2?VAXFP_FBITS_F : dt==1?VAXFP_FBITS_G : VAXFP_FBITS_D; }
+
+static int vec_dispatch(int op, struct opnd *ops)
+{
+	int byte = op & 0xff, i;
+
+	/* ---- processor-register moves + sync (no control word) ----
+	 * MTVP/MFVP regnum codes are an apsim convention (0=VLR,1=VMRLO,2=VMRHI,
+	 * 3=VCR); the real VMS codes live in a manual figure and only matter for
+	 * running genuine VMS vector binaries, which is out of scope. */
+	if(byte==0xa9){	/* mtvp regnum.rw, src.rl */
+		int reg=ops[0].val&0xffff; uint32_t v=ops[1].val;
+		switch(reg){
+		case 0: Vlr = v>64?64:(int)(v&0x7f); break;
+		case 1: Vmr = (Vmr & ~0xffffffffULL) | v; break;
+		case 2: Vmr = (Vmr & 0xffffffffULL) | ((uint64_t)v<<32); break;
+		case 3: Vcr = v & 0x7f; break;
+		}
+		return 1; }
+	if(byte==0x31){	/* mfvp regnum.rw, dst.wl */
+		int reg=ops[0].val&0xffff; uint32_t v=0;
+		switch(reg){
+		case 0: v=Vlr; break; case 1: v=(uint32_t)Vmr; break;
+		case 2: v=(uint32_t)(Vmr>>32); break; case 3: v=Vcr; break;
+		}
+		store_opnd(&ops[1],TYPL,v); return 1; }
+	if(byte==0xa8) return 1;	/* vsync: single-threaded, in-order sim -> no-op */
+
+	/* everything else: ops[0] = 16-bit vector control word */
+	{
+	int cw = ops[0].val & 0xffff;
+	int Vc=cw&0xf, Vb=(cw>>4)&0xf, Va=(cw>>8)&0xf;
+	int moe=(cw>>15)&1, mtf=(cw>>14)&1;
+	#define VECON(i)  (!moe || (((Vmr>>(i))&1)==(unsigned)mtf))
+
+	/* memory: strided load/store (base+ i*stride) and gather/scatter (base+Vb[i]) */
+	if(byte==0x34||byte==0x36||byte==0x9c||byte==0x9e){	/* vldl/vldq/vstl/vstq */
+		uint32_t base=ops[1].addr; int32_t stride=(int32_t)ops[2].val;
+		int isq=(byte==0x36||byte==0x9e), isst=(byte==0x9c||byte==0x9e);
+		for(i=0;i<Vlr;i++){ if(!VECON(i)) continue; uint32_t a=base+(uint32_t)(i*stride);
+			if(isst){ w32(a,(uint32_t)Vreg[Vc][i]); if(isq) w32(a+4,(uint32_t)(Vreg[Vc][i]>>32)); }
+			else { uint64_t e=r32(a); if(isq) e|=((uint64_t)r32(a+4)<<32); Vreg[Vc][i]=e; } }
+		return 1; }
+	if(byte==0x35||byte==0x37||byte==0x9d||byte==0x9f){	/* vgathl/vgathq/vscatl/vscatq */
+		uint32_t base=ops[1].addr; int isq=(byte==0x37||byte==0x9f), issc=(byte==0x9d||byte==0x9f);
+		for(i=0;i<Vlr;i++){ if(!VECON(i)) continue; uint32_t a=base+(uint32_t)Vreg[Vb][i];
+			if(issc){ w32(a,(uint32_t)Vreg[Vc][i]); if(isq) w32(a+4,(uint32_t)(Vreg[Vc][i]>>32)); }
+			else { uint64_t e=r32(a); if(isq) e|=((uint64_t)r32(a+4)<<32); Vreg[Vc][i]=e; } }
+		return 1; }
+
+	/* iota: masked-compressed index*stride vector, count -> VCR */
+	if(byte==0xed){ int32_t stride=(int32_t)ops[1].val; int j=0;
+		for(i=0;i<Vlr;i++) if((int)((Vmr>>i)&1)==mtf) Vreg[Vc][j++]=(uint32_t)(i*stride);
+		Vcr=j; return 1; }
+
+	/* merge: enabled elements take Va/scalar, others take Vb */
+	if(byte==0xee||byte==0xef){ int vs=(byte==0xef); uint64_t sc=vs?(uint64_t)ops[1].val:0;
+		for(i=0;i<Vlr;i++){ int en=((int)((Vmr>>i)&1)==mtf);
+			Vreg[Vc][i]= en ? (vs?sc:Vreg[Va][i]) : Vreg[Vb][i]; }
+		return 1; }
+
+	if(byte==0xec) return 1;	/* vvcvt: convert-function codes are in a manual
+					 * figure (not in the text); recognized, deferred. */
+
+	int vs=byte&1;			/* odd opcode = vector-scalar */
+	int dt=(byte>>1)&3;		/* 0=L,1=G,2=F,3=D */
+	int grp=byte&0xf8;		/* operation group: 80 add,88 sub,a0 mul,a8 div,c0 cmp */
+	uint64_t sc = vs ? ((dt==0||dt==2) ? (uint64_t)ops[1].val
+			   : ((uint64_t)ops[1].val | ((uint64_t)ops[1].val2<<32))) : 0;
+
+	/* compare: set VMR<i> from the relation (compare fn in cw<3:0>).  Codes
+	 * 1..6 = GTR/EQL/GEQ/LSS/NEQ/LEQ (apsim convention; real codes are in a
+	 * manual figure, immaterial since we encode and decode both sides). */
+	if(grp==0xc0){ int fn=cw&0xf;
+		for(i=0;i<Vlr;i++){ if(!VECON(i)) continue;
+			uint64_t a=vs?sc:Vreg[Va][i], b=Vreg[Vb][i]; int rel,t;
+			if(dt==0){ int32_t x=(int32_t)a,y=(int32_t)b; rel=x<y?-1:x>y?1:0; }
+			else rel=vfp_cmp(vec_unpack(a,dt),vec_unpack(b,dt));
+			switch(fn){ case 1:t=rel>0;break; case 2:t=rel==0;break; case 3:t=rel>=0;break;
+				    case 4:t=rel<0;break; case 5:t=rel!=0;break; case 6:t=rel<=0;break; default:t=0; }
+			if(t) Vmr|=(1ULL<<i); else Vmr&=~(1ULL<<i); }
+		return 1; }
+
+	/* arithmetic + logical/shift, element-wise under mask */
+	for(i=0;i<Vlr;i++){ if(!VECON(i)) continue;
+		uint64_t a=vs?sc:Vreg[Va][i], b=Vreg[Vb][i], r;
+		if(dt==0 && byte>=0xc8){		/* longword logical/shift */
+			uint32_t x=(uint32_t)a,y=(uint32_t)b,z;
+			switch(byte&0xfe){
+			case 0xc8: z=x|y; break;	/* bis */
+			case 0xcc: z=y&~x; break;	/* bic: Vb AND NOT Va */
+			case 0xe8: z=x^y; break;	/* xor */
+			case 0xe0: z=x>>(y&31); break;	/* srl */
+			case 0xe4: z=x<<(y&31); break;	/* sll */
+			default: z=0; break; }
+			r=(uint64_t)z | (b & 0xffffffff00000000ULL);	/* Vb<63:32> passthrough */
+		} else if(dt==0){			/* longword integer add/sub/mul */
+			uint32_t x=(uint32_t)a,y=(uint32_t)b,z;
+			z = grp==0x80?x+y : grp==0x88?x-y : x*y;	/* add/sub/mul */
+			r=(uint64_t)z;
+		} else {				/* F/D/G float add/sub/mul/div */
+			Vfp fa=vec_unpack(a,dt), fb=vec_unpack(b,dt), fr; int fbn=vec_fbits(dt);
+			fr = grp==0x80?vfp_add(fa,fb,fbn) : grp==0x88?vfp_sub(fa,fb,fbn)
+			   : grp==0xa0?vfp_mul(fa,fb,fbn) : vfp_div(fa,fb,fbn);
+			r=vec_pack(fr,dt);
+		}
+		Vreg[Vc][i]=r;
+	}
+	return 1;
+	#undef VECON
+	}
+}
+
+static int fp_dispatch(int op, struct opnd *ops, int type)
+{
+	if(op & 0x100){
+		int b=op&0xff;	/* vector ops share the 0xFD escape with G/H; route by byte */
+		if(b==0x31||(b>=0x34&&b<=0x37)||(b>=0x80&&b<=0x8f)||(b>=0x9c&&b<=0x9f)||
+		   (b>=0xa0&&b<=0xaf)||(b>=0xc0&&b<=0xef))
+			return vec_dispatch(op, ops);
+		return fp_dispatch_gh(op, ops);	/* 0xFD-escape G/H_floating */
+	}
+	switch(op){
+	case 0x40: case 0x60:	/* addf2/addd2 */
+	case 0x41: case 0x61:	/* addf3/addd3 */
+	case 0x42: case 0x62:	/* subf2/subd2 */
+	case 0x43: case 0x63:	/* subf3/subd3 */
+	case 0x44: case 0x64:	/* mulf2/muld2 */
+	case 0x45: case 0x65:	/* mulf3/muld3 */
+	case 0x46: case 0x66:	/* divf2/divd2 */
+	case 0x47: case 0x67:	/* divf3/divd3 */
+	case 0x50: case 0x70:	/* movf/movd */
+	case 0x51: case 0x71:	/* cmpf/cmpd */
+	case 0x52: case 0x72:	/* mnegf/mnegd */
+	case 0x53: case 0x73:	/* tstf/tstd */
+	case 0x76:	/* cvtdf */
+	case 0x56:	/* cvtfd */
+		break;
+	case 0x4f: case 0x6f: {	/* acbf/acbd  limit,add,index.m,disp.bw (soft) */
+		int isd=(op&0x20)!=0, fb=isd?VAXFP_FBITS_D:VAXFP_FBITS_F;
+		Vfp lim=vfp_op(&ops[0],isd), add=vfp_op(&ops[1],isd), idx=vfp_op(&ops[2],isd);
+		idx=vfp_add(idx,add,fb); vfp_store(&ops[2],idx,isd);
+		if(add.sign ? vfp_cmp(idx,lim)>=0 : vfp_cmp(idx,lim)<=0) R[15]=ops[3].addr;
+		return 1; }
+	case 0x4a: case 0x4b:	/* cvtfl/cvtrfl: F -> long (soft) */
+		{ int32_t r=vfp_to_long(vfp_unpack_f(ops[0].val), op==0x4b);
+		  store_opnd(&ops[1],TYPL,(uint32_t)r); setNZ(r);CC_V=0;CC_C=0; return 1; }
+	case 0x6a: case 0x6b:	/* cvtdl/cvtrdl: D -> long (soft) */
+		{ int32_t r=vfp_to_long(vfp_unpack_d(ops[0].val,ops[0].val2), op==0x6b);
+		  store_opnd(&ops[1],TYPL,(uint32_t)r); setNZ(r);CC_V=0;CC_C=0; return 1; }
+	case 0x4c:	/* cvtbf: byte -> F */
+		return vfp_store(&ops[1], vfp_from_long((int8_t)ops[0].val), 0);
+	case 0x4d:	/* cvtwf: word -> F */
+		return vfp_store(&ops[1], vfp_from_long((int16_t)ops[0].val), 0);
+	case 0x4e:	/* cvtlf: long -> F (bit-exact, rounds if >23 sig bits) */
+		return vfp_store(&ops[1], vfp_from_long((int32_t)ops[0].val), 0);
+	case 0x6c:	/* cvtbd: byte -> D */
+		return vfp_store(&ops[1], vfp_from_long((int8_t)ops[0].val), 1);
+	case 0x6d:	/* cvtwd: word -> D */
+		return vfp_store(&ops[1], vfp_from_long((int16_t)ops[0].val), 1);
+	case 0x6e:	/* cvtld: long -> D (bit-exact) */
+		return vfp_store(&ops[1], vfp_from_long((int32_t)ops[0].val), 1);
+	case 0x48:	/* cvtfb: F -> byte (soft) */
+		{ int32_t r=vfp_to_long(vfp_unpack_f(ops[0].val),0); store_opnd(&ops[1],TYPB,r&0xff); setNZ((int8_t)r);CC_V=0;CC_C=0; return 1; }
+	case 0x49:	/* cvtfw: F -> word (soft) */
+		{ int32_t r=vfp_to_long(vfp_unpack_f(ops[0].val),0); store_opnd(&ops[1],TYPW,r&0xffff); setNZ((int16_t)r);CC_V=0;CC_C=0; return 1; }
+	case 0x68:	/* cvtdb: D -> byte (soft) */
+		{ int32_t r=vfp_to_long(vfp_unpack_d(ops[0].val,ops[0].val2),0); store_opnd(&ops[1],TYPB,r&0xff); setNZ((int8_t)r);CC_V=0;CC_C=0; return 1; }
+	case 0x69:	/* cvtdw: D -> word (soft) */
+		{ int32_t r=vfp_to_long(vfp_unpack_d(ops[0].val,ops[0].val2),0); store_opnd(&ops[1],TYPW,r&0xffff); setNZ((int16_t)r);CC_V=0;CC_C=0; return 1; }
+	case 0x54: case 0x74: {	/* emodf/emodd: extended multiply, split int/fract (soft) */
+		int isd=(op&0x20)!=0, fb=isd?VAXFP_FBITS_D:VAXFP_FBITS_F;
+		Vfp mulr=vfp_op(&ops[0],isd), muld=vfp_op(&ops[2],isd);	/* mulrx (ops[1]) extension ignored */
+		Vfp prod=vfp_mul(mulr,muld,fb);
+		int32_t ip=vfp_to_long(prod,0);
+		Vfp fp=vfp_sub(prod, vfp_from_long(ip), fb);
+		store_opnd(&ops[3],TYPL,(uint32_t)ip); vfp_store(&ops[4],fp,isd);
+		return 1; }
+	case 0x55: case 0x75: {	/* polyf/polyd: Horner, result -> r0(:r1) (soft) */
+		int isd=(op&0x20)!=0, step=isd?8:4, fb=isd?VAXFP_FBITS_D:VAXFP_FBITS_F, k;
+		int degree=ops[1].val&0xffff; uint32_t tbl=ops[2].addr;
+		Vfp x=vfp_op(&ops[0],isd), acc=vfp_zero();
+		for(k=0;k<=degree;k++){
+			Vfp c = isd ? vfp_unpack_d(r32(tbl+k*step),r32(tbl+k*step+4)) : vfp_unpack_f(r32(tbl+k*step));
+			acc = vfp_add(vfp_mul(acc,x,fb), c, fb);
+		}
+		if(isd){ uint32_t lo,hi; vfp_pack_d(acc,&lo,&hi); R[0]=lo; R[1]=hi; }
+		else R[0]=vfp_pack_f(acc);
+		R[2]=0; R[3]=tbl; vfp_setcc(acc);
+		return 1; }
+	default: return 0;
+	}
+	{
+		int isd = (op&0x20)!=0;
+		int fb  = isd ? VAXFP_FBITS_D : VAXFP_FBITS_F;
+		/* bit-exact softfloat.  ops[].val (+val2 for D) hold the raw VAX bits. */
+		switch(op){
+		case 0x56:	/* cvtfd: F -> D (exact widening) */
+			return vfp_store(&ops[1], vfp_round_to(vfp_unpack_f(ops[0].val),VAXFP_FBITS_D), 1);
+		case 0x76:	/* cvtdf: D -> F (rounds) */
+			return vfp_store(&ops[1], vfp_round_to(vfp_unpack_d(ops[0].val,ops[0].val2),VAXFP_FBITS_F), 0);
+		case 0x50: case 0x70:	/* movf/movd */
+			return vfp_store(&ops[1], vfp_op(&ops[0],isd), isd);
+		case 0x52: case 0x72:	/* mnegf/mnegd */
+			return vfp_store(&ops[1], vfp_neg(vfp_op(&ops[0],isd)), isd);
+		case 0x53: case 0x73:	/* tstf/tstd */
+			vfp_setcc(vfp_op(&ops[0],isd)); return 1;
+		case 0x51: case 0x71: {	/* cmpf/cmpd */
+			int c=vfp_cmp(vfp_op(&ops[0],isd), vfp_op(&ops[1],isd));
+			CC_N=(c<0); CC_Z=(c==0); CC_V=0; CC_C=0; return 1; }
+		/* 2-op: dst OP= src (dst=ops[1],src=ops[0]).  3-op: dst = src2 OP src1
+		 * (src1=ops[0],src2=ops[1],dst=ops[2]); non-commutative sub/div follow
+		 * the integer subl3/divl3 convention (ops[1] OP ops[0]). */
+		case 0x40: case 0x60: return vfp_store(&ops[1], vfp_add(vfp_op(&ops[1],isd),vfp_op(&ops[0],isd),fb), isd);
+		case 0x41: case 0x61: return vfp_store(&ops[2], vfp_add(vfp_op(&ops[0],isd),vfp_op(&ops[1],isd),fb), isd);
+		case 0x42: case 0x62: return vfp_store(&ops[1], vfp_sub(vfp_op(&ops[1],isd),vfp_op(&ops[0],isd),fb), isd);
+		case 0x43: case 0x63: return vfp_store(&ops[2], vfp_sub(vfp_op(&ops[1],isd),vfp_op(&ops[0],isd),fb), isd);
+		case 0x44: case 0x64: return vfp_store(&ops[1], vfp_mul(vfp_op(&ops[1],isd),vfp_op(&ops[0],isd),fb), isd);
+		case 0x45: case 0x65: return vfp_store(&ops[2], vfp_mul(vfp_op(&ops[0],isd),vfp_op(&ops[1],isd),fb), isd);
+		case 0x46: case 0x66: return vfp_store(&ops[1], vfp_div(vfp_op(&ops[1],isd),vfp_op(&ops[0],isd),fb), isd);
+		case 0x47: case 0x67: return vfp_store(&ops[2], vfp_div(vfp_op(&ops[1],isd),vfp_op(&ops[0],isd),fb), isd);
+		}
+	}
+	(void)type;
+	return 1;
+}
+
+/* ---- a.out loader ------------------------------------------------------ */
+#define OMAGIC 0407
+#define NMAGIC 0410
+#define ZMAGIC 0413
+
+static uint32_t load_aout(const char *path)
+{
+	FILE *f=fopen(path,"rb");
+	uint32_t magic,text,data,bss,syms,entry,trsize,drsize;
+	unsigned char hdr[32];
+	uint32_t toff, va, i;
+	unsigned char *buf;
+	long flen;
+	if(!f) die("%s: cannot open", path);
+	if(fread(hdr,1,32,f)!=32) die("%s: short header", path);
+	magic=hdr[0]|hdr[1]<<8|hdr[2]<<16|(uint32_t)hdr[3]<<24;
+	text =hdr[4]|hdr[5]<<8|hdr[6]<<16|(uint32_t)hdr[7]<<24;
+	data =hdr[8]|hdr[9]<<8|hdr[10]<<16|(uint32_t)hdr[11]<<24;
+	bss  =hdr[12]|hdr[13]<<8|hdr[14]<<16|(uint32_t)hdr[15]<<24;
+	syms =hdr[16]|hdr[17]<<8|hdr[18]<<16|(uint32_t)hdr[19]<<24;
+	entry=hdr[20]|hdr[21]<<8|hdr[22]<<16|(uint32_t)hdr[23]<<24;
+	trsize=hdr[24]|hdr[25]<<8|hdr[26]<<16|(uint32_t)hdr[27]<<24;
+	drsize=hdr[28]|hdr[29]<<8|hdr[30]<<16|(uint32_t)hdr[31]<<24;
+	(void)syms;(void)trsize;(void)drsize;
+	if(magic!=OMAGIC && magic!=NMAGIC && magic!=ZMAGIC)
+		die("%s: not a VAX a.out (magic 0%o)", path, magic);
+	toff = (magic==ZMAGIC)?1024:32;
+	fseek(f,0,SEEK_END); flen=ftell(f); fseek(f,toff,SEEK_SET);
+	buf=malloc(text+data);
+	if(fread(buf,1,text+data,f)!=text+data) die("%s: short read", path);
+	fclose(f);
+	/* text at VA 0; data follows (NMAGIC/ZMAGIC page-align data start) */
+	va=0;
+	for(i=0;i<text;i++) wb(va+i, buf[i]);
+	{
+		uint32_t datava = (magic==OMAGIC)?text:((text+PGSZ-1)&~(PGSZ-1));
+		/* 4.1 rounds to NBPG=512, not host PGSZ; data VA = round(text,512) */
+		datava = (magic==OMAGIC)?text:((text+511)&~511u);
+		for(i=0;i<data;i++) wb(datava+i, buf[text+i]);
+		Brk = datava+data+bss;
+	}
+	free(buf);
+	(void)flen;
+	return entry;
+}
+
+/* ---- stack / argv-envp setup (mirrors kernel exec) --------------------- */
+#define USRSTACK (0x80000000u - 8u*512u)	/* 0x7ffff000 */
+
+static uint32_t setup_stack(int argc, char **argv, char **envp)
+{
+	uint32_t sp, ucp, ap;
+	int nc=0, na=0, ne=0, i;
+	int envc=0;
+	for(i=0;i<argc;i++) nc+=strlen(argv[i])+1, na++;
+	for(i=0;envp && envp[i];i++) nc+=strlen(envp[i])+1, na++, ne++, envc++;
+	/* string area just below USRSTACK */
+	ucp = USRSTACK - nc - 4;
+	/* pointer array: argc word + na ptrs + null + null */
+	ap = ucp - (na*4) - 3*4;
+	sp = ap;
+	w32(ap, na-ne); ap+=4;			/* argc */
+	{
+		uint32_t strp = ucp;
+		for(i=0;i<argc;i++){
+			w32(ap, strp); ap+=4;
+			guest_write(strp, argv[i], strlen(argv[i])+1);
+			strp += strlen(argv[i])+1;
+		}
+		w32(ap,0); ap+=4;			/* argv null */
+		for(i=0;envp && envp[i];i++){
+			w32(ap, strp); ap+=4;
+			guest_write(strp, envp[i], strlen(envp[i])+1);
+			strp += strlen(envp[i])+1;
+		}
+		w32(ap,0); ap+=4;			/* envp null */
+	}
+	return sp;
+}
+
+int main(int argc, char **argv)
+{
+	uint32_t entry, sp;
+	char **genv, *defenv[8]; int ai=1, ne=0, i;
+	char *penv;
+
+	while(ai<argc && argv[ai][0]=='-' && argv[ai][1]){
+		if(!strcmp(argv[ai],"-s")) TraceSys=1;
+		else if(!strcmp(argv[ai],"-t")) Trace=1;
+		else break;
+		ai++;
+	}
+	if(ai>=argc){ fprintf(stderr,"usage: apsim [-s] [-t] program [args...]\n"); return 1; }
+
+	/* Guest signals are never delivered, so a guest alarm()/setitimer()
+	 * that arms a real host timer would otherwise fire SIGALRM and, with
+	 * no handler installed, terminate the emulator.  Ignore it. */
+	signal(SIGALRM, SIG_IGN);
+
+	Root = getenv("APSIM_ROOT");
+	{ char *dv=getenv("APSIM_DBG"); Dbg = dv? atoi(dv) : 0; if(dv && !Dbg) Dbg=1; }
+	{ char *w=getenv("APSIM_WATCH"); if(w) g_watch=(uint32_t)strtoul(w,0,0); }
+	{ char *u=getenv("APSIM_UID"), *g=getenv("APSIM_GID");
+	  if(u) Guid=atoi(u); if(g) Ggid=atoi(g); }
+	Progname = argv[ai];
+	initoptab();
+
+	entry = load_aout(argv[ai]);
+
+	/* guest environment */
+	penv = getenv("APSIM_ENV");
+	if(penv){
+		static char ebuf[1024]; char *p;
+		strncpy(ebuf,penv,sizeof ebuf-1);
+		for(p=strtok(ebuf,"|"); p && ne<7; p=strtok(0,"|")) defenv[ne++]=p;
+	} else {
+		defenv[ne++]="HOME=/";
+		defenv[ne++]="PATH=/bin:/usr/bin";
+		defenv[ne++]="TERM=dumb";
+	}
+	defenv[ne]=0; genv=defenv;
+
+	sp = setup_stack(argc-ai, argv+ai, genv);
+	R[SP]=sp; R[FP]=sp; R[AP]=sp;
+	R[PC]=entry+2;			/* skip the 2-byte entry mask */
+	(void)i;
+	exec();
+	return 0;
+}
