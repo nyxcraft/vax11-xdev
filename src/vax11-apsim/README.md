@@ -22,6 +22,7 @@ itself uses.
     APSIM_ROOT   guest-root directory (guest absolute paths resolve under it)
     APSIM_ENV    guest environment, '|'-separated (default TERM/HOME/PATH)
     APSIM_DIRFMT directory read() format: V7/4.1 16-byte (default) or 4.2 (=4.2)
+    APSIM_NET    set to enable BSD sockets (AF_UNIX + AF_INET); off by default
 
 ## Status
 
@@ -108,10 +109,18 @@ tape; apsim corrects the stride in its own private copy of the table
   memory is a uniform sparse space that never faults (unmapped reads are 0,
   writes allocate).
 
-Still to do: networking (`socket` &c. absent).  Job control is present at the
-primitive level (process groups, tty foreground group, async SIGCHLD, stop/
-continue signals); interactive `csh` `^Z`/bg/fg end-to-end is not verified for
-lack of a controlling-tty test harness.
+- **Sockets** (prototype, opt-in via `APSIM_NET`): the 4.2BSD socket API is the
+  direct ancestor of Linux's, so `socket`/`socketpair`/`bind`/`connect`/`listen`/
+  `accept`/`send`/`recv`/`sendto`/`recvfrom`/`shutdown`/`getsockname`/`getpeername`
+  pass through to host sockets.  `AF_INET` sockaddrs copy verbatim (network-order
+  port/addr); `AF_UNIX` paths map under `APSIM_ROOT`.  Off by default (`AF_INET`
+  is real host network access).  Verified: `socketpair` round-trip, and a guest
+  connecting to a host listener over both `127.0.0.1` and an `AF_UNIX` path.
+
+Still to do: `sendmsg`/`recvmsg` (struct msghdr / SCM_RIGHTS) and real
+`get/setsockopt` (option numbers differ from Linux; currently no-ops) on the
+socket side; and interactive `csh` `^Z`/bg/fg end-to-end (the job-control
+primitives are in place but unverified without a controlling-tty harness).
 
 ## Provenance / license
 

@@ -29,6 +29,9 @@
 #include <sys/types.h>
 #include <sys/time.h>
 #include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <netinet/in.h>
 #include <sys/wait.h>
 #include <signal.h>
 #include <sys/ioctl.h>
@@ -599,6 +602,53 @@ static void syscall_ret(uint32_t v1, uint32_t v2, int err)
 /* fetch syscall arg i (0-based) from the calls frame: ap+4 + 4*i */
 static uint32_t sysarg(uint32_t argbase, int i){ return r32(argbase+4*i); }
 
+/* ---- BSD sockets (AF_UNIX + AF_INET), opt-in via APSIM_NET ------------- *
+ * The 4.2BSD socket API is the direct ancestor of Linux's: AF_UNIX=1,
+ * AF_INET=2, SOCK_STREAM=1, and struct sockaddr{_in} are byte-compatible, so
+ * calls pass through to host sockets.  AF_INET addresses (network-order port
+ * and address) copy verbatim; AF_UNIX paths are mapped under APSIM_ROOT.
+ * AF_INET means the guest gets real host network access, hence the opt-in. */
+static int Gnet;			/* APSIM_NET: sockets enabled */
+
+/* guest sockaddr at gaddr -> host *ss; returns host addrlen, or -1 if the
+ * address family is unsupported. */
+static int sockaddr_g2h(uint32_t gaddr, struct sockaddr_storage *ss)
+{
+	int fam = r16(gaddr);
+	memset(ss, 0, sizeof *ss);
+	if(fam==AF_INET){			/* 16-byte sockaddr_in, fields verbatim */
+		struct sockaddr_in *si=(struct sockaddr_in*)ss;
+		si->sin_family=AF_INET;
+		guest_read(gaddr+2, &si->sin_port, 2);		/* network order */
+		guest_read(gaddr+4, &si->sin_addr, 4);		/* network order */
+		return sizeof *si;
+	}
+	if(fam==AF_UNIX){			/* path mapped under the guest root */
+		struct sockaddr_un *su=(struct sockaddr_un*)ss;
+		char *hp=hostpath(gaddr+2);
+		su->sun_family=AF_UNIX;
+		strncpy(su->sun_path, hp, sizeof su->sun_path - 1);
+		return (int)(2 + strlen(su->sun_path) + 1);
+	}
+	return -1;
+}
+/* host sockaddr -> guest (family LE, INET port/addr verbatim); writes the
+ * 16-byte generic form and, if glenp, the length. */
+static void sockaddr_h2g(struct sockaddr *sa, uint32_t gaddr, uint32_t glenp)
+{
+	unsigned char b[16];
+	if(gaddr){
+		memset(b,0,sizeof b);
+		b[0]=sa->sa_family & 0xff;			/* u_short family, little-endian */
+		if(sa->sa_family==AF_INET){
+			struct sockaddr_in *si=(struct sockaddr_in*)sa;
+			memcpy(b+2,&si->sin_port,2); memcpy(b+4,&si->sin_addr,4);
+		}
+		guest_write(gaddr, b, sizeof b);
+	}
+	if(glenp) w32(glenp, 16);
+}
+
 /* ---- terminal (gtty/stty/ioctl on 4.1 sgttyb) -------------------------- *
  * 4.1 uses old-style ioctl codes (('t'<<8)|n) and the 6-byte sgttyb:
  * char ispeed,ospeed,erase,kill; short flags.  We reflect the flags onto
@@ -1010,6 +1060,61 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 62: {	/* fstat(fd, buf) */
 		struct stat st;
 		if(fstat(sysarg(argbase,0),&st)<0) e=errno; else put_guest_stat42(sysarg(argbase,1),&st); break; }
+	/* ---- BSD sockets (opt-in via APSIM_NET; AF_UNIX + AF_INET) ---- */
+	case 97:	/* socket(domain, type, protocol) */
+		if(!Gnet){ e=EAFNOSUPPORT; break; }
+		rv=socket(sysarg(argbase,0),sysarg(argbase,1),sysarg(argbase,2)); if(rv<0)e=errno; break;
+	case 135: {	/* socketpair(domain, type, protocol, sv[2]) */
+		int sv[2]; if(!Gnet){ e=EAFNOSUPPORT; break; }
+		if(socketpair(sysarg(argbase,0),sysarg(argbase,1),sysarg(argbase,2),sv)<0){ e=errno; break; }
+		{ uint32_t p=sysarg(argbase,3); w32(p,sv[0]); w32(p+4,sv[1]); } rv=0; break; }
+	case 104: {	/* bind(fd, addr, addrlen) */
+		struct sockaddr_storage ss; int hl=sockaddr_g2h(sysarg(argbase,1),&ss);
+		if(hl<0){ e=EAFNOSUPPORT; break; }
+		if(bind(sysarg(argbase,0),(struct sockaddr*)&ss,hl)<0) e=errno; break; }
+	case 98: {	/* connect(fd, addr, addrlen) */
+		struct sockaddr_storage ss; int hl=sockaddr_g2h(sysarg(argbase,1),&ss);
+		if(hl<0){ e=EAFNOSUPPORT; break; }
+		if(connect(sysarg(argbase,0),(struct sockaddr*)&ss,hl)<0) e=errno; break; }
+	case 106:	/* listen(fd, backlog) */
+		if(listen(sysarg(argbase,0),sysarg(argbase,1))<0) e=errno; break;
+	case 99: {	/* accept(fd, addr, addrlen) */
+		struct sockaddr_storage ss; socklen_t sl=sizeof ss;
+		rv=accept(sysarg(argbase,0),(struct sockaddr*)&ss,&sl);
+		if(rv<0){ e=errno; break; }
+		sockaddr_h2g((struct sockaddr*)&ss, sysarg(argbase,1), sysarg(argbase,2)); break; }
+	case 101: {	/* send(fd, buf, len, flags) */
+		uint32_t fd=sysarg(argbase,0),b=sysarg(argbase,1),n=sysarg(argbase,2),fl=sysarg(argbase,3);
+		char *t=malloc(n?n:1); guest_read(b,t,n); rv=send(fd,t,n,fl); if(rv<0)e=errno; free(t); break; }
+	case 102: {	/* recv(fd, buf, len, flags) */
+		uint32_t fd=sysarg(argbase,0),b=sysarg(argbase,1),n=sysarg(argbase,2),fl=sysarg(argbase,3);
+		char *t=malloc(n?n:1); rv=recv(fd,t,n,fl); if(rv<0)e=errno; else guest_write(b,t,rv); free(t); break; }
+	case 133: {	/* sendto(fd, buf, len, flags, to, tolen) */
+		uint32_t fd=sysarg(argbase,0),b=sysarg(argbase,1),n=sysarg(argbase,2),fl=sysarg(argbase,3),to=sysarg(argbase,4);
+		struct sockaddr_storage ss; int hl = to? sockaddr_g2h(to,&ss) : 0;
+		char *t=malloc(n?n:1); guest_read(b,t,n);
+		rv=sendto(fd,t,n,fl, (to&&hl>=0)?(struct sockaddr*)&ss:0, hl>0?hl:0); if(rv<0)e=errno; free(t); break; }
+	case 125: {	/* recvfrom(fd, buf, len, flags, from, fromlen) */
+		uint32_t fd=sysarg(argbase,0),b=sysarg(argbase,1),n=sysarg(argbase,2),fl=sysarg(argbase,3),from=sysarg(argbase,4),flp=sysarg(argbase,5);
+		struct sockaddr_storage ss; socklen_t sl=sizeof ss;
+		char *t=malloc(n?n:1); rv=recvfrom(fd,t,n,fl,(struct sockaddr*)&ss,&sl);
+		if(rv<0)e=errno; else { guest_write(b,t,rv); if(from) sockaddr_h2g((struct sockaddr*)&ss,from,flp); } free(t); break; }
+	case 134:	/* shutdown(fd, how) */
+		if(shutdown(sysarg(argbase,0),sysarg(argbase,1))<0) e=errno; break;
+	case 150: {	/* getsockname(fd, addr, addrlen) */
+		struct sockaddr_storage ss; socklen_t sl=sizeof ss;
+		if(getsockname(sysarg(argbase,0),(struct sockaddr*)&ss,&sl)<0){ e=errno; break; }
+		sockaddr_h2g((struct sockaddr*)&ss, sysarg(argbase,1), sysarg(argbase,2)); break; }
+	case 141: {	/* getpeername(fd, addr, addrlen) */
+		struct sockaddr_storage ss; socklen_t sl=sizeof ss;
+		if(getpeername(sysarg(argbase,0),(struct sockaddr*)&ss,&sl)<0){ e=errno; break; }
+		sockaddr_h2g((struct sockaddr*)&ss, sysarg(argbase,1), sysarg(argbase,2)); break; }
+	case 105:	/* setsockopt -- accepted as a no-op (option numbers differ; prototype) */
+		rv=0; break;
+	case 118: {	/* getsockopt -- return a zeroed value (prototype) */
+		uint32_t vp=sysarg(argbase,3), lp=sysarg(argbase,4);
+		if(vp && lp){ uint32_t l=r32(lp); char z[4]={0,0,0,0}; guest_write(vp,z,l>4?4:l); }
+		rv=0; break; }
 	/* ---- 4.2BSD filesystem / process syscalls (host passthrough) ---- */
 	case 14:	/* mknod(path, mode, dev) */
 		if(mknod(hostpath(sysarg(argbase,0)), sysarg(argbase,1), sysarg(argbase,2))<0) e=errno; break;
@@ -1720,6 +1825,7 @@ int main(int argc, char **argv)
 	  if(u) Guid=atoi(u); if(g) Ggid=atoi(g); }
 	{ char *df=getenv("APSIM_DIRFMT");	/* directory read format for read(dir) */
 	  Dir42 = df && (strstr(df,"4.2")||strstr(df,"4.3")||strchr(df,'n')); }
+	Gnet = getenv("APSIM_NET") != 0;	/* opt-in: enable BSD sockets */
 	Progname = argv[ai];
 	initoptab();
 
