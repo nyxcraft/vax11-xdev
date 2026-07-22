@@ -47,7 +47,9 @@ convert/`poly`/`emod` ops.
 
 **Syscalls**: files (open/close/read/write/creat/lseek/unlink/link/access/
 chmod/stat/fstat/dup/dup2/chdir/umask), **process creation via real host
-fork — fork/execve/wait/pipe**, ids, time, `sbrk`, signal recording, and the
+fork — fork/execve/wait/pipe**, ids, time, `sbrk`, **4.1BSD one-shot signal
+delivery** (`ssig`/`kill`/`pause`/`alarm` — handlers run on the guest stack
+via the CPU call convention and resume the interrupted context), and the
 gtty/stty/ioctl `sgttyb` terminal model mapped onto host termios.  The
 genuine tape `/bin/sh` runs commands and multi-stage pipelines
 (`sort file | uniq | wc -l`), each stage a real forked process running a
@@ -72,13 +74,19 @@ tape; apsim corrects the stride in its own private copy of the table
 - `APSIM_DBG=N`   syscall/open logging at level 1
 - `APSIM_WATCH=0xADDR`   report every byte write into `[ADDR,ADDR+4)` with the faulting PC
 - `APSIM_DET=1`   make `time()`/`getpid()` return fixed values for reproducible runs
+- On any fault/halt/unimplemented op, a **recent-PC ring** (last 16 PCs,
+  oldest→newest) is dumped for post-mortem diagnosis.
 
 ## Known gaps (next iteration)
 
-- **Signal delivery**: handlers are recorded (`ssig`) and `kill`/`pause`
-  work, but delivering a signal into a guest handler (the 2.x `sendsig`
-  frame + `sigreturn`) isn't built yet — so an interactive `sh` won't yet
-  catch SIGINT, and job control is absent.
+- **Signal delivery** now works for the 4.1BSD one-shot model: the async
+  terminal/kill/timer signals (HUP/INT/QUIT/TERM/ALRM/PIPE) are caught and
+  delivered into a guest handler on the guest stack, with the interrupted
+  context saved/restored on return; `SIG_DFL` terminates the guest and the
+  disposition resets one-shot after each catch.  Still to do: the 4.2BSD
+  reliable-signal frame (`sigvec` masks + a real `sigreturn`/`sigcontext`,
+  so the `scp` handler argument is currently 0), CPU-fault → guest-signal
+  routing (SIGILL/SIGSEGV/SIGFPE to a guest handler), and job control.
 
 ## Provenance / license
 
