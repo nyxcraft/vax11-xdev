@@ -43,7 +43,11 @@ static void exec(void)
 {
 	struct opnd ops[6];
 	for(;;){
+		if(R[PC]==SIG_RET_MAGIC) sigreturn_restore();	/* handler returned */
+		if(PendingSig) deliver_signal();		/* 4.1 sendsig() */
 		uint32_t opc_pc = R[PC];
+		g_pcring[g_pcri] = opc_pc; g_pcri = (g_pcri+1)%PCRING_N;
+		if(g_pcn < PCRING_N) g_pcn++;
 		int op = rb(R[PC]++);
 		struct opdef *od;
 		int i, type=TYPL, na;

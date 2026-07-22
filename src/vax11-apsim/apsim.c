@@ -118,13 +118,26 @@ static const char *Progname;
 #include "vaxfp.h"	/* bit-exact VAX F/D softfloat (the arithmetic core below) */
 
 /* ---- traps ------------------------------------------------------------- */
+/* recent-PC ring for post-mortem diagnostics, dumped by die() */
+#define PCRING_N 16
+static uint32_t g_pcring[PCRING_N];
+static int g_pcri;		/* next slot to write */
+static int g_pcn;		/* entries recorded so far (saturates at PCRING_N) */
+static void pcring_dump(void)
+{
+	int k, cnt = g_pcn, first = (g_pcn<PCRING_N) ? 0 : g_pcri;
+	if(cnt==0) return;			/* nothing executed yet */
+	fprintf(stderr, "apsim: recent PCs (oldest..newest):");
+	for(k=0;k<cnt;k++) fprintf(stderr, " %08x", g_pcring[(first+k)%PCRING_N]);
+	fprintf(stderr, "\n");
+}
 static void die(const char *fmt, ...) __attribute__((noreturn));
 #include <stdarg.h>
 static void die(const char *fmt, ...)
 {
 	va_list ap; va_start(ap,fmt);
 	fprintf(stderr, "apsim: "); vfprintf(stderr, fmt, ap); fprintf(stderr, "\n");
-	va_end(ap); exit(2);
+	va_end(ap); pcring_dump(); exit(2);
 }
 static void fault(uint32_t va, const char *what)
 {
@@ -281,6 +294,100 @@ static const char *Root;		/* guest root dir (APSIM_ROOT) */
 static uint32_t Brk;			/* current guest program break */
 static uint32_t Gsig[32];		/* guest signal handlers (recorded) */
 static int Guid=1, Ggid=1;		/* guest credentials (APSIM_UID/GID) */
+
+/* ---- signal delivery (4.1BSD ssig one-shot semantics) ------------------ *
+ * Gsig[s] is the guest's disposition for guest signal s: 0=SIG_DFL, 1=SIG_IGN,
+ * else the handler address.  We install a host catcher for the async
+ * terminal/kill/timer signals; on_host_signal records the *guest-numbered*
+ * signal in PendingSig, and the main loop delivers it between instructions,
+ * replicating 4.1 sendsig(): it calls handler(signo,code,scp) on the guest
+ * stack via the CPU call convention, one-shot resets the disposition, and
+ * resumes the interrupted context when the handler returns (a `ret` to the
+ * sentinel PC SIG_RET_MAGIC).
+ *
+ * 4.xBSD VAX and Linux signal numbers agree for most of 1-15 but differ at
+ * 7 (BSD EMT vs Linux SIGBUS), 10 (BSD BUS vs Linux SIGUSR1) and 12 (BSD SYS
+ * vs Linux SIGSYS=31), so both directions translate explicitly. */
+#define SIG_RET_MAGIC 0xfffffffeu	/* sentinel return PC = "signal return" */
+static volatile sig_atomic_t PendingSig;	/* pending guest signal number, 0=none */
+#define SIG_MAXNEST 16
+static struct sigsave { uint32_t r[16]; int n,z,v,c; } SigSave[SIG_MAXNEST];
+static int SigDepth;
+static void do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount);
+
+static int sig_g2h(int g)	/* guest (BSD) signal -> Linux host (0=none) */
+{
+	switch(g){
+	case 1: return SIGHUP;   case 2: return SIGINT;  case 3: return SIGQUIT;
+	case 4: return SIGILL;   case 5: return SIGTRAP; case 6: return SIGABRT;	/* IOT */
+	case 7: return 0;	/* EMT -- no Linux equivalent */
+	case 8: return SIGFPE;   case 9: return SIGKILL; case 10: return SIGBUS;
+	case 11: return SIGSEGV; case 12: return SIGSYS; case 13: return SIGPIPE;
+	case 14: return SIGALRM; case 15: return SIGTERM;
+	default: return 0;
+	}
+}
+static int sig_h2g(int h)	/* Linux host signal -> guest (BSD) (0=not forwarded) */
+{
+	if(h==SIGHUP)return 1;   if(h==SIGINT)return 2;  if(h==SIGQUIT)return 3;
+	if(h==SIGILL)return 4;   if(h==SIGTRAP)return 5; if(h==SIGABRT)return 6;
+	if(h==SIGFPE)return 8;   if(h==SIGKILL)return 9; if(h==SIGBUS)return 10;
+	if(h==SIGSEGV)return 11; if(h==SIGSYS)return 12; if(h==SIGPIPE)return 13;
+	if(h==SIGALRM)return 14; if(h==SIGTERM)return 15;
+	return 0;
+}
+static void on_host_signal(int hs){ int g=sig_h2g(hs); if(g) PendingSig=g; }
+
+/* Catch the async terminal/kill/timer signals we forward to the guest.
+ * Deliberately NOT the CPU-fault signals (SEGV/BUS/ILL/FPE/TRAP): catching
+ * those would mask genuine apsim emulation bugs -- a guest fault handler is
+ * reached from the emulated fault path instead, not from a host fault. */
+static void install_signal_handlers(void)
+{
+	int hs[] = { SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGALRM, SIGPIPE };
+	unsigned i;
+	for(i=0;i<sizeof hs/sizeof hs[0];i++) signal(hs[i], on_host_signal);
+}
+
+/* Deliver PendingSig to the guest between instructions (4.1 one-shot). */
+static void deliver_signal(void)
+{
+	int s = PendingSig, k; uint32_t h, arglist;
+	PendingSig = 0;
+	if(s<1 || s>=32) return;
+	h = Gsig[s];
+	if(h==1) return;			/* SIG_IGN */
+	if(h==0){				/* SIG_DFL -> terminated by signal */
+		fprintf(stderr, "apsim: terminated by guest signal %d (pc=0x%08x)\n", s, R[PC]);
+		exit(128+s);
+	}
+	if(SigDepth>=SIG_MAXNEST) die("signal nesting too deep (sig %d)", s);
+	for(k=0;k<16;k++) SigSave[SigDepth].r[k]=R[k];		/* save interrupted context */
+	SigSave[SigDepth].n=CC_N; SigSave[SigDepth].z=CC_Z;
+	SigSave[SigDepth].v=CC_V; SigSave[SigDepth].c=CC_C;
+	SigDepth++;
+	Gsig[s]=0;				/* 4.1 one-shot: disposition reverts to default */
+	/* handler(signo, code, scp): push args right-to-left + arg count, then
+	 * enter through the CPU call convention with a sentinel return PC. */
+	R[SP]-=4; w32(R[SP], 0);		/* arg3 scp (context ptr; 0 for now) */
+	R[SP]-=4; w32(R[SP], 0);		/* arg2 code */
+	R[SP]-=4; w32(R[SP], (uint32_t)s);	/* arg1 signo */
+	R[SP]-=4; w32(R[SP], 3);		/* arg count */
+	arglist = R[SP];
+	R[PC] = SIG_RET_MAGIC;			/* do_call records this as the frame return PC */
+	do_call(h, arglist, 1, 3);
+}
+
+/* Resume the interrupted context after the handler returns to SIG_RET_MAGIC. */
+static void sigreturn_restore(void)
+{
+	int k;
+	if(SigDepth<=0) die("signal return with no saved context (pc=0x%08x)", R[PC]);
+	SigDepth--;
+	for(k=0;k<16;k++) R[k]=SigSave[SigDepth].r[k];
+	CC_N=SigSave[SigDepth].n; CC_Z=SigSave[SigDepth].z;
+	CC_V=SigSave[SigDepth].v; CC_C=SigSave[SigDepth].c;
+}
 
 /* map a guest path to a host path under Root (static rotating buffers) */
 static char *hostpath(uint32_t gva)
@@ -605,8 +712,16 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		if(sig>=1 && sig<32){ rv=Gsig[sig]; Gsig[sig]=h; }
 		else e=EINVAL;
 		break; }
-	case 37:	/* kill(pid,sig) */
-		rv=kill((int)sysarg(argbase,0), sysarg(argbase,1)); if(rv<0)e=errno; break;
+	case 37: {	/* kill(pid,sig) */
+		int pid=(int)sysarg(argbase,0), gsig=(int)sysarg(argbase,1);
+		int self = getenv("APSIM_DET") ? 4242 : (int)getpid();
+		if(pid==self || pid==(int)getpid()){	/* kill self == raise: deliver in-loop */
+			if(gsig>=1 && gsig<32){ PendingSig=gsig; rv=0; } else e=EINVAL;
+		} else {				/* other process: translate BSD->host signal */
+			int hs = (gsig>=1 && gsig<32) ? sig_g2h(gsig) : gsig;
+			rv=kill(pid, hs?hs:gsig); if(rv<0)e=errno;
+		}
+		break; }
 	case 29:	/* pause */
 		pause(); e=EINTR; break;
 	case 39:	/* setpgrp */ rv=0; break;
@@ -1319,10 +1434,11 @@ int main(int argc, char **argv)
 	}
 	if(ai>=argc){ fprintf(stderr,"usage: apsim [-s] [-t] program [args...]\n"); return 1; }
 
-	/* Guest signals are never delivered, so a guest alarm()/setitimer()
-	 * that arms a real host timer would otherwise fire SIGALRM and, with
-	 * no handler installed, terminate the emulator.  Ignore it. */
-	signal(SIGALRM, SIG_IGN);
+	/* Install host catchers for the async signals we forward to the guest
+	 * (4.1 one-shot delivery).  Replaces the old blanket SIGALRM ignore now
+	 * that guest handlers actually run; an armed alarm() with no guest
+	 * handler now terminates the guest cleanly (SIG_DFL), as on real Unix. */
+	install_signal_handlers();
 
 	Root = getenv("APSIM_ROOT");
 	{ char *dv=getenv("APSIM_DBG"); Dbg = dv? atoi(dv) : 0; if(dv && !Dbg) Dbg=1; }
