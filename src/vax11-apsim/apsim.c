@@ -528,7 +528,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		uint32_t tvp=sysarg(argbase,0), tzp=sysarg(argbase,1);
 		struct timeval htv; unsigned char b[8]; uint32_t sec, usec;
 		{ char *ep=getenv("APSIM_EPOCH");
-		  if(ep){ sec=(uint32_t)strtol(ep,0,10); usec=0; }
+		  if(ep){ sec=(uint32_t)strtoul(ep,0,0); usec=0; }	/* base 0: accept hex/octal/decimal */
 		  else { gettimeofday(&htv,0); sec=(uint32_t)htv.tv_sec; usec=(uint32_t)htv.tv_usec; } }
 		if(tvp){ memcpy(b,&sec,4); memcpy(b+4,&usec,4); guest_write(tvp,(char*)b,8); }
 		if(tzp){ memset(b,0,8); guest_write(tzp,(char*)b,8); }
@@ -539,7 +539,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		rv=Ggid; rv2=Ggid; break;
 	case 13: {	/* time -- APSIM_EPOCH pins the guest clock (unix seconds) */
 		char *ep=getenv("APSIM_EPOCH");
-		rv= ep ? strtol(ep,0,10) : (getenv("APSIM_DET")?1000000000:time(0)); break; }
+		rv= ep ? strtoul(ep,0,0) : (getenv("APSIM_DET")?1000000000:time(0)); break; }	/* base 0: accept hex/octal/decimal */
 	case 17: {	/* sbrk/break(addr) -- set program break */
 		uint32_t na=sysarg(argbase,0);
 		Brk=na; rv=0; break; }
