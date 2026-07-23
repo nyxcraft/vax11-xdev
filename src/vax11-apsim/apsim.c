@@ -1783,6 +1783,21 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		r=lseek(fd,(off_t)off,wh);
 		if(r<0){ e=errno; break; }
 		rv=(uint32_t)r; rv2=(uint32_t)((uint64_t)r>>32); break; }
+	case 445: {	/* __getrusage50(who, rusage) -- zero-filled: 2 x timeval50
+			 * {time_t64, suseconds32} + 14 longs = 80 bytes */
+		uint32_t rp=sysarg(argbase,1); char z[80];
+		if(!Knetbsd){ e=EINVAL; break; }
+		memset(z,0,sizeof z); if(rp) guest_write(rp,z,sizeof z); rv=0; break; }
+	case 281: {	/* __sigaltstack14(ss, oss) -- struct {sp, size, flags};
+			 * maps onto the sigstack(2) alternate-stack pointer */
+		uint32_t ss=sysarg(argbase,0), oss=sysarg(argbase,1);
+		if(!Knetbsd){ e=EINVAL; break; }
+		if(oss){ w32(oss+0,AltSp); w32(oss+4,AltSp?0x4000:0);	/* SS_DISABLE if none */
+			 w32(oss+8,AltSp?0:4); }
+		if(ss){ uint32_t fl=r32(ss+8);
+			if(fl&4) AltSp=0;			/* SS_DISABLE */
+			else AltSp=r32(ss+0)+r32(ss+4); }	/* stack grows down: sp+size */
+		rv=0; break; }
 	case 343:	/* rasctl(addr, len, op) -- restartable atomic sequences.
 			 * libc registers RAS windows to build atomic ops on CPUs
 			 * without them; with one LWP per guest process, registration
