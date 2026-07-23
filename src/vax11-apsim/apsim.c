@@ -1200,6 +1200,25 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	/* ---- 4.2BSD filesystem / process syscalls (host passthrough) ---- */
 	case 14:	/* mknod(path, mode, dev) */
 		if(mknod(hostpath(sysarg(argbase,0)), sysarg(argbase,1), sysarg(argbase,2))<0) e=errno; break;
+	case 16:	/* chown(name, uid, gid) */
+		if(chown(hostpath(sysarg(argbase,0)), (uid_t)sysarg(argbase,1), (gid_t)sysarg(argbase,2))<0) e=errno; break;
+	case 30: {	/* utime(file, time_t timep[2]) -- {actime, modtime}, or 0 = now */
+		uint32_t tp=sysarg(argbase,1); char *p=hostpath(sysarg(argbase,0));
+		if(tp){ struct timeval tv[2];
+			tv[0].tv_sec=(int32_t)r32(tp+0); tv[0].tv_usec=0;
+			tv[1].tv_sec=(int32_t)r32(tp+4); tv[1].tv_usec=0;
+			if(utimes(p,tv)<0) e=errno; }
+		else if(utimes(p,0)<0) e=errno;
+		break; }
+	case 35: {	/* ftime(struct timeb *) -- {time, millitm, timezone, dstflag} */
+		uint32_t tp=sysarg(argbase,0), sec, ms=0; char *ep=getenv("APSIM_EPOCH");
+		if(ep) sec=(uint32_t)strtoul(ep,0,0);
+		else if(getenv("APSIM_DET")) sec=1000000000;
+		else { struct timeval htv; gettimeofday(&htv,0); sec=(uint32_t)htv.tv_sec; ms=(uint32_t)(htv.tv_usec/1000); }
+		if(tp){ w32(tp+0,sec); w16(tp+4,ms); w16(tp+6,0); w16(tp+8,0); }
+		rv=0; break; }
+	case 44:	/* profil(buff, bufsiz, offset, scale) -- accepted (no PC sampling) */
+		rv=0; break;
 	case 57:	/* symlink(target, linkpath) -- target stored verbatim, link created under root */
 		if(symlink(gstr(sysarg(argbase,0)), hostpath(sysarg(argbase,1)))<0) e=errno; break;
 	case 58: {	/* readlink(path, buf, bufsiz) -> byte count */

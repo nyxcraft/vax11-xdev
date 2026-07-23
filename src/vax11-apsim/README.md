@@ -48,16 +48,17 @@ decimal (`cvtlp`/`cvtpl`/`movp`/`addp4`/`ashp`/`editpc`).
 convert/`poly`/`emod` ops.
 
 **Syscalls**: files (open/close/read/write/readv/writev/creat/lseek/unlink/
-link/symlink/readlink/access/chmod/stat/lstat/fstat/dup/dup2/chdir/umask/
-truncate/ftruncate/mkdir/rmdir/mknod/rename), **directory reading** (`read()`
+link/symlink/readlink/access/chmod/chown/utime/stat/lstat/fstat/dup/dup2/chdir/
+umask/truncate/ftruncate/mkdir/rmdir/mknod/rename), **directory reading** (`read()`
 on a directory fd, snapshot at `open()` into the guest's on-disk format --
 V7/4.1 16-byte records by default, 4.2 `struct direct` blocks with
 `APSIM_DIRFMT=4.2`), **process creation via real host
 fork — fork/execve/wait/wait3/pipe**, **job control** (process groups via
 `getpgrp`/`setpgrp`, tty foreground group via `TIOCGPGRP`/`TIOCSPGRP`, async
 `SIGCHLD`, and the stop/continue signals with correct default actions), ids,
-time/gettimeofday, interval timers
-(`alarm`/`setitimer`/`getitimer`, ITIMER_REAL), `getrusage`, `sbrk`,
+time/gettimeofday/ftime, interval timers
+(`alarm`/`setitimer`/`getitimer`, ITIMER_REAL), `getrusage`, `profil` (no-op),
+`sbrk`,
 **signal delivery** (both
 4.1 one-shot `ssig` and the 4.2 reliable `sigvec`/`sigblock`/`sigsetmask`/
 `sigreturn` API — handlers run on the guest stack via the CPU call convention,
@@ -121,6 +122,14 @@ tape; apsim corrects the stride in its own private copy of the table
   (`AF_INET` is real host network access).  Verified: `socketpair` round-trip,
   guest->host over `127.0.0.1` and an `AF_UNIX` path, `sendmsg`/`recvmsg`
   including passing an open fd across a socketpair, and `SO_REUSEADDR`/`SO_TYPE`.
+
+Syscall coverage vs 3BSD (`~/bsd/3bsd` sysent): 44 of the 53 real calls are
+implemented.  The 9 not covered are privileged/kernel or obsolete and correctly
+return an error to an unprivileged guest: `mount`/`umount`, `stime`, `ptrace`,
+`acct`, `sysphys`, `syslock`, `mpxchan`, `chroot`.  (The `ptrace` gap means
+`adb` can't trace a child; `APSIM_ROOT` substitutes for `chroot`.)  Note that a
+few syscall numbers were reused after 3BSD -- apsim follows the 4.x meaning
+(e.g. 62 is `fstat`, not 3BSD's `vmindir`).
 
 Still to do: interactive `csh` `^Z`/bg/fg end-to-end (the job-control primitives
 are in place but unverified without a controlling-tty harness).  Socket options
