@@ -38,6 +38,7 @@
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <termios.h>
+#include <sys/prctl.h>		/* PR_SET_NAME: guest program name -> /proc comm (ps) */
 #include <sys/ipc.h>		/* SysV IPC (APSIM_KERNEL=svr2): msgsys/semsys */
 #include <sys/msg.h>
 #include <sys/sem.h>
@@ -1304,6 +1305,98 @@ static int semcmd_g2h(int c){
 	case 9: return SETALL;   default: return -1; }
 }
 
+/* ---- KERN_PROC2 (ps): the guest process table from host /proc ---------- *
+ * With the real-fork model every guest process IS a host process, so the
+ * guest's process table is exactly the set of live host processes running
+ * this same apsim binary.  Enumerate /proc, keep entries whose /proc/N/exe
+ * matches our own, and translate each /proc/N/stat line into a NetBSD
+ * struct kinfo_proc2 (680 bytes; layout verified identical under 4- and
+ * 8-byte alignment rules, so the offsets below are safe on any host).  The
+ * guest program NAME comes from /proc/N/comm, which load_image publishes
+ * via prctl(PR_SET_NAME) at every image load. */
+struct hostproc {
+	int pid, ppid, pgrp, sess, tty; char st; char comm[32];
+	unsigned long long utime, stime, starttime;
+};
+static int hostproc_scan(struct hostproc *hp, int max)
+{
+	static char selfexe[1024]; static int selflen=-1;
+	char p[300], exe[1024]; DIR *d; struct dirent *de; int n=0;
+	if(selflen<0) selflen=(int)readlink("/proc/self/exe",selfexe,sizeof selfexe -1);
+	if(selflen<=0) return 0;
+	if(!(d=opendir("/proc"))) return 0;
+	while(n<max && (de=readdir(d))){
+		FILE *f; int l; char *cp, *q;
+		struct hostproc *h=&hp[n];
+		if(de->d_name[0]<'0'||de->d_name[0]>'9') continue;
+		snprintf(p,sizeof p,"/proc/%s/exe",de->d_name);
+		l=(int)readlink(p,exe,sizeof exe -1);
+		if(l!=selflen || memcmp(exe,selfexe,l)) continue;
+		snprintf(p,sizeof p,"/proc/%s/stat",de->d_name);
+		if(!(f=fopen(p,"r"))) continue;
+		{ char line[512];
+		  if(!fgets(line,sizeof line,f)){ fclose(f); continue; }
+		  fclose(f);
+		  cp=strrchr(line,')'); if(!cp) continue;
+		  h->pid=atoi(line);
+		  q=strchr(line,'('); h->comm[0]=0;
+		  if(q && cp>q){ int cl=(int)(cp-q-1); if(cl>31)cl=31; memcpy(h->comm,q+1,cl); h->comm[cl]=0; }
+		  if(sscanf(cp+2,"%c %d %d %d %d %*d %*u %*u %*u %*u %*u %llu %llu %*d %*d %*d %*d %*d %*d %llu",
+			    &h->st,&h->ppid,&h->pgrp,&h->sess,&h->tty,&h->utime,&h->stime,&h->starttime)!=8)
+			continue;
+		}
+		n++;
+	}
+	closedir(d);
+	return n;
+}
+#define KP2_SZ 680
+static void kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz)
+{
+	uint32_t i; long hz=sysconf(_SC_CLK_TCK); unsigned cpu;
+	static char zeros[KP2_SZ];
+	uint32_t n = elemsz<KP2_SZ ? elemsz : KP2_SZ;
+	(void)n;
+	for(i=0;i<elemsz;i+=sizeof zeros)
+		guest_write(g+i, zeros, elemsz-i<sizeof zeros ? elemsz-i : sizeof zeros);
+#define KP2W(off,v) do{ if((off)+4<=elemsz) w32(g+(off),(v)); }while(0)
+	KP2W(104, h->tty? 0x01:0);			/* p_eflag: EPROC_CTTY */
+	KP2W(112, (h->tty? 0x00000002:0) | 0x80);	/* p_flag: P_CONTROLT|P_SINTR
+							 * (sleeps show S, not D) */
+	KP2W(116, h->pid); KP2W(120, h->ppid);
+	KP2W(124, h->sess); KP2W(128, h->pgrp);
+	KP2W(132, h->tty? h->pgrp:0);			/* p_tpgid (approx) */
+	KP2W(136, Guid); KP2W(140, Guid); KP2W(144, Ggid); KP2W(148, Ggid);
+	KP2W(152, Ggid); if(216+2<=elemsz) w16(g+216, 1);	/* one group */
+	KP2W(220, h->tty? (uint32_t)h->tty : 0xffffffffu);	/* p_tdev; NODEV if none */
+	cpu = hz>0 ? (unsigned)((h->utime+h->stime)/hz) : 0;
+	KP2W(228, cpu); KP2W(232, 0);			/* p_rtime = cpu seconds */
+	if(360<elemsz){ unsigned char st;
+		switch(h->st){				/* LSRUN..: R->onproc S/D/I->sleep T->stop Z->zomb */
+		case 'R': st=7; break; case 'T': case 't': st=4; break;
+		case 'Z': st=5; break; default: st=3; break; }
+		wb(g+360,st); }
+	if(363<elemsz) wb(g+363,20);			/* p_nice = NZERO (else ps flags '<') */
+	if(368<elemsz){ uint32_t cl=(uint32_t)strlen(h->comm); if(cl>23)cl=23;
+		guest_write(g+368,h->comm,cl); }
+	KP2W(432, 64); KP2W(436, 16); KP2W(440, 32); KP2W(444, 8);	/* vm pages (fiction) */
+	if(456+4<=elemsz){ long bt=(long)time(0);	/* start = now - uptime + starttime */
+		FILE *uf=fopen("/proc/uptime","r"); double up=0;
+		if(uf){ if(fscanf(uf,"%lf",&up)!=1) up=0; fclose(uf); }
+		bt-=(long)up;
+		KP2W(448, 1);				/* p_uvalid */
+		KP2W(456, (uint32_t)(bt + (hz>0 ? (long)(h->starttime/hz) : 0)));
+		KP2W(464, hz>0?(uint32_t)(h->utime/hz):0);
+		KP2W(472, hz>0?(uint32_t)(h->stime/hz):0);
+	}
+	if(648<elemsz) guest_write(g+648,"netbsd",7);	/* p_ename */
+	KP2W(608, h->tty?2:0);				/* p_realflag ~ P_CONTROLT */
+	KP2W(616, 1); KP2W(624, 1);			/* p_nlwps / p_nrlwps */
+	KP2W(632, h->st=='Z' ? 5 : 2);			/* p_realstat: SZOMB / SACTIVE */
+	KP2W(640, Guid); KP2W(644, Ggid);		/* p_svuid / p_svgid */
+#undef KP2W
+}
+
 static void do_syscall(uint32_t code, uint32_t argbase)
 {
 	/* argbase points at ap+NBPW (first arg word), per kernel trap.c */
@@ -2003,6 +2096,94 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			if(oldp && want>=4) w32(oldp,PGSZ); if(oldlenp) w32(oldlenp,4); rv=0; break; }
 		if(top==6 && sub==3){		/* CTL_HW.HW_NCPU */
 			if(oldp && want>=4) w32(oldp,1); if(oldlenp) w32(oldlenp,4); rv=0; break; }
+		if(top==1 && sub==47){		/* KERN_PROC2: {op, arg, elemsz, count} */
+			uint32_t op  = nlen>=3 ? r32(namep+8)  : 0;
+			uint32_t arg = nlen>=4 ? r32(namep+12) : 0;
+			uint32_t esz = nlen>=5 ? r32(namep+16) : KP2_SZ;
+			uint32_t cnt = nlen>=6 ? r32(namep+20) : ~0u;
+			static struct hostproc hp[128]; int n, k, m=0;
+			if(esz==0 || esz>4096){ e=EINVAL; break; }
+			n=hostproc_scan(hp,128);
+			for(k=0;k<n;k++){
+				struct hostproc *h=&hp[k]; int keep=1;
+				switch(op){
+				case 1: keep = ((uint32_t)h->pid==arg); break;	/* PID */
+				case 2: keep = ((uint32_t)h->pgrp==arg); break;	/* PGRP */
+				case 3: keep = ((uint32_t)h->sess==arg); break;	/* SESSION */
+				case 4: keep = (arg==0xffffffffu) ? (h->tty==0)	/* TTY; NODEV */
+						: ((uint32_t)h->tty==arg); break;
+				case 5: case 6: keep = (arg==Guid); break;	/* UID/RUID */
+				default: break;					/* ALL */
+				}
+				if(!keep) continue;
+				if(oldp && (uint32_t)(m+1)*esz<=want && (!cnt || (uint32_t)m<cnt))
+					kp2_fill(oldp+(uint32_t)m*esz, h, esz);
+				m++;
+			}
+			if(oldp && cnt && (uint32_t)m>cnt) m=cnt;
+					/* the count limit caps the copy-out only; the
+					 * SIZING call (kvm_getproc2 passes count 0 with
+					 * a null buffer) must still report everything */
+			if(oldlenp) w32(oldlenp, (uint32_t)m*esz + (oldp?0:esz));
+					/* sizing call: pad by one entry, as the kernel
+					 * does, so ps's buffer absorbs new arrivals */
+			rv=0; break; }
+		if(top==1 && sub==64){		/* KERN_LWP: {pid, elemsz, count} -- one LWP
+					 * per process in apsim; ps cross-checks these
+					 * against KERN_PROC2 and rejects a process
+					 * whose LWP list is missing or inconsistent */
+			int32_t qpid = nlen>=3 ? (int32_t)r32(namep+8) : -1;
+			uint32_t esz = nlen>=4 ? r32(namep+12) : 128;
+			static struct hostproc hp[128]; int n, k, m=0;
+			static char zl[128];
+			if(esz==0||esz>4096){ e=EINVAL; break; }
+			n=hostproc_scan(hp,128);
+			for(k=0;k<n;k++){
+				struct hostproc *h=&hp[k]; unsigned char st; uint32_t cl, o;
+				if(qpid>0 && h->pid!=qpid) continue;
+				if(oldp && (uint32_t)(m+1)*esz<=want){
+					uint32_t gl=oldp+(uint32_t)m*esz;
+					for(o=0;o<esz;o+=sizeof zl)
+						guest_write(gl+o, zl, esz-o<sizeof zl?esz-o:sizeof zl);
+					switch(h->st){
+					case 'R': st=7; break; case 'T': case 't': st=4; break;
+					case 'Z': st=5; break; default: st=3; break; }
+					if(32+4<=esz)  w32(gl+32,1);		/* l_lid */
+					if(36+4<=esz)  w32(gl+36,0x80);		/* l_flag: L_SINTR */
+					if(58<esz)     wb(gl+58,st);		/* l_stat */
+					if(64+5<=esz && st==3) guest_write(gl+64,"wait",5);	/* l_wmesg */
+					if(104+4<=esz) w32(gl+104,(uint32_t)h->pid);
+					cl=(uint32_t)strlen(h->comm); if(cl>19)cl=19;
+					if(108+cl<=esz) guest_write(gl+108,h->comm,cl);
+				}
+				m++;
+			}
+			if(oldlenp) w32(oldlenp,(uint32_t)m*esz + (oldp?0:esz));
+			rv=0; break; }
+		if(top==1 && sub==48){		/* KERN_PROC_ARGS: {pid, op} */
+			int32_t qpid = nlen>=3 ? (int32_t)r32(namep+8) : -1;
+			uint32_t op  = nlen>=4 ? r32(namep+12) : 1;
+			char cm[64]; FILE *cf; uint32_t l;
+			if(qpid<0) qpid=getpid();
+			snprintf(cm,sizeof cm,"/proc/%d/comm",qpid);
+			cf=fopen(cm,"r"); cm[0]=0;
+			if(cf){ if(fgets(cm,sizeof cm,cf)){ char *nl=strchr(cm,'\n'); if(nl)*nl=0; }
+				fclose(cf); }
+			if(op==2||op==4){	/* NARGV/NENV: an int */
+				if(oldp && want>=4) w32(oldp, op==2?1:0);
+				if(oldlenp) w32(oldlenp,4); rv=0; break; }
+			l=strlen(cm)+1;		/* ARGV/PATHNAME: one string */
+			if(op==3) l=0;		/* ENV: empty */
+			if(oldp && l){ uint32_t nn=want<l?want:l; guest_write(oldp,cm,nn); }
+			if(oldlenp) w32(oldlenp,l);
+			rv=0; break; }
+		if(top==1 && sub==83){		/* KERN_BOOTTIME: struct timeval {sec64,usec} */
+			FILE *uf=fopen("/proc/uptime","r"); double up=0; int64_t bt;
+			if(uf){ if(fscanf(uf,"%lf",&up)!=1) up=0; fclose(uf); }
+			bt=(int64_t)time(0)-(int64_t)up;
+			if(oldp && want>=12){ w32(oldp,(uint32_t)bt); w32(oldp+4,(uint32_t)(bt>>32)); w32(oldp+8,0); }
+			if(oldlenp) w32(oldlenp,12);
+			rv=0; break; }
 		{			/* string nodes: hostname + the uname family */
 			const char *s=0; char hn[256];
 			if(top==1 && sub==10){		/* KERN_HOSTNAME */
@@ -3176,6 +3357,10 @@ static uint32_t load_image(const char *path)
 	if(!f) die("%s: cannot open", path);
 	if(fread(m,1,4,f)!=4){ fclose(f); die("%s: short header", path); }
 	fclose(f);
+	/* publish the guest program name as this host process's comm: it is
+	 * where KERN_PROC2 (guest ps) reads p_comm back from, and it survives
+	 * in-process guest exec, which the host argv does not reflect */
+	{ const char *b=strrchr(path,'/'); prctl(PR_SET_NAME, b?b+1:path); }
 	if(m[0]==0x7f && m[1]=='E' && m[2]=='L' && m[3]=='F') return load_elf(path);
 	Knetbsd=0;
 	return load_aout(path) + 2;

@@ -269,7 +269,7 @@ gated: `times` for the old ABI), `setgid`/`setegid`/`seteuid`(181-183),
 user mode** (pops PC+PSL; NetBSD libc uses it in context-restore paths) -- it
 had been misclassified as privileged.
 
-**Working now** (all in `tests/netbsd/rescue.sh`, 29 checks): `sh` and `ksh`
+**Working now** (all in `tests/netbsd/rescue.sh`, 30 checks): `sh` and `ksh`
 with pipelines (fork+pipe+execve+wait), globs, and `$((...))` arithmetic;
 `ls`/`ls -la`/`ls -l` (full fts + getdents; **owner/group names** resolved from
 a real NetBSD `pwd.db` via `pread`+`pathconf` when a root is supplied, numeric
@@ -411,9 +411,25 @@ full-screen dynamic `nvi` with shared libcurses -- plus interactive dynamic
 same syscall surface the static world already used (open/mmap/munmap/
 mprotect/`__fstat50`/`issetugid`/`_lwp_setprivate`).
 
+**`ps` works.**  With the real-fork model, the guest's process table IS the
+set of live host processes running this same apsim binary -- so
+`KERN_PROC2`, `KERN_LWP` and `KERN_PROC_ARGS` are synthesized by
+enumerating host `/proc`, keeping entries whose `/proc/N/exe` matches our
+own, and translating each `stat` line into a NetBSD `struct kinfo_proc2`
+(680 bytes; the layout is alignment-invariant, so hardcoded offsets are
+safe on any host).  The guest program *name* survives in-process guest
+exec because `load_image` publishes it with `prctl(PR_SET_NAME)`, where
+the scan reads it back from `/proc/N/comm`.  One subtlety:
+`kvm_getproc2`'s sizing call passes count=0 with a null buffer -- the
+count caps the copy-out only, and clamping the sizing result to it made
+`ps` show exactly one process.  In an interactive dynamic shell, `ps`
+now shows the shell, background jobs and itself, with tty names resolved
+(the `/dev` passthrough lets devname scan real host ptys), states, and
+the `+` foreground flag.  `KERN_BOOTTIME` comes from `/proc/uptime`.
+
 Remaining known gap: kqueue and the cross-process items (ptrace,
-shmat-as-MAP_SHARED) stay unimplemented until something needs them; siginfo
-bodies carry `si_signo` only; `ps` wants the KERN_PROC sysctl.
+shmat-as-MAP_SHARED) stay unimplemented until something needs them;
+siginfo bodies carry `si_signo` only.
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an

@@ -158,6 +158,15 @@ if [ -n "$NBROOT" ] && [ -x "$NBROOT/libexec/ld.elf_so" ] && [ -x "$NBROOT/bin/e
 		if [ "$got" = "banana" ]; then echo "ok    dynamic sh pipeline (fork+exec of PT_INTERP binaries)"
 		else echo "FAIL  dynamic pipeline: got [$got]"; fail=1; fi
 	fi
+	# ps: KERN_PROC2/KERN_LWP synthesized from host /proc -- a shell running
+	# ps must see BOTH itself (sh) and the ps process, each correctly named
+	if [ -x "$NBROOT/bin/ps" ] && [ -x "$NBROOT/bin/sh" ]; then
+		got=$(APSIM_ROOT="$NBROOT" APSIM_ENV="PATH=/bin|HOME=/" timeout 30 "$APSIM" \
+			"$NBROOT/bin/sh" -c 'ps ax; :' 2>/dev/null | awk 'NR>1{print $5}' | sort | tr '\n' ' ')
+			# the trailing `:` stops sh exec-ing ps in its own place
+		if [ "$got" = "ps sh " ]; then echo "ok    ps (KERN_PROC2/KERN_LWP from host /proc)"
+		else echo "FAIL  ps: got [$got]"; fail=1; fi
+	fi
 fi
 
 # full-screen vi (opt-in: needs a NetBSD terminfo db).  Extract base.tgz's
