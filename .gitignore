@@ -7,3 +7,6 @@ src/vax11-apsim/tests/*.out
 src/vax11-apsim/tests/netbsd/*.out
 src/vax11-apsim/tests/netbsd/*.aout
 src/vax11-apsim/tests/netbsd/*.elf
+src/vax11-apsim/tests/session
+src/vax11-apsim/tests/netbsd/catstop
+src/vax11-apsim/tests/netbsd/peek*

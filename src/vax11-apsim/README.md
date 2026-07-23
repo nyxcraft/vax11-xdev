@@ -269,20 +269,42 @@ gated: `times` for the old ABI), `setgid`/`setegid`/`seteuid`(181-183),
 user mode** (pops PC+PSL; NetBSD libc uses it in context-restore paths) -- it
 had been misclassified as privileged.
 
-**Working now** (all in `tests/netbsd/rescue.sh`): `sh` and `ksh` with
-pipelines (fork+pipe+execve+wait), globs, and `$((...))` arithmetic; `ls`/`ls
--la` (full fts + getdents + passwd fallback); `expr`; `date`; `dd`; `grep`;
-`ed`; `cat`; `echo`; `test`; `hostname` (sysctl `KERN_HOSTNAME`, plus the
-`KERN_OSTYPE`/`OSRELEASE`/`VERSION` and `HW_MACHINE`/`MODEL`/`MACHINE_ARCH`/
-`NCPU` uname family); `df`/`df -h` (`__getvfsstat90`/`__statvfs190`/
-`__fstatvfs190` fill the modern 3268-byte `struct statvfs` -- note the `...90`
-suffix versions the *interface*, the pre-9.99 small struct lives at the
-`compat_90_*` numbers -- from host `statvfs`, presented as a single ffs root
-`/dev/ra0a` on `/`); `rasctl`(343) accepted (single-LWP no-op); and a
-`gzip -c | gunzip -c` round-trip between two guests.  Remaining known gaps:
-passwd-db lookups (`lpathconf` 499, `ls -l` falls back to numeric uid) and the
-NetBSD-native signal trampoline ABI (handlers currently run on apsim's
-4.2-style frame).
+**Working now** (all in `tests/netbsd/rescue.sh`, 18 checks): `sh` and `ksh`
+with pipelines (fork+pipe+execve+wait), globs, and `$((...))` arithmetic;
+`ls`/`ls -la`/`ls -l` (full fts + getdents; **owner/group names** resolved from
+a real NetBSD `pwd.db` via `pread`+`pathconf` when a root is supplied, numeric
+uid otherwise); `expr`; `date`; `dd`; `grep`; `ed`; `cat`; `echo`; `test`;
+`hostname` (sysctl `KERN_HOSTNAME`, plus the `KERN_OSTYPE`/`OSRELEASE`/`VERSION`
+and `HW_MACHINE`/`MODEL`/`MACHINE_ARCH`/`NCPU` uname family); `df`/`df -h`
+(`__getvfsstat90`/`__statvfs190`/`__fstatvfs190` fill the modern 3268-byte
+`struct statvfs` -- the `...90` suffix versions the *interface*, the pre-9.99
+small struct lives at the `compat_90_*` numbers -- presented as a single ffs
+root `/dev/ra0a` on `/`); a `gzip -c | gunzip -c` round-trip between two guests;
+and a `pax -w | pax -r` archive round-trip (byte-exact, via `lchmod`/`lutimes`).
+
+**Signals & job control.**  Forwarded signals are installed **without
+`SA_RESTART`** so they interrupt a blocking guest syscall (glibc's `signal()`
+default silently ate `^Z` on a guest blocked in `read()`); `sigsuspend`/
+`sigpause` deliver the woken handler under the wait mask and restore the prior
+mask only on its return (a bare `pause()` both raced and leaked the mask);
+`SIGTTIN`/`SIGTTOU` are caught so the guest's disposition decides (a job-control
+shell `SIG_IGN`s them).  With these, **`^Z` suspends a real blocking `cat` and
+`SIGCONT` resumes it** (`tests/netbsd/catstop.c`, a forkpty harness), and
+interactive `ksh` detects and reports a job stop (`[1] + Stopped  cat`).  Also
+added: getpgrp(void)/getpgid/getsid/setsid, the NetBSD fcntl command numbers
+(F_DUPFD_CLOEXEC=12, F_CLOSEM=10, F_MAXFD=11 -- ksh dups `/dev/tty` with
+F_DUPFD_CLOEXEC), NetBSD `<->` host **termios** translation for
+`TIOCGETA`/`TIOCSETA` (flag bits and `c_cc[]` indices both differ),
+`__sigaltstack14`, `__getrusage50`, `__nanosleep50`, `rasctl` (no-op), and
+`pathconf`/`fpathconf`/`lpathconf`.  A new `APSIM_TRACEDIR` writes one `-s`/`-t`
+trace file per process (`trace.<pid>`) instead of interleaving a forked tree.
+
+Remaining known gaps: interactive `ksh` `fg` doesn't cleanly reclaim the
+terminal -- `tcsetpgrp` to the shell's own pgrp returns ENOTTY under the
+real-`fork` model even though the fd is a tty and the initial handoff to the
+job succeeds (a host controlling-terminal-ownership edge; job-stop detection
+itself works); and the NetBSD-native signal trampoline ABI (handlers still run
+on apsim's 4.2-style frame).
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an

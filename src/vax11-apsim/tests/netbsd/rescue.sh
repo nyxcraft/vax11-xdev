@@ -67,4 +67,32 @@ got=$(echo "compress me" | timeout 20 "$APSIM" "$R/gzip" -c 2>/dev/null \
 if [ "$got" = "compress me" ]; then echo "ok    gzip|gunzip round-trip"
 else echo "FAIL  gzip round-trip: got [$got]"; fail=1; fi
 
+# pax -w | pax -r round-trip between two guests, byte-exact
+paxd=$(mktemp -d); mkdir -p "$paxd/src/sub" "$paxd/out"
+printf 'archive me\n' > "$paxd/src/f.txt"; printf 'x\n' > "$paxd/src/sub/g.txt"
+( cd "$paxd/src" && timeout 20 "$APSIM" "$R/pax" -w -f "$paxd/a.pax" . ) 2>/dev/null
+( cd "$paxd/out" && timeout 20 "$APSIM" "$R/pax" -r -f "$paxd/a.pax" ) 2>/dev/null
+if cmp -s "$paxd/src/f.txt" "$paxd/out/f.txt" && cmp -s "$paxd/src/sub/g.txt" "$paxd/out/sub/g.txt"
+then echo "ok    pax -w | pax -r (byte-exact, lchmod/lutimes)"
+else echo "FAIL  pax round-trip"; fail=1; fi
+rm -rf "$paxd"
+
+# ls -l resolves owner names via a real NetBSD pwd.db.  Opt-in: point NBROOT at
+# an extracted etc.tgz (containing etc/pwd.db) -- otherwise the numeric-uid
+# fallback (always exercised above) is the tested behaviour.
+if [ -n "$NBROOT" ] && [ -f "$NBROOT/etc/pwd.db" ]; then
+	got=$(APSIM_ROOT="$NBROOT" APSIM_UID=0 APSIM_GID=0 timeout 15 "$APSIM" "$R/ls" -l /etc 2>/dev/null \
+		| awk 'NR==2{print $3}')
+	if [ "$got" = "root" ]; then echo "ok    ls -l owner name (pwd.db + pathconf)"
+	else echo "FAIL  ls -l owner: got [$got]"; fail=1; fi
+fi
+
+# interactive-signal path with a REAL binary: ^Z suspends a blocking cat,
+# SIGCONT resumes it (needs a controlling pty and SA_RESTART-free signals)
+if cc -O -o "$here/catstop" "$here/catstop.c" -lutil 2>/dev/null; then
+	if timeout 25 "$here/catstop" "$APSIM" "$R/cat" | grep -q PASS
+	then echo "ok    ^Z suspends a blocking cat, SIGCONT resumes (pty)"
+	else echo "FAIL  cat ^Z/SIGCONT"; fail=1; fi
+fi
+
 [ $fail -eq 0 ] && echo "ALL PASS (rescue)" || { echo "SOME FAILED"; exit 1; }

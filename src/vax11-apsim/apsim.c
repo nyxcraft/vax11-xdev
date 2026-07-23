@@ -125,6 +125,15 @@ static uint32_t R[16];			/* r0..r11, ap=12, fp=13, sp=14, pc=15 */
 static int CC_N, CC_Z, CC_V, CC_C;	/* condition codes */
 
 static int Trace, TraceSys, Dbg;
+/* APSIM_TRACEDIR: redirect the -s/-t trace to <dir>/trace.<pid> so a forked
+ * guest tree yields one file per process instead of interleaving on stderr. */
+static void trace_reopen(void)
+{
+	char *d=getenv("APSIM_TRACEDIR"), path[512];
+	if(!d || !(Trace||TraceSys)) return;
+	snprintf(path,sizeof path,"%s/trace.%d",d,(int)getpid());
+	freopen(path,"w",stderr); setvbuf(stderr,0,_IOLBF,0);
+}
 static const char *Progname;
 
 /* operand-signature model (constants, Optab, initoptab w/ the mnegw fix,
@@ -309,6 +318,10 @@ static const char *Root;		/* guest root dir (APSIM_ROOT) */
 static uint32_t Brk;			/* current guest program break */
 static uint32_t Gsig[32];		/* guest signal handlers (recorded) */
 static int Guid=1, Ggid=1;		/* guest credentials (APSIM_UID/GID) */
+/* stat() ownership as the guest sees it: files owned by the invoking host
+ * user belong to the guest identity (so APSIM_UID=0 makes them root's) */
+static uint32_t map_uid(uid_t u){ return u==getuid()? (uint32_t)Guid : (uint32_t)u; }
+static uint32_t map_gid(gid_t g){ return g==getgid()? (uint32_t)Ggid : (uint32_t)g; }
 
 /* ---- signal delivery (4.1 one-shot ssig + 4.2 reliable sigvec) --------- *
  * Gsig[s] is the guest's disposition for guest signal s: 0=SIG_DFL, 1=SIG_IGN,
@@ -406,9 +419,44 @@ static int wait_status_42(int st)
 static void install_signal_handlers(void)
 {
 	int hs[] = { SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGALRM, SIGPIPE,
-		     SIGCHLD, SIGCONT, SIGTSTP, SIGWINCH };
+		     SIGCHLD, SIGCONT, SIGTSTP, SIGTTIN, SIGTTOU, SIGWINCH };
+		     /* SIGTTIN/SIGTTOU caught so the *guest's* disposition decides:
+		      * a job-control shell sets them SIG_IGN while it hands the
+		      * terminal around; if the host kept its default (stop), the
+		      * shell would freeze the instant it touched a background tty. */
 	unsigned i;
-	for(i=0;i<sizeof hs/sizeof hs[0];i++) signal(hs[i], on_host_signal);
+	struct sigaction sa;
+	memset(&sa,0,sizeof sa);
+	sa.sa_handler=on_host_signal;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags=0;			/* NO SA_RESTART: a forwarded signal must
+					 * interrupt a blocking guest syscall (read on
+					 * a tty, wait, ...) so the exec loop can deliver
+					 * it -- otherwise e.g. ^Z never suspends a guest
+					 * blocked in read().  signal() defaults to
+					 * SA_RESTART on glibc, which silently ate this. */
+	for(i=0;i<sizeof hs/sizeof hs[0];i++) sigaction(hs[i], &sa, 0);
+}
+
+/* sigsuspend/sigpause state: while a guest waits with a temporary mask, the
+ * ORIGINAL mask must be reinstated only after the woken signal's handler runs
+ * (not before it is even delivered) -- else the handler, delivered under the
+ * restored mask, may be blocked and the guest spins re-issuing the wait. */
+static uint32_t Susp_mask; static int Susp_pending;
+static void susp_restore(void){ if(Susp_pending){ Gsigmask=Susp_mask; Susp_pending=0; } }
+
+/* The wait itself: begin a suspend with `newmask`, blocking until a signal
+ * deliverable under it is pending (returning at once if one already is -- the
+ * atomic half a bare pause() lacks, which would hang when e.g. the SIGCHLD of
+ * a just-stopped job arrived before the guest reached its wait). */
+static void sig_suspend(uint32_t newmask)
+{
+	int s;
+	Susp_mask = Gsigmask; Susp_pending = 1; Gsigmask = newmask;
+	for(;;){
+		for(s=1;s<32;s++) if(Pending[s] && !(Gsigmask & sigbit(s))) return;
+		pause();	/* a caught host signal sets Pending and returns us here */
+	}
 }
 
 /* Enter guest handler for signal s (sendsig()). */
@@ -416,11 +464,11 @@ static void deliver_one(int s)
 {
 	uint32_t h=Gsig[s], arglist, scp, isp,ifp,iap,ipc,ips;
 	int k;
-	if(h==1) return;			/* SIG_IGN */
+	if(h==1){ susp_restore(); return; }	/* SIG_IGN */
 	if(h==0){				/* SIG_DFL */
 		int a=sig_dfl_action(s);
-		if(a==1) return;					/* ignore */
-		if(a==2){ kill(getpid(),SIGSTOP); return; }		/* stop; resumes on SIGCONT */
+		if(a==1){ susp_restore(); return; }			/* ignore */
+		if(a==2){ kill(getpid(),SIGSTOP); susp_restore(); return; }	/* stop; resumes on SIGCONT */
 		fprintf(stderr, "apsim: terminated by guest signal %d (pc=0x%08x)\n", s, R[PC]);
 		exit(128+s);
 	}
@@ -429,7 +477,11 @@ static void deliver_one(int s)
 	for(k=0;k<16;k++) SigSave[SigDepth].r[k]=R[k];		/* save interrupted context */
 	SigSave[SigDepth].n=CC_N; SigSave[SigDepth].z=CC_Z;
 	SigSave[SigDepth].v=CC_V; SigSave[SigDepth].c=CC_C;
-	SigSave[SigDepth].oldmask=Gsigmask;
+	/* If this signal is being delivered out of a sigsuspend/sigpause, the mask
+	 * to reinstate when the handler returns is the pre-suspend one, not the
+	 * temporary wait mask -- otherwise the wait mask leaks past the handler. */
+	SigSave[SigDepth].oldmask = Susp_pending ? Susp_mask : Gsigmask;
+	Susp_pending = 0;
 	if(Gsig_reliable[s]){			/* 4.2: block sig+sv_mask, build sigcontext */
 		int was_onstack=Gonstack;
 		Gsigmask |= sigbit(s) | Gsig_mask[s];
@@ -746,6 +798,75 @@ static void apply_guest_flags(int fd, int fl)
 	}
 	tcsetattr(fd,TCSANOW,&t);
 }
+/* NetBSD <-> host termios.  Both the flag-bit values and the c_cc[] indices
+ * differ, so translate the ones that matter for interactive/job-control use.
+ * NetBSD struct termios: c_iflag@0 c_oflag@4 c_cflag@8 c_lflag@12
+ * c_cc[20]@16 c_ispeed@36 c_ospeed@40 (44 bytes). */
+#define NBT_ISIG 0x80u
+#define NBT_ICANON 0x100u
+#define NBT_ECHO 0x8u
+#define NBT_ECHOE 0x2u
+#define NBT_ECHOK 0x4u
+#define NBT_ECHONL 0x10u
+#define NBT_ECHOCTL 0x40u
+#define NBT_IEXTEN 0x400u
+#define NBT_TOSTOP 0x400000u
+#define NBT_NOFLSH 0x80000000u
+#define NBT_BRKINT 0x2u
+#define NBT_ISTRIP 0x20u
+#define NBT_INLCR 0x40u
+#define NBT_IGNCR 0x80u
+#define NBT_ICRNL 0x100u
+#define NBT_IXON 0x200u
+#define NBT_IXOFF 0x400u
+#define NBT_OPOST 0x1u
+#define NBT_ONLCR 0x2u
+/* NetBSD c_cc index -> host c_cc index, by meaning */
+static const struct { int nb, host; } nbt_cc[] = {
+	{0,VEOF},{1,VEOL},{3,VERASE},{4,VWERASE},{5,VKILL},{6,VREPRINT},
+	{8,VINTR},{9,VQUIT},{10,VSUSP},{12,VSTART},{13,VSTOP},{14,VLNEXT},
+	{15,VDISCARD},{16,VMIN},{17,VTIME} };
+
+static void termios_h2g(uint32_t g, const struct termios *t)
+{
+	uint32_t il=0,ol=0,ll=0; unsigned i;
+	if(t->c_iflag&BRKINT)il|=NBT_BRKINT; if(t->c_iflag&ISTRIP)il|=NBT_ISTRIP;
+	if(t->c_iflag&INLCR)il|=NBT_INLCR;   if(t->c_iflag&IGNCR)il|=NBT_IGNCR;
+	if(t->c_iflag&ICRNL)il|=NBT_ICRNL;   if(t->c_iflag&IXON)il|=NBT_IXON;
+	if(t->c_iflag&IXOFF)il|=NBT_IXOFF;
+	if(t->c_oflag&OPOST)ol|=NBT_OPOST;   if(t->c_oflag&ONLCR)ol|=NBT_ONLCR;
+	if(t->c_lflag&ISIG)ll|=NBT_ISIG;     if(t->c_lflag&ICANON)ll|=NBT_ICANON;
+	if(t->c_lflag&ECHO)ll|=NBT_ECHO;     if(t->c_lflag&ECHOE)ll|=NBT_ECHOE;
+	if(t->c_lflag&ECHOK)ll|=NBT_ECHOK;   if(t->c_lflag&ECHONL)ll|=NBT_ECHONL;
+	if(t->c_lflag&ECHOCTL)ll|=NBT_ECHOCTL; if(t->c_lflag&IEXTEN)ll|=NBT_IEXTEN;
+	if(t->c_lflag&TOSTOP)ll|=NBT_TOSTOP; if(t->c_lflag&NOFLSH)ll|=NBT_NOFLSH;
+	w32(g+0,il); w32(g+4,ol); w32(g+8,0x1500);	/* c_cflag ~ CS8|CREAD (unused) */
+	w32(g+12,ll);
+	for(i=0;i<20;i++) wb(g+16+i,0);
+	for(i=0;i<sizeof nbt_cc/sizeof nbt_cc[0];i++) wb(g+16+nbt_cc[i].nb, t->c_cc[nbt_cc[i].host]);
+	w32(g+36,9600); w32(g+40,9600);
+}
+/* overlay the guest's translatable flags onto the CURRENT host termios (so the
+ * cflag/speed the host chose for the pty are preserved) */
+static void termios_g2h(uint32_t g, struct termios *t)
+{
+	uint32_t il=r32(g+0), ol=r32(g+4), ll=r32(g+12); unsigned i;
+	t->c_iflag &= ~(BRKINT|ISTRIP|INLCR|IGNCR|ICRNL|IXON|IXOFF);
+	if(il&NBT_BRKINT)t->c_iflag|=BRKINT; if(il&NBT_ISTRIP)t->c_iflag|=ISTRIP;
+	if(il&NBT_INLCR)t->c_iflag|=INLCR;   if(il&NBT_IGNCR)t->c_iflag|=IGNCR;
+	if(il&NBT_ICRNL)t->c_iflag|=ICRNL;   if(il&NBT_IXON)t->c_iflag|=IXON;
+	if(il&NBT_IXOFF)t->c_iflag|=IXOFF;
+	t->c_oflag &= ~(OPOST|ONLCR);
+	if(ol&NBT_OPOST)t->c_oflag|=OPOST;   if(ol&NBT_ONLCR)t->c_oflag|=ONLCR;
+	t->c_lflag &= ~(ISIG|ICANON|ECHO|ECHOE|ECHOK|ECHONL|ECHOCTL|IEXTEN|TOSTOP|NOFLSH);
+	if(ll&NBT_ISIG)t->c_lflag|=ISIG;     if(ll&NBT_ICANON)t->c_lflag|=ICANON;
+	if(ll&NBT_ECHO)t->c_lflag|=ECHO;     if(ll&NBT_ECHOE)t->c_lflag|=ECHOE;
+	if(ll&NBT_ECHOK)t->c_lflag|=ECHOK;   if(ll&NBT_ECHONL)t->c_lflag|=ECHONL;
+	if(ll&NBT_ECHOCTL)t->c_lflag|=ECHOCTL; if(ll&NBT_IEXTEN)t->c_lflag|=IEXTEN;
+	if(ll&NBT_TOSTOP)t->c_lflag|=TOSTOP; if(ll&NBT_NOFLSH)t->c_lflag|=NOFLSH;
+	for(i=0;i<sizeof nbt_cc/sizeof nbt_cc[0];i++) t->c_cc[nbt_cc[i].host]=rb(g+16+nbt_cc[i].nb);
+}
+
 /* returns errno (0 = ok) */
 static int do_tty(int fd, uint32_t request, uint32_t argp)
 {
@@ -771,6 +892,16 @@ static int do_tty(int fd, uint32_t request, uint32_t argp)
 		w16(argp+0, w.ws_row); w16(argp+2, w.ws_col);
 		w16(argp+4, w.ws_xpixel); w16(argp+6, w.ws_ypixel);
 		return 0; }
+	case 0x7413: {		/* TIOCGETA (NetBSD termios) */
+		struct termios t;
+		if(tcgetattr(fd,&t)<0) return errno;
+		termios_h2g(argp,&t); return 0; }
+	case 0x7414: case 0x7415: case 0x7416: {  /* TIOCSETA / TIOCSETAW / TIOCSETAF */
+		struct termios t; int act;
+		if(tcgetattr(fd,&t)<0) return errno;	/* keep host cflag/speed */
+		termios_g2h(argp,&t);
+		act = (request&0xffff)==0x7415?TCSADRAIN : (request&0xffff)==0x7416?TCSAFLUSH : TCSANOW;
+		if(tcsetattr(fd,act,&t)<0) return errno; return 0; }
 	default:
 		if(guest_flags_of(fd)<0) return ENOTTY;
 		return 0;			/* accept other tty ioctls silently */
@@ -820,7 +951,7 @@ static void put_guest_stat_nb(uint32_t d, struct stat *st)
 	w32(d+8, st->st_mode);					/* st_mode */
 	w32(d+12,(uint32_t)ino);  w32(d+16,(uint32_t)(ino>>32));	/* st_ino  */
 	w32(d+20, st->st_nlink);				/* st_nlink*/
-	w32(d+24, st->st_uid);    w32(d+28, st->st_gid);
+	w32(d+24, map_uid(st->st_uid)); w32(d+28, map_gid(st->st_gid));
 	w32(d+32,(uint32_t)rdev); w32(d+36,(uint32_t)(rdev>>32));/* st_rdev */
 	w32(d+40,(uint32_t)st->st_atime); w32(d+44,0); w32(d+48,0);	/* atim {sec64,nsec} */
 	w32(d+52,(uint32_t)st->st_mtime); w32(d+56,0); w32(d+60,0);	/* mtim */
@@ -1107,6 +1238,28 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			 * GETFL/SETFL) share numbers with the host; FD_CLOEXEC==1
 			 * both.  Used by sh/cc for close-on-exec + fd duplication. */
 		int fd=sysarg(argbase,0), cmd=sysarg(argbase,1), arg=sysarg(argbase,2);
+		if(Knetbsd){	/* NetBSD's higher fcntl cmds diverge from the host's --
+				 * notably F_DUPFD_CLOEXEC=12 (Linux F_SETLEASE!), which
+				 * ksh uses to stash /dev/tty at a high fd; passing it raw
+				 * gave a non-tty fd and broke tcsetpgrp/job control. */
+			switch(cmd){
+			case 0: rv=fcntl(fd,F_DUPFD,arg); break;	/* F_DUPFD */
+			case 1: rv=fcntl(fd,F_GETFD); break;
+			case 2: rv=fcntl(fd,F_SETFD,arg); break;
+			case 3: rv=fcntl(fd,F_GETFL); break;
+			case 4: rv=fcntl(fd,F_SETFL,arg); break;
+			case 5: rv=fcntl(fd,F_GETOWN); break;
+			case 6: rv=fcntl(fd,F_SETOWN,arg); break;
+			case 10: {	/* F_CLOSEM: close every fd >= fd */
+				int i,mx=(int)sysconf(_SC_OPEN_MAX); if(mx<0||mx>4096)mx=4096;
+				for(i=fd;i<mx;i++) close(i); rv=0; break; }
+			case 11: {	/* F_MAXFD: highest open fd */
+				int i; rv=-1; for(i=0;i<256;i++) if(fcntl(i,F_GETFD)>=0) rv=i; break; }
+			case 12: rv=fcntl(fd,F_DUPFD_CLOEXEC,arg); break;	/* F_DUPFD_CLOEXEC */
+			default: rv=fcntl(fd,cmd,arg); break;
+			}
+			if(rv<0)e=errno; break;
+		}
 		rv=fcntl(fd, cmd, arg); if(rv<0)e=errno; break; }
 	case 60:	/* umask(mask) */
 		rv=umask(sysarg(argbase,0)&0777); break;
@@ -1147,15 +1300,24 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 29:	/* pause */
 		pause(); e=EINTR; break;
 	case 39:	/* setpgrp (old 4.1, no-op) */ rv=0; break;
-	case 81:	/* getpgrp(pid) -> pgrp */
+	case 81:	/* getpgrp(pid) [BSD] / getpgrp(void) [NetBSD] -> own pgrp.
+			 * NetBSD takes NO argument, so a garbage pid word must not
+			 * reach getpgid() -- doing so returned ESRCH and made ksh
+			 * disable job control ("j_init: getpgrp() failed"). */
+		rv=getpgid(Knetbsd?0:(pid_t)sysarg(argbase,0)); if(rv<0)e=errno; break;
+	case 207:	/* getpgid(pid) [NetBSD] */
 		rv=getpgid((pid_t)sysarg(argbase,0)); if(rv<0)e=errno; break;
-	case 82:	/* setpgrp(pid, pgrp) */
+	case 286:	/* getsid(pid) [NetBSD] */
+		rv=getsid((pid_t)sysarg(argbase,0)); if(rv<0)e=errno; break;
+	case 147:	/* setsid(void) [NetBSD] -- new session/pgrp */
+		rv=setsid(); if(rv<0)e=errno; break;
+	case 82:	/* setpgrp(pid, pgrp) / NetBSD setpgid(pid, pgrp) */
 		rv=setpgid((pid_t)sysarg(argbase,0),(pid_t)sysarg(argbase,1)); if(rv<0)e=errno; break;
 	case 2: case 66: case 282: {	/* fork / vfork(66) / NetBSD __vfork14(282) --
 				 * real host fork; r1 flags parent(0)/child(1) */
 		pid_t pid=fork();
 		if(pid<0){ syscall_ret(0,0,errno); if(TraceSys)fprintf(stderr," -> err\n"); return; }
-		if(pid==0){ R[0]=getppid(); R[1]=1; }	/* child */
+		if(pid==0){ R[0]=getppid(); R[1]=1; trace_reopen(); }	/* child: own trace file */
 		else { R[0]=pid; R[1]=0; }		/* parent: child pid */
 		CC_C=0;
 		if(TraceSys) fprintf(stderr," -> fork %s\n", pid==0?"child":"parent");
@@ -1217,9 +1379,10 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		do_sigreturn(scp);		/* context fully replaced -- no syscall_ret */
 		if(TraceSys) fprintf(stderr," -> sigreturn\n");
 		return; }
-	case 111: {	/* sigpause(mask): unblock per mask and wait for a signal */
-		uint32_t old=Gsigmask; Gsigmask=sysarg(argbase,0);
-		pause(); Gsigmask=old; SigRaised=1; e=EINTR; break; }
+	case 111:	/* sigpause(mask): unblock per mask and wait for a signal.  The
+			 * pre-suspend mask is restored by the woken handler's return
+			 * (susp_restore), not here -- see sig_suspend(). */
+		sig_suspend(sysarg(argbase,0)); SigRaised=1; e=EINTR; break;
 	case 112: {	/* sigstack(ss, oss): struct sigstack{ char *ss_sp; int ss_onstack } */
 		uint32_t ss=sysarg(argbase,0), oss=sysarg(argbase,1);
 		if(oss){ w32(oss+0, AltSp); w32(oss+4, Gonstack?1:0); }
@@ -1639,6 +1802,13 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		gettimeofday(&tv,0);
 		if(tvp){ w32(tvp+0,(uint32_t)tv.tv_sec); w32(tvp+4,(uint32_t)((uint64_t)tv.tv_sec>>32)); w32(tvp+8,tv.tv_usec); }
 		rv=0; break; }
+	case 430: {	/* __nanosleep50(rqtp, rmtp) -- timespec {time_t64, long nsec} */
+		uint32_t rq=sysarg(argbase,0), rm=sysarg(argbase,1); struct timespec req, rem;
+		if(!Knetbsd){ e=EINVAL; break; }
+		req.tv_sec=(int32_t)r32(rq+0); req.tv_nsec=(int32_t)r32(rq+8);
+		if(nanosleep(&req,&rem)<0){ e=errno;		/* EINTR: report remaining */
+			if(rm){ w32(rm+0,(uint32_t)rem.tv_sec); w32(rm+4,0); w32(rm+8,rem.tv_nsec); } }
+		break; }
 	case 427: {	/* __clock_gettime50(clk, ts) -- 64-bit time_t */
 		int clk=(int)sysarg(argbase,0); uint32_t tsp=sysarg(argbase,1); struct timespec ts;
 		if(!Knetbsd){ e=EINVAL; break; }
@@ -1705,10 +1875,9 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			Gsigmask &= ~(sigbit(9)|sigbit(17)); }	/* KILL/STOP unblockable */
 		rv=0; break; }
 	case 294: {	/* __sigsuspend14(set) -- like sigpause with the new sigset */
-		uint32_t sp=sysarg(argbase,0), old=Gsigmask;
+		uint32_t sp=sysarg(argbase,0);
 		if(!Knetbsd){ e=EINVAL; break; }
-		Gsigmask = sp? r32(sp):0;
-		pause(); Gsigmask=old; SigRaised=1; e=EINTR; break; }
+		sig_suspend(sp? r32(sp):0); SigRaised=1; e=EINTR; break; }
 	case 340: {	/* __sigaction_sigtramp(sig, nsa, osa, tramp, vers)
 			 * struct sigaction: handler@0, sigset_t mask@4 (16 bytes), flags@20.
 			 * Handlers are delivered via apsim's own frame (not the guest
@@ -1783,6 +1952,68 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		r=lseek(fd,(off_t)off,wh);
 		if(r<0){ e=errno; break; }
 		rv=(uint32_t)r; rv2=(uint32_t)((uint64_t)r>>32); break; }
+	case 274:	/* lchmod(path, mode) -- Linux has no lchmod; chmod unless symlink */
+		if(!Knetbsd){ e=EINVAL; break; }
+		{ struct stat lst; char *p=hostpath(sysarg(argbase,0));
+		  if(lstat(p,&lst)==0 && S_ISLNK(lst.st_mode)) { rv=0; break; }	/* modes on symlinks: no-op */
+		  if(chmod(p,sysarg(argbase,1)&07777)<0) e=errno; }
+		break;
+	case 275:	/* lchown(path, uid, gid) */
+		if(!Knetbsd){ e=EINVAL; break; }
+		if(lchown(hostpath(sysarg(argbase,0)),(uid_t)sysarg(argbase,1),(gid_t)sysarg(argbase,2))<0) e=errno;
+		break;
+	case 423:	/* __futimes50(fd, tv[2]) -- timeval50 {time_t64, usec32} = 12 bytes */
+	case 424: {	/* __lutimes50(path, tv[2]) */
+		uint32_t tp=sysarg(argbase,1); struct timeval tv[2], *tvp=0;
+		if(!Knetbsd){ e=EINVAL; break; }
+		if(tp){ tv[0].tv_sec=(int32_t)r32(tp+0);  tv[0].tv_usec=(int32_t)r32(tp+8);
+			tv[1].tv_sec=(int32_t)r32(tp+12); tv[1].tv_usec=(int32_t)r32(tp+20); tvp=tv; }
+		if(code==423){ if(futimes((int)sysarg(argbase,0),tvp)<0) e=errno; }
+		else { if(lutimes(hostpath(sysarg(argbase,0)),tvp)<0) e=errno; }
+		break; }
+	case 420: {	/* __utimes50(path, tv[2]) */
+		uint32_t tp=sysarg(argbase,1); struct timeval tv[2], *tvp=0;
+		if(!Knetbsd){ e=EINVAL; break; }
+		if(tp){ tv[0].tv_sec=(int32_t)r32(tp+0);  tv[0].tv_usec=(int32_t)r32(tp+8);
+			tv[1].tv_sec=(int32_t)r32(tp+12); tv[1].tv_usec=(int32_t)r32(tp+20); tvp=tv; }
+		if(utimes(hostpath(sysarg(argbase,0)),tvp)<0) e=errno; break; }
+	case 173: {	/* pread(fd, buf, nbyte, pad, off_t off) -- db(3) reads pwd.db this way */
+		uint32_t gb=sysarg(argbase,1), n=sysarg(argbase,2); char *t; long got; off_t off;
+		if(!Knetbsd){ e=EINVAL; break; }
+		off=(off_t)(((uint64_t)sysarg(argbase,5)<<32)|sysarg(argbase,4));
+		if(n>0x100000){ e=EINVAL; break; }
+		t=malloc(n); got=pread((int)sysarg(argbase,0),t,n,off);
+		if(got<0) e=errno; else { guest_write(gb,t,got); rv=got; }
+		free(t); break; }
+	case 174: {	/* pwrite(fd, buf, nbyte, pad, off_t off) */
+		uint32_t gb=sysarg(argbase,1), n=sysarg(argbase,2); char *t; long got; off_t off;
+		if(!Knetbsd){ e=EINVAL; break; }
+		off=(off_t)(((uint64_t)sysarg(argbase,5)<<32)|sysarg(argbase,4));
+		if(n>0x100000){ e=EINVAL; break; }
+		t=malloc(n); guest_read(gb,t,n);
+		got=pwrite((int)sysarg(argbase,0),t,n,off);
+		if(got<0) e=errno; else rv=got;
+		free(t); break; }
+	case 191:	/* pathconf(path, name) */
+	case 192:	/* fpathconf(fd, name) */
+	case 499: {	/* lpathconf(path, name) -- ls -l probes _PC_ACL_EXTENDED */
+		int name=(int)sysarg(argbase,1);
+		if(!Knetbsd){ e=EINVAL; break; }
+		switch(name){
+		case 1: rv=32767; break;		/* _PC_LINK_MAX */
+		case 2: rv=255; break;			/* _PC_MAX_CANON */
+		case 3: rv=255; break;			/* _PC_MAX_INPUT */
+		case 4: rv=255; break;			/* _PC_NAME_MAX */
+		case 5: rv=1024; break;			/* _PC_PATH_MAX */
+		case 6: rv=512; break;			/* _PC_PIPE_BUF */
+		case 7: rv=1; break;			/* _PC_CHOWN_RESTRICTED */
+		case 8: rv=1; break;			/* _PC_NO_TRUNC */
+		case 9: rv=0xff; break;			/* _PC_VDISABLE */
+		case 11: rv=32; break;			/* _PC_FILESIZEBITS */
+		case 12: rv=1024; break;		/* _PC_SYMLINK_MAX */
+		default: rv=0; break;			/* ACL_EXTENDED etc: no */
+		}
+		break; }
 	case 445: {	/* __getrusage50(who, rusage) -- zero-filled: 2 x timeval50
 			 * {time_t64, suseconds32} + 14 longs = 80 bytes */
 		uint32_t rp=sysarg(argbase,1); char z[80];
@@ -2647,6 +2878,7 @@ int main(int argc, char **argv)
 	Gnet = getenv("APSIM_NET") != 0;	/* opt-in: enable BSD sockets */
 	Progname = argv[ai];
 	initoptab();
+	trace_reopen();
 
 	entry = load_image(argv[ai]);
 

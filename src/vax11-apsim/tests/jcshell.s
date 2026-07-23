@@ -48,13 +48,18 @@ _main:
 	pushl	$3
 	movl	sp,ap
 	chmk	$4
-	/* wait3(&status, WUNTRACED, &rus) -- all condition codes set selects wait3 */
-	movab	rus,r1
+	/* wait3(&status, WUNTRACED, &rus) -- all condition codes set selects wait3.
+	   Retry on EINTR: forwarded signals now interrupt blocking syscalls (no
+	   SA_RESTART), exactly as on real Unix, so a robust waiter must loop. */
+wl1:	movab	rus,r1
 	movl	$2,r0
 	bispsw	$0xf
 	chmk	$84
-	jcs	sfail
-	movl	r1,r2			/* status */
+	jcc	wd1			/* no carry -> got the child */
+	cmpl	r0,$4			/* EINTR? */
+	jeql	wl1			/* yes: retry */
+	jbr	sfail
+wd1:	movl	r1,r2			/* status */
 	bicl2	$0xffffff00,r2		/* low byte */
 	cmpl	r2,$0177		/* 0177 => child stopped */
 	jneq	sfail
@@ -66,10 +71,13 @@ _main:
 	chmk	$37
 	jcs	sfail
 	/* plain wait for the job to finish (condition codes not all set) */
-	clrl	r0
+wl2:	clrl	r0
 	chmk	$84
-	jcs	sfail
-	tstl	r1			/* clean exit(0) => status 0 */
+	jcc	wd2
+	cmpl	r0,$4			/* EINTR: retry */
+	jeql	wl2
+	jbr	sfail
+wd2:	tstl	r1			/* clean exit(0) => status 0 */
 	jneq	sfail
 	clrl	r0
 	jbr	sexit
