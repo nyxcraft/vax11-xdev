@@ -63,6 +63,27 @@ _main:
 	jsb	ptrw
 	jcs	fail
 
+	/* PT_IO bulk read: {PIOD_READ_D=1, offs=&marker, addr=&iobuf, len=4} */
+	movl	$1,iodesc
+	movab	marker,iodesc+4
+	movab	iobuf,iodesc+8
+	movl	$4,iodesc+12
+	movab	iodesc,r0
+	movl	$11,r1			/* PT_IO */
+	jsb	ptr
+	cmpl	iobuf,$0x1234abcd	/* the same word, via bulk transfer */
+	jneq	fail
+
+	/* PT_IO bulk write: {PIOD_WRITE_D=2, offs=&flag2, addr=&iosrc, len=4} */
+	movl	$0x0000beef,iosrc
+	movl	$2,iodesc
+	movab	flag2,iodesc+4
+	movab	iosrc,iodesc+8
+	movl	$4,iodesc+12
+	movab	iodesc,r0
+	movl	$11,r1
+	jsb	ptr
+
 	movl	$0x1234,regbuf+28	/* PT_SETREGS: child r7 = 0x1234 */
 	movab	regbuf,r0
 	movl	$34,r1
@@ -172,6 +193,8 @@ tracee:	movl	$0,al			/* PT_TRACE_ME: ptrace(0,0,0,0) */
 	jneq	cfail
 	cmpl	flag,$0x0000f00d	/* tracer's WRITE_D took effect? */
 	jneq	cfail
+	cmpl	flag2,$0x0000beef	/* tracer's PT_IO write took effect? */
+	jneq	cfail
 	clrl	r0
 	jbr	cexit
 cfail:	movl	$1,r0
@@ -185,6 +208,10 @@ al:	.long	0,0,0,0,0		/* syscall arg list: count + up to 4 args */
 cpid:	.long	0
 marker:	.long	0
 flag:	.long	0
+flag2:	.long	0
+iodesc:	.long	0,0,0,0			/* struct ptrace_io_desc: op, offs, addr, len */
+iobuf:	.long	0
+iosrc:	.long	0
 regbuf:	.long	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 okmsg:	.byte	111,107,10
 	.byte	0

@@ -724,10 +724,13 @@ static void deliver_one(int s)
 #define PT_CONTINUE 7
 #define PT_KILL 8
 #define PT_DETACH 10
+#define PT_IO 11
 #define PT_STEP 32
 #define PT_GETREGS 33
 #define PT_SETREGS 34
 #define PT_MSG_STOP 0x53544f50		/* "STOP" */
+#define PT_CH_IOR 0x100			/* channel-only: bulk read from tracee mem */
+#define PT_CH_IOW 0x101			/* channel-only: bulk write to tracee mem */
 
 static int PtToTracer=-1;		/* tracee's connection to its tracer */
 static int PtListen=-1;			/* tracer's abstract listening socket */
@@ -785,6 +788,18 @@ static void trace_stop(int gsig){
 		switch(op){
 		case PT_READ_I: case PT_READ_D:  rep[1]=(int)r32(addr); break;
 		case PT_WRITE_I: case PT_WRITE_D: w32(addr,data); break;
+		case PT_CH_IOR: {	/* bulk read: reply {err} then `data` bytes of our mem */
+			char *b; uint32_t n=data;
+			if(n>16*1024*1024){ rep[0]=EINVAL; break; }
+			b=malloc(n?n:1); guest_read(addr,b,n);
+			if(wrall(PtToTracer,rep,sizeof rep)<0||wrall(PtToTracer,b,n)<0){ free(b); Traced=0; return; }
+			free(b); continue; }
+		case PT_CH_IOW: {	/* bulk write: read `data` bytes, store to our mem */
+			char *b; uint32_t n=data;
+			if(n>16*1024*1024){ rep[0]=EINVAL; break; }
+			b=malloc(n?n:1);
+			if(rdall(PtToTracer,b,n)<0){ free(b); Traced=0; return; }
+			guest_write(addr,b,n); free(b); break; }
 		case PT_GETREGS: pt_getregs(regs);
 			if(wrall(PtToTracer,rep,sizeof rep)<0||wrall(PtToTracer,regs,sizeof regs)<0){Traced=0;return;}
 			continue;
@@ -900,6 +915,23 @@ static int pt_tracer_op(int op,int pid,uint32_t addr,uint32_t data,long *prv){
 	if(op==PT_SETREGS){
 		for(i=0;i<17;i++) regs[i]=r32(addr+4*i);
 		if(wrall(t->fd,req,sizeof req)<0||wrall(t->fd,regs,sizeof regs)<0||rdall(t->fd,rep,sizeof rep)<0) return ESRCH;
+		*prv=0; return rep[0];
+	}
+	if(op==PT_IO){		/* struct ptrace_io_desc: op@0 offs@4 addr@8 len@12 (VAX) */
+		uint32_t piod=addr, sop=r32(piod), offs=r32(piod+4), buf=r32(piod+8), len=r32(piod+12);
+		int wr=(sop==2||sop==4); char *b;	/* PIOD_WRITE_D=2, PIOD_WRITE_I=4 */
+		if(len>16*1024*1024) return EINVAL;
+		b=malloc(len?len:1);
+		if(wr){
+			int cq[3]; guest_read(buf,b,len); cq[0]=PT_CH_IOW; cq[1]=(int)offs; cq[2]=(int)len;
+			if(wrall(t->fd,cq,sizeof cq)<0||wrall(t->fd,b,len)<0||rdall(t->fd,rep,sizeof rep)<0){ free(b); return ESRCH; }
+		} else {
+			int cq[3]; cq[0]=PT_CH_IOR; cq[1]=(int)offs; cq[2]=(int)len;
+			if(wrall(t->fd,cq,sizeof cq)<0||rdall(t->fd,rep,sizeof rep)<0||rdall(t->fd,b,len)<0){ free(b); return ESRCH; }
+			guest_write(buf,b,len);
+		}
+		free(b);
+		w32(piod+12,len);		/* piod_len = bytes transferred */
 		*prv=0; return rep[0];
 	}
 	if(op==PT_READ_I||op==PT_READ_D){
@@ -1533,6 +1565,7 @@ static int Knetbsd;			/* NetBSD ELF personality (defined at load_elf) */
 static uint32_t NB_ps_strings;		/* r9 (ps_strings) for the started image */
 static uint32_t NB_mmap_next;		/* anonymous-mmap bump allocator */
 static uint32_t NB_lwp_private;		/* _lwp_setprivate TCB pointer (TLS) */
+static uint32_t NB_lwpctl;		/* _lwp_ctl per-LWP fast-info area (guest addr) */
 
 /* execve: gather argv/envp out of the OLD guest image, tear it down, load
  * the new binary, and rebuild the stack -- then the exec() loop resumes at
@@ -2543,7 +2576,10 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			if(oldlenp) w32(oldlenp,want); rv=0; break; }
 		if(top==6 && sub==7){		/* CTL_HW.HW_PAGESIZE */
 			if(oldp && want>=4) w32(oldp,PGSZ); if(oldlenp) w32(oldlenp,4); rv=0; break; }
-		if(top==6 && sub==3){		/* CTL_HW.HW_NCPU */
+		if(top==6 && (sub==3 || sub==16)){	/* CTL_HW.HW_NCPU / HW_NCPUONLINE:
+					 * exactly one CPU everywhere, so libc's
+					 * hardware_concurrency() is 1 and thread pools
+					 * (gdb's DWARF workers) don't fan out */
 			if(oldp && want>=4) w32(oldp,1); if(oldlenp) w32(oldlenp,4); rv=0; break; }
 		if(top==1 && sub==47){		/* KERN_PROC2: {op, arg, elemsz, count} */
 			uint32_t op  = nlen>=3 ? r32(namep+8)  : 0;
@@ -2749,6 +2785,60 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		if(!Knetbsd){ e=EINVAL; break; } rv=NB_lwp_private; break;
 	case 317:	/* _lwp_setprivate(ptr) -- store TLS/TCB pointer */
 		if(!Knetbsd){ e=EINVAL; break; } NB_lwp_private=sysarg(argbase,0); rv=0; break;
+	/* ---- libpthread on a single LWP.  A process with one thread never has
+	 * another LWP to wait for, so park/unpark are trivial: the fast-path
+	 * park (no timeout) assumes a pending unpark and returns 0; a timed park
+	 * (cond_timedwait) sleeps and returns ETIMEDOUT; unpark/unpark_all have
+	 * nobody to wake and return success.  ___lwp_park60(clockid, flags,
+	 * ts, unpark, hint, unparkhint): ts at arg2 = {sec64, nsec}. */
+	case 478: {	/* ___lwp_park60 */
+		uint32_t tsp; struct timespec ts;
+		if(!Knetbsd){ e=EINVAL; break; }
+		tsp=sysarg(argbase,2);
+		if(tsp){ ts.tv_sec=(int32_t)r32(tsp+0); ts.tv_nsec=(int32_t)r32(tsp+8);
+			nanosleep(&ts,0); e=ETIMEDOUT; break; }
+		rv=0; break; }
+	case 320: case 434: {	/* compat _lwp_park (ts, lwp, hint, unparkhint) */
+		uint32_t tsp; struct timespec ts;
+		if(!Knetbsd){ e=EINVAL; break; }
+		tsp=sysarg(argbase,0);
+		if(tsp){ ts.tv_sec=(int32_t)r32(tsp+0); ts.tv_nsec=(int32_t)r32(tsp+(code==434?8:4)); nanosleep(&ts,0); e=ETIMEDOUT; break; }
+		rv=0; break; }
+	case 321:	/* _lwp_unpark(lwp, hint) -- nobody parked */
+		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
+	case 322:	/* _lwp_unpark_all(targets, ntargets, hint) -> count woken */
+		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
+	case 313: case 314:	/* _lwp_suspend / _lwp_continue -- single LWP: no-op */
+		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
+	case 318:	/* _lwp_kill(lwp, sig) -> raise(sig) on ourselves */
+		if(!Knetbsd){ e=EINVAL; break; }
+		{ int gs=(int)sysarg(argbase,1); if(gs>=1&&gs<32){ Pending[gs]=1; SigRaised=1; rv=0; } else e=EINVAL; }
+		break;
+	case 323:	/* _lwp_setname -- accept */
+	case 319:	/* _lwp_detach -- accept */
+		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
+	case 324:	/* _lwp_getname(lwp, name, len) -> "" */
+		if(!Knetbsd){ e=EINVAL; break; }
+		{ uint32_t nb=sysarg(argbase,1), nl=sysarg(argbase,2); if(nb&&nl) wb(nb,0); } rv=0; break;
+	case 325: {	/* _lwp_ctl(features, &addr) -- per-LWP fast-info area.
+			 * struct lwpctl { volatile int lc_curcpu, lc_pctr; }; hand back
+			 * a small guest region with lc_curcpu = 0 (cpu 0, not NONE). */
+		uint32_t ap2=sysarg(argbase,1);
+		if(!Knetbsd){ e=EINVAL; break; }
+		if(!NB_lwpctl){ NB_lwpctl=NB_mmap_next; NB_mmap_next+=PGSZ; w32(NB_lwpctl,0); w32(NB_lwpctl+4,0); }
+		if(ap2) w32(ap2, NB_lwpctl);
+		rv=0; break; }
+	case 346:	/* _sched_setparam -- accept (single LWP, one priority) */
+		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
+	case 416:	/* __posix_fadvise50(fd, PAD, off64, len64, advice) -- advisory
+			 * I/O hint (xz issues it); nothing to model, accept */
+		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
+	case 309:	/* _lwp_create -- apsim has one LWP per process (one R[] state).
+			 * Fail with EAGAIN, not EINVAL: std::thread/pthread_create turn
+			 * EAGAIN into a *catchable* resource-unavailable error, so a
+			 * thread-pool user (gdb's DWARF workers) falls back to running
+			 * synchronously instead of aborting on an uncaught exception. */
+		if(!Knetbsd){ e=EINVAL; break; } e=EAGAIN; break;
 	case 418: {	/* __gettimeofday50(tv, tz) -- 64-bit time_t */
 		uint32_t tvp=sysarg(argbase,0); struct timeval tv;
 		if(!Knetbsd){ e=EINVAL; break; }
@@ -3066,11 +3156,17 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 182:	/* setegid -- accept */
 	case 183:	/* seteuid -- accept */
 		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
-	case 194: {	/* getrlimit(res, rlp) -- NetBSD rlim_t is 64-bit: 2 x u64 */
-		uint32_t rlp=sysarg(argbase,1);
+	case 194: {	/* getrlimit(res, rlp) -- NetBSD rlim_t is 64-bit: 2 x u64.
+			 * Resource-specific for the ones libc/libpthread actually read:
+			 * RLIMIT_STACK(3) must be a sane FINITE size or libpthread's
+			 * main-thread stack sizing rejects it ("Stacksize limit too
+			 * low"); RLIMIT_NOFILE(8) bounds fd scans.  Others: infinity. */
+		int res=(int)sysarg(argbase,0); uint32_t rlp=sysarg(argbase,1);
+		uint32_t cl=0xffffffff, ch=0x7fffffff, ml=0xffffffff, mh=0x7fffffff;
 		if(!Knetbsd){ e=EINVAL; break; }
-		if(rlp){ w32(rlp+0,0xffffffff); w32(rlp+4,0x7fffffff);	/* cur = RLIM_INFINITY */
-			 w32(rlp+8,0xffffffff); w32(rlp+12,0x7fffffff); }	/* max */
+		if(res==3){ cl=8u<<20; ch=0; ml=64u<<20; mh=0; }		/* stack 8M/64M */
+		else if(res==8){ cl=1024; ch=0; ml=1024; mh=0; }		/* NOFILE */
+		if(rlp){ w32(rlp+0,cl); w32(rlp+4,ch); w32(rlp+8,ml); w32(rlp+12,mh); }
 		rv=0; break; }
 	case 195:	/* setrlimit -- accept */
 		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;

@@ -52,7 +52,7 @@ fi
 "$AS" -o "$here/ptrace.out" "$here/ptrace.s"
 printf '%-8s ' ptrace
 if out=$(APSIM_PTRACE=1 timeout 15 "$APSIM" "$here/ptrace.out" 2>&1) && [ "$out" = "ok" ]; then
-	echo "ok    self-tracing debug channel (READ/WRITE/GETREGS/SETREGS/STEP/CONT)"
+	echo "ok    self-tracing debug channel (READ/WRITE/IO/GETREGS/SETREGS/STEP/CONT)"
 else
 	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
 fi

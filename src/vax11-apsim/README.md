@@ -493,9 +493,42 @@ memory word across the process boundary, plant a word and set `r7` in the
 child, single-step twice asserting the pc advances exactly one byte, continue,
 and reap the clean exit.
 
-Remaining ptrace work (phase 2+): the NetBSD `PT_IO`/`PT_LWPINFO` surface and
-letting a real guest `gdb` (from the comp set) drive -- plus `PT_ATTACH`/
-`DETACH` of a running process and `adb`'s u-area register reads, on demand.
+Phase 2 added `PT_IO` -- the bulk-memory path a real debugger uses instead of
+word-at-a-time `PT_READ_D`: a `struct ptrace_io_desc {op, offs, addr, len}`
+streams `len` bytes across the channel in one round trip, either direction.
+`tests/ptrace.s` exercises it (bulk read of a word matching `PT_READ_D`, bulk
+write of a value the child then verifies).
+
+**Trying to drive a real `gdb`, and the single-LWP wall.**  The NetBSD comp
+set ships a full VAX `gdb`; running it flushed out the whole libpthread
+startup surface, since `gdb` links `libpthread` and `libstdc++`.  Implemented
+to get there: the single-LWP primitives `___lwp_park60`/`_lwp_unpark`/
+`_lwp_unpark_all` (a process with one thread never waits on another LWP, so
+the no-timeout park returns 0 and a timed park sleeps then `ETIMEDOUT`),
+`_lwp_ctl` (hands back a small `lwpctl` fast-info area), `_lwp_kill`/
+`_lwp_setname`/`_lwp_detach`/`_lwp_getname`, a **resource-aware `getrlimit`**
+(`RLIMIT_STACK` must be a sane finite size or libpthread's main-stack sizing
+rejects it), `HW_NCPUONLINE`=1 (so `hardware_concurrency()` is 1 and thread
+pools don't fan out), and `__posix_fadvise50`.  With those, `gdb` runs
+**~12,900 syscalls** of clean emulation -- full dynamic load, libpthread and
+libstdc++ init, self-setup -- before its one `_lwp_create`.  That is the
+wall: apsim has a single `R[]` register context per process, so it cannot
+create a second LWP; `_lwp_create` returns `EAGAIN` (a *catchable* thread
+error, so a pool that degrades gracefully falls back to synchronous), but
+`gdb`'s startup thread is not optional and its `std::thread` throws
+uncaught.  Real multi-threaded guests need genuine green-thread LWPs
+(separate `R[]`/stack, cooperative scheduling on park/unpark) -- a distinct,
+large project (call it phase 3).
+
+The LWP surface is not wasted on `gdb`: it lets **every other libpthread-linked
+dynamic binary** initialize and run.  `xz` -- which links `libpthread` and,
+unlike `gdb`, tolerates the `_lwp_create` `EAGAIN` by running single-threaded
+-- now round-trips a file between two guests (in `rescue.sh`).
+
+Remaining ptrace work (phase 3+): the `PT_LWPINFO`/`PT_LWPSTATUS` enumeration
+and `PT_ATTACH`/`DETACH` of a running process become meaningful once
+green-thread LWPs exist to let the real `gdb` drive; `adb`'s u-area register
+reads on demand.
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an

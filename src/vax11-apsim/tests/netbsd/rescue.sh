@@ -173,6 +173,21 @@ if [ -n "$NBROOT" ] && [ -x "$NBROOT/libexec/ld.elf_so" ] && [ -x "$NBROOT/bin/e
 		else echo "FAIL  tail -f: got [$(cat "$tout" | tr '\n' ' ')]"; fail=1; fi
 		rm -f "$tout" "$NBROOT/tmp/kqlog"
 	fi
+	# xz: a libpthread-linked binary -- exercises the single-LWP surface
+	# (_lwp_park/unpark/ctl, _lwp_create -> EAGAIN fallback, stack rlimit).
+	# Round-trips a file between two guests, byte-exact.
+	if [ -x "$NBROOT/usr/bin/xz" ]; then
+		# the input lives INSIDE the guest root and is passed as a guest path
+		# (xz re-roots its file arguments under APSIM_ROOT)
+		mkdir -p "$NBROOT/tmp"; xexp=$(mktemp)
+		printf 'squeeze me through libpthread on the vax\n' > "$NBROOT/tmp/xzin"
+		cp "$NBROOT/tmp/xzin" "$xexp"
+		APSIM_ROOT="$NBROOT" timeout 40 "$APSIM" "$NBROOT/usr/bin/xz" -c /tmp/xzin > "$NBROOT/tmp/xz.xz" 2>/dev/null
+		APSIM_ROOT="$NBROOT" timeout 40 "$APSIM" "$NBROOT/usr/bin/xz" -dc /tmp/xz.xz > "$NBROOT/tmp/xzout" 2>/dev/null
+		if cmp -s "$xexp" "$NBROOT/tmp/xzout"; then echo "ok    xz round-trip (libpthread single-LWP surface)"
+		else echo "FAIL  xz round-trip"; fail=1; fi
+		rm -f "$xexp" "$NBROOT/tmp/xzin" "$NBROOT/tmp/xz.xz" "$NBROOT/tmp/xzout"
+	fi
 	# ps: KERN_PROC2/KERN_LWP synthesized from host /proc -- a shell running
 	# ps must see BOTH itself (sh) and the ps process, each correctly named
 	if [ -x "$NBROOT/bin/ps" ] && [ -x "$NBROOT/bin/sh" ]; then
