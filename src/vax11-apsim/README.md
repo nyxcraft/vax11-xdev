@@ -186,10 +186,19 @@ Verified with vax11-as probes against the genuine SVR2-VAX kernel sources (the
 `ipc_perm` layouts): a message-queue round trip (`msgget`->`msgsnd`->`msgctl`
 IPC_STAT->`msgrcv`->IPC_RMID, contents and `msg_qnum`/`msg_qbytes` confirmed)
 and a semaphore set (`semget`, `SETVAL`/`GETVAL`, `SETALL`/`GETALL`, `semop`,
-IPC_RMID).  **Shared memory** (`shmsys`: `shmat`/`shmdt`/`shmget`/`shmctl`) is
-*not* supported -- attaching a segment would mean mapping host shared memory
-into the guest's sparse address space (the same cross-process problem as
-`ptrace`) -- and returns `ENOSYS`.  `plock` needs privilege and faithfully
+IPC_RMID).  **Shared memory works for real**: `shmat` attaches the host SysV
+segment and points the guest page-table entries for the attach range directly
+INTO that mapping, so guest processes attached to the same id read and write
+the same physical bytes -- and a host `fork()` inherits the attachment
+shared, exactly as SVR2 `fork` does, while ordinary calloc'd guest memory
+stays private.  `mem_reset` knows not to `free()` the foreign pointers and
+detaches on exec.  `SHM_RND` honored; `SHM_RDONLY` attaches read-write
+underneath (apsim has no per-page protection -- a host-RO page would turn a
+guest store into a host SIGSEGV), so RO reads are correct but stores are not
+trapped, the same class of fiction as `mprotect`.  Probed by
+`tests/svr2shm.s`: the child attaches BY ID after fork, writes markers,
+detaches, and exits before the parent attaches and verifies them -- a result
+copy-on-write inheritance cannot produce.  `plock` needs privilege and faithfully
 returns `EPERM` for the unprivileged guest.  Like `sys3`, `svr2` must be
 explicit (SVR2 shares BSD's low numbers) and there are no VAX SVR2 userland
 binaries to test against -- only the kernel sources -- so validation is by
@@ -454,8 +463,10 @@ per signal, one-shot, like the kernel's non-queued delivery.  The classic
 asserts a forked child's exit reports `CLD_EXITED` with the right pid and
 status 42 in the siginfo body.
 
-Remaining known gap: the cross-process items (ptrace, shmat-as-MAP_SHARED)
-stay unimplemented until something needs them.
+Remaining known gap: `ptrace` (a debugger reading another guest's registers
+and private pages, plus true single-step) -- the right design is a
+cooperative debug channel served by the tracee's apsim, a real project
+deferred until a guest debugger exists to validate it.
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an

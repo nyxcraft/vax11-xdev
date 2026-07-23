@@ -39,9 +39,10 @@
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <sys/prctl.h>		/* PR_SET_NAME: guest program name -> /proc comm (ps) */
-#include <sys/ipc.h>		/* SysV IPC (APSIM_KERNEL=svr2): msgsys/semsys */
+#include <sys/ipc.h>		/* SysV IPC (APSIM_KERNEL=svr2): msgsys/semsys/shmsys */
 #include <sys/msg.h>
 #include <sys/sem.h>
+#include <sys/shm.h>
 #include <poll.h>		/* NetBSD personality: poll passthrough */
 #include <sys/syscall.h>	/* NetBSD personality: host getdents64 for __getdents30 */
 #include <sys/statvfs.h>	/* NetBSD personality: statvfs/getvfsstat */
@@ -76,16 +77,59 @@ static unsigned char *pageptr(uint32_t va, int alloc)
 
 static void fault(uint32_t va, const char *what);
 
+/* ---- SVR2 shared-memory attachments ------------------------------------ *
+ * An attached segment's guest pages POINT INTO a host SysV segment (host
+ * shmat): the page-table entries for the attach range are set to host
+ * addresses inside that mapping, so every guest process attached to the
+ * same id reads and writes the same physical bytes -- and a real host
+ * fork() inherits the attachment SHARED, exactly as SVR2 fork does, while
+ * ordinary (calloc'd) guest memory stays private.  The bookkeeping exists
+ * so these foreign pointers are never free()d and exec detaches. */
+#define SHMATT_MAX 16
+static struct shmatt { uint32_t gva, npg; unsigned char *host; int id; } Shmatt[SHMATT_MAX];
+static uint32_t Shm_next = 0x50000000u;	/* kernel-chosen attach addresses */
+
+static int shm_att_of(uint32_t va)	/* attachment covering va, or -1 */
+{
+	int i;
+	for(i=0;i<SHMATT_MAX;i++)
+		if(Shmatt[i].host && va-Shmatt[i].gva < Shmatt[i].npg*PGSZ) return i;
+	return -1;
+}
+
+/* point va's page-table slot at an arbitrary host page (shm attach), or,
+ * with p==0, forget the slot WITHOUT freeing (detach: the memory belongs
+ * to the host segment, not malloc).  Installing over a previously touched
+ * private page frees that page. */
+static void set_page(uint32_t va, unsigned char *p)
+{
+	uint32_t i1 = va>>(PGBITS+L2BITS);
+	uint32_t i2 = (va>>PGBITS)&((1u<<L2BITS)-1);
+	unsigned char **l2 = L1[i1];
+	if(!l2){
+		if(!p) return;
+		l2 = calloc(1u<<L2BITS, sizeof *l2);
+		L1[i1] = l2;
+	}
+	if(p && l2[i2] && shm_att_of(va)<0) free(l2[i2]);
+	l2[i2] = p;
+}
+
 /* free every allocated guest page (used by exec to start a fresh image) */
 static void mem_reset(void)
 {
-	uint32_t i,j;
+	uint32_t i,j; int k;
 	for(i=0;i<(1u<<L1BITS);i++){
 		unsigned char **l2=L1[i];
 		if(!l2) continue;
-		for(j=0;j<(1u<<L2BITS);j++) free(l2[j]);
+		for(j=0;j<(1u<<L2BITS);j++){
+			uint32_t va=(i<<(PGBITS+L2BITS))|(j<<PGBITS);
+			if(l2[j] && shm_att_of(va)<0) free(l2[j]);	/* skip foreign */
+		}
 		free(l2); L1[i]=0;
 	}
+	for(k=0;k<SHMATT_MAX;k++)		/* exec detaches every attachment */
+		if(Shmatt[k].host){ shmdt(Shmatt[k].host); Shmatt[k].host=0; }
 }
 
 static unsigned char rb(uint32_t va)
@@ -1322,9 +1366,9 @@ static int do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
  * widen 4->8 on the LP64 host, so the *id_ds structs are translated field by
  * field to/from the guest's 32-bit VAX layout.  Guest fork() is a real host
  * fork(), so a host IPC object created in one guest process is shared by its
- * children exactly as on the real kernel.  Shared memory (shmsys/shmat) is not
- * supported -- it would require mapping a host segment into the guest's sparse
- * address space -- and returns ENOSYS.
+ * children exactly as on the real kernel.  Shared memory attaches host SysV
+ * segments directly into the guest page table (see the shmatt machinery by
+ * mem_reset), so attached pages are genuinely shared across guest processes.
  *
  * Guest ipc_perm: uid@0 gid@2 cuid@4 cgid@6 mode@8 seq@10 (ushort) key@12(long) = 16B */
 static void ipcperm_h2g(uint32_t g, const struct ipc_perm *p){
@@ -1354,6 +1398,19 @@ static void msqid_g2h(uint32_t g, struct msqid_ds *m){	/* IPC_SET: perm + qbytes
 static void semid_h2g(uint32_t g, const struct semid_ds *s){
 	ipcperm_h2g(g+0,&s->sem_perm); w16(g+20,(uint16_t)s->sem_nsems);
 	w32(g+24,(uint32_t)s->sem_otime); w32(g+28,(uint32_t)s->sem_ctime);
+}
+/* Guest SVR2 shmid_ds: perm@0(16) segsz@16 reg_rw@20 reg_ro@24 lpid@28
+ * cpid@30 nattch@32 cnattch@34 atime@36 dtime@40 ctime@44 = 48 bytes
+ * (the region pointers are kernel-internal; presented as 0) */
+static void shmid_h2g(uint32_t g, const struct shmid_ds *s)
+{
+	ipcperm_h2g(g+0,&s->shm_perm);
+	w32(g+16,(uint32_t)s->shm_segsz);
+	w32(g+20,0); w32(g+24,0);
+	w16(g+28,(uint16_t)s->shm_lpid); w16(g+30,(uint16_t)s->shm_cpid);
+	w16(g+32,(uint16_t)s->shm_nattch); w16(g+34,0);
+	w32(g+36,(uint32_t)s->shm_atime); w32(g+40,(uint32_t)s->shm_dtime);
+	w32(g+44,(uint32_t)s->shm_ctime);
 }
 /* SVR2 semctl command number -> host command number (the GET/SET cmds differ) */
 static int semcmd_g2h(int c){
@@ -1809,8 +1866,60 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 45:	/* lock/plock(flag) -- lock process in memory (needs privilege) */
 		if(!Ksvr2){ e=EINVAL; break; }
 		e=EPERM; break;			/* faithful: unprivileged guest can't lock */
-	case 52:	/* shmsys -- shared memory: needs guest-VA mapping, not supported */
-		e = Ksvr2 ? ENOSYS : EINVAL; break;
+	case 52: {	/* shmsys(id, ...) : calls[] = {shmat, shmctl, shmdt, shmget} */
+		int id;
+		if(!Ksvr2){ e=EINVAL; break; }
+		id=(int)sysarg(argbase,0);
+		if(id==3){		/* shmget(key, size, shmflg) */
+			rv=shmget((key_t)sysarg(argbase,1),(size_t)sysarg(argbase,2),(int)sysarg(argbase,3));
+			if(rv<0)e=errno; break; }
+		if(id==0){		/* shmat(shmid, addr, shmflg) -> attach address */
+			int sid=(int)sysarg(argbase,1); uint32_t addr=sysarg(argbase,2);
+			int fl=(int)sysarg(argbase,3); struct shmid_ds hs; void *hp;
+			uint32_t npg, k, gva; int slot;
+			if(shmctl(sid,IPC_STAT,&hs)<0){ e=errno; break; }
+			npg=((uint32_t)hs.shm_segsz+PGMASK)>>PGBITS; if(!npg) npg=1;
+			for(slot=0;slot<SHMATT_MAX && Shmatt[slot].host;slot++);
+			if(slot==SHMATT_MAX){ e=EMFILE; break; }
+			if(addr){
+				if(fl&020000) addr &= ~PGMASK;		/* SHM_RND */
+				else if(addr&PGMASK){ e=EINVAL; break; }
+				gva=addr;
+			} else { gva=Shm_next; Shm_next+=(npg<<PGBITS)+PGSZ; }
+			for(k=0;k<npg;k++)		/* refuse overlap with a live attachment */
+				if(shm_att_of(gva+(k<<PGBITS))>=0) break;
+			if(k<npg){ e=EINVAL; break; }
+			/* Always attach the HOST side read-write: apsim has no per-page
+			 * protection, and a host-RO page would turn a guest store into a
+			 * host SIGSEGV.  SHM_RDONLY thus reads correctly but does not
+			 * trap guest writes -- same class of fiction as mprotect. */
+			hp=shmat(sid,0,0);
+			if(hp==(void*)-1){ e=errno; break; }
+			for(k=0;k<npg;k++) set_page(gva+(k<<PGBITS), (unsigned char*)hp+(k<<PGBITS));
+			Shmatt[slot].gva=gva; Shmatt[slot].npg=npg;
+			Shmatt[slot].host=(unsigned char*)hp; Shmatt[slot].id=sid;
+			rv=gva; break; }
+		if(id==2){		/* shmdt(addr) */
+			uint32_t addr=sysarg(argbase,1); int a=shm_att_of(addr); uint32_t k;
+			if(a<0 || Shmatt[a].gva!=addr){ e=EINVAL; break; }
+			for(k=0;k<Shmatt[a].npg;k++) set_page(Shmatt[a].gva+(k<<PGBITS), 0);
+			shmdt(Shmatt[a].host); Shmatt[a].host=0;
+			rv=0; break; }
+		if(id==1){		/* shmctl(shmid, cmd, buf) */
+			int sid=(int)sysarg(argbase,1), cmd=(int)sysarg(argbase,2);
+			uint32_t bp=sysarg(argbase,3); struct shmid_ds hs;
+			if(cmd==2){				/* IPC_STAT */
+				if(shmctl(sid,IPC_STAT,&hs)<0){ e=errno; break; }
+				if(bp) shmid_h2g(bp,&hs); rv=0; break; }
+			if(cmd==1){				/* IPC_SET */
+				if(shmctl(sid,IPC_STAT,&hs)<0){ e=errno; break; }	/* seed */
+				if(bp) ipcperm_g2h(bp+0,&hs.shm_perm);
+				if(shmctl(sid,IPC_SET,&hs)<0){ e=errno; break; } rv=0; break; }
+			if(cmd==0){				/* IPC_RMID */
+				if(shmctl(sid,IPC_RMID,0)<0){ e=errno; break; } rv=0; break; }
+			if(cmd==3||cmd==4){ rv=0; break; }	/* SHM_LOCK/UNLOCK */
+			e=EINVAL; break; }
+		e=EINVAL; break; }
 	case 49: {	/* msgsys(id, ...) : calls[] = {msgget, msgctl, msgrcv, msgsnd} */
 		int id;
 		if(!Ksvr2){ e=EINVAL; break; }

@@ -34,4 +34,15 @@ run pgrp     run      jcpgrp
 run stop     stopcont jcstop
 run shell    shell    jcshell
 
+# SVR2 shared memory: the child writes through a FRESH attachment (by id,
+# after fork) and detaches before the parent attaches -- the bytes can only
+# arrive via the host SysV segment the guest page table points into
+"$AS" -o "$here/svr2shm.out" "$here/svr2shm.s"
+printf '%-8s ' shm
+if out=$(APSIM_KERNEL=svr2 timeout 15 "$APSIM" "$here/svr2shm.out" 2>&1) && [ "$out" = "ok" ]; then
+	echo "ok    cross-process shmat (host SysV pages in the guest table)"
+else
+	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
+fi
+
 [ $fail -eq 0 ] && echo "ALL PASS" || { echo "SOME FAILED"; exit 1; }
