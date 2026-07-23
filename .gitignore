@@ -15,3 +15,4 @@ src/vax11-apsim/tests/netbsd/ptydrive
 src/vax11-apsim/tests/netbsd/movc3o.aout
 src/vax11-apsim/tests/netbsd/chldinfo.aout
 src/vax11-apsim/tests/netbsd/chldinfo.elf
+src/vax11-apsim/tests/ptrace.out

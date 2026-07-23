@@ -463,10 +463,39 @@ per signal, one-shot, like the kernel's non-queued delivery.  The classic
 asserts a forked child's exit reports `CLD_EXITED` with the right pid and
 status 42 in the siginfo body.
 
-Remaining known gap: `ptrace` (a debugger reading another guest's registers
-and private pages, plus true single-step) -- the right design is a
-cooperative debug channel served by the tracee's apsim, a real project
-deferred until a guest debugger exists to validate it.
+**ptrace -- the cooperative debug channel (phase 1, opt-in `APSIM_PTRACE`).**
+The obstacle is that a debugger wants another process's private state -- its
+guest registers are the `R[]` array in a different apsim, its memory is that
+process's calloc'd pages, and single-step means "run one *guest* instruction,"
+which no host facility gives.  So a traced process ("tracee") **never
+host-stops**: on a trace event it parks inside apsim serving a control socket
+-- exactly as a real kernel keeps a traced-stopped process inspectable, and
+the shape gdbserver uses for the same reason.  The tracer (its parent, an
+apsim too) discovers tracees when they connect to its abstract listening
+socket `@apsim.pt.<pid>`, and its `wait()` reports their stops as a synthetic
+`WIFSTOPPED` with no host stop occurring.  Because the tracee serves its
+**own** registers and memory, `PT_READ`/`WRITE`/`GETREGS`/`SETREGS` are
+`r32`/`w32` on itself and single-step is a one-iteration flag -- the parts
+hard in a real kernel (cross-address-space access, hardware single-step) are
+trivial in an interpreter, and the part trivial in a kernel (servicing a
+stopped process) is what the channel provides.  A trace-stop routes every
+signal but `SIGKILL` (caught, ignored, or default) through the park loop;
+`execve` of a traced image stops with `SIGTRAP` before the first instruction;
+a planted `bpt` (or any CPU fault under a debugger) becomes a trace event.
+`PT_TRACE_ME`/`READ_I`/`READ_D`/`WRITE_I`/`WRITE_D`/`CONTINUE`(with signal
+injection)/`STEP`/`KILL`/`DETACH`/`GETREGS`/`SETREGS` are implemented; the
+17-int VAX `struct reg` maps directly to `R[0..15]`+`pack_ps()`.  Internal
+channel fds are moved to >=300 and skipped by `F_CLOSEM`.  The whole feature
+is gated behind `APSIM_PTRACE`, so with it unset every wait path and signal
+path is byte-for-byte unchanged.  Probed by `tests/ptrace.s`: one binary
+forks and debugs itself end to end -- catch the trace-stop, read `r6` and a
+memory word across the process boundary, plant a word and set `r7` in the
+child, single-step twice asserting the pc advances exactly one byte, continue,
+and reap the clean exit.
+
+Remaining ptrace work (phase 2+): the NetBSD `PT_IO`/`PT_LWPINFO` surface and
+letting a real guest `gdb` (from the comp set) drive -- plus `PT_ATTACH`/
+`DETACH` of a running process and `adb`'s u-area register reads, on demand.
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an

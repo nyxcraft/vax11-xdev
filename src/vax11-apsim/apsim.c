@@ -407,6 +407,10 @@ static uint32_t AltSp;			/* signal stack pointer (sigstack ss_sp), 0 = none */
 static int Gsig_onstack[32];		/* per-signal SV_ONSTACK: run this handler on AltSp */
 static volatile sig_atomic_t Pending[32];	/* per-signal pending flags (set by catcher) */
 static volatile sig_atomic_t SigRaised;		/* cheap "something may be deliverable" gate */
+static int Gptrace;			/* APSIM_PTRACE: ptrace debug channel enabled */
+static int Traced;			/* this process is a tracee (parks on trace events) */
+static int TraceStep;			/* single-step armed: trap after one instruction */
+static int PtInjectSig;			/* PT_CONTINUE(sig): deliver once, don't trace-stop */
 #define SIG_MAXNEST 16
 static struct sigsave {
 	uint32_t r[16]; int n,z,v,c;	/* full interrupted register/CC context */
@@ -693,6 +697,222 @@ static void deliver_one(int s)
 	do_call(h, arglist, 1, 3);
 }
 
+/* ============ ptrace: cooperative debug channel (opt-in APSIM_PTRACE) ==== *
+ * A traced guest process ("tracee") never host-stops; on a trace event it
+ * parks inside apsim serving a control socket -- exactly as a real kernel
+ * keeps a traced-stopped process inspectable.  The tracer (its parent) is
+ * an apsim too: it discovers tracees when they connect to its abstract
+ * listening socket @apsim.pt.<pid>, and its wait() reports their stops as a
+ * synthetic WIFSTOPPED with no host stop occurring.  Because the tracee
+ * serves its OWN guest memory and registers, PT_READ/WRITE/GETREGS/SETREGS
+ * and single-step are local operations -- the parts that are hard in a real
+ * kernel (cross-address-space access, hardware single-step) are trivial in
+ * an interpreter, and the part trivial in a kernel (servicing a stopped
+ * process) is what the park-and-serve channel provides.
+ *
+ * Wire protocol (both ends are the same apsim on one host -> native ints).
+ * Request (tracer->tracee): {op, addr, data} = 3 int32.  Unsolicited STOP
+ * (tracee->tracer) on connect and after every resume: {PT_MSG_STOP, pid,
+ * signo}.  Reply to each non-resuming request: {err, val} (GETREGS appends
+ * 17 regs; SETREGS's request is followed by 17 regs).  Resume ops
+ * (CONTINUE/STEP/KILL/DETACH) get no reply. */
+#define PT_TRACE_ME 0
+#define PT_READ_I 1
+#define PT_READ_D 2
+#define PT_WRITE_I 4
+#define PT_WRITE_D 5
+#define PT_CONTINUE 7
+#define PT_KILL 8
+#define PT_DETACH 10
+#define PT_STEP 32
+#define PT_GETREGS 33
+#define PT_SETREGS 34
+#define PT_MSG_STOP 0x53544f50		/* "STOP" */
+
+static int PtToTracer=-1;		/* tracee's connection to its tracer */
+static int PtListen=-1;			/* tracer's abstract listening socket */
+#define PT_TRACEES 16
+static struct tracee { int pid, fd, stopped, stopsig; } Tracee[PT_TRACEES];
+
+/* reserved internal fds: kept clear of the guest fd space and F_CLOSEM */
+static int PtFd[PT_TRACEES+2]; static int PtFdN;
+static int pt_is_internal(int fd){ int i; for(i=0;i<PtFdN;i++) if(PtFd[i]==fd) return 1; return 0; }
+static int pt_reserve(int fd){		/* move fd >=300 + CLOEXEC, register it */
+	int h=fcntl(fd,F_DUPFD_CLOEXEC,300);
+	if(h>=0){ close(fd); fd=h; }
+	if(PtFdN<(int)(sizeof PtFd/sizeof PtFd[0])) PtFd[PtFdN++]=fd;
+	return fd;
+}
+static void pt_release(int fd){ int i; close(fd); for(i=0;i<PtFdN;i++) if(PtFd[i]==fd){ PtFd[i]=PtFd[--PtFdN]; break; } }
+
+static int rdall(int fd,void *b,size_t n){ char *p=b; size_t g=0;
+	while(g<n){ ssize_t r=read(fd,p+g,n-g); if(r<0){ if(errno==EINTR)continue; return -1; }
+		if(r==0) return -1; g+=(size_t)r; } return 0; }
+static int wrall(int fd,const void *b,size_t n){ const char *p=b; size_t g=0;
+	while(g<n){ ssize_t r=write(fd,p+g,n-g); if(r<0){ if(errno==EINTR)continue; return -1; }
+		g+=(size_t)r; } return 0; }
+static socklen_t pt_addr(struct sockaddr_un *sa,int pid){
+	memset(sa,0,sizeof *sa); sa->sun_family=AF_UNIX;
+	snprintf(sa->sun_path+1,sizeof sa->sun_path-1,"apsim.pt.%d",pid);	/* abstract: leading NUL */
+	return (socklen_t)(2 + 1 + strlen(sa->sun_path+1)); }
+
+static void pt_getregs(uint32_t *g){ int i; for(i=0;i<16;i++) g[i]=R[i]; g[16]=pack_ps(); }
+static void pt_setregs(const uint32_t *g){ int i; for(i=0;i<16;i++) R[i]=g[i]; unpack_ps(g[16]); }
+
+/* --- tracee side: connect to the tracer (parent) and serve until resume --- */
+static int pt_connect_tracer(void){
+	struct sockaddr_un sa; socklen_t len;
+	if(PtToTracer>=0) return 0;
+	len=pt_addr(&sa,(int)getppid());
+	for(;;){				/* stay stopped, retrying, until the tracer listens */
+		int fd=socket(AF_UNIX,SOCK_STREAM,0);
+		if(fd<0) return -1;
+		if(connect(fd,(struct sockaddr*)&sa,len)==0){ PtToTracer=pt_reserve(fd); return 0; }
+		close(fd);
+		{ struct timespec t={0,20*1000*1000}; nanosleep(&t,0); }
+	}
+}
+static void trace_stop(int gsig){
+	uint32_t regs[17]; int msg[3];
+	if(pt_connect_tracer()<0){ Traced=0; return; }
+	msg[0]=PT_MSG_STOP; msg[1]=(int)getpid(); msg[2]=gsig;
+	if(wrall(PtToTracer,msg,sizeof msg)<0){ Traced=0; return; }
+	for(;;){
+		int req[3], op, rep[2]; uint32_t addr, data;
+		if(rdall(PtToTracer,req,sizeof req)<0){ Traced=0; return; }	/* tracer gone: resume */
+		op=req[0]; addr=(uint32_t)req[1]; data=(uint32_t)req[2];
+		rep[0]=0; rep[1]=0;
+		switch(op){
+		case PT_READ_I: case PT_READ_D:  rep[1]=(int)r32(addr); break;
+		case PT_WRITE_I: case PT_WRITE_D: w32(addr,data); break;
+		case PT_GETREGS: pt_getregs(regs);
+			if(wrall(PtToTracer,rep,sizeof rep)<0||wrall(PtToTracer,regs,sizeof regs)<0){Traced=0;return;}
+			continue;
+		case PT_SETREGS: if(rdall(PtToTracer,regs,sizeof regs)<0){Traced=0;return;} pt_setregs(regs); break;
+		case PT_STEP: TraceStep=1;			/* fallthrough: resume like CONTINUE */
+		case PT_CONTINUE:
+			if(addr && addr!=1) R[PC]=addr;
+			if(data>=1 && data<32){ Pending[data]=1; PtInjectSig=(int)data; SigRaised=1; }
+			return;
+		case PT_DETACH: Traced=0; if(addr && addr!=1) R[PC]=addr; return;
+		case PT_KILL: _exit(128+9);
+		default: rep[0]=EINVAL; break;
+		}
+		if(wrall(PtToTracer,rep,sizeof rep)<0){ Traced=0; return; }
+	}
+}
+
+/* --- tracer side: listener, tracee table, and the virtualized wait ------- */
+static struct tracee *tracee_by_pid(int pid){ int i;
+	for(i=0;i<PT_TRACEES;i++) if(Tracee[i].fd>=0 && Tracee[i].pid==pid) return &Tracee[i]; return 0; }
+static struct tracee *tracee_alloc(int pid,int fd){ int i;
+	for(i=0;i<PT_TRACEES;i++) if(Tracee[i].fd<0){ Tracee[i].pid=pid; Tracee[i].fd=fd;
+		Tracee[i].stopped=0; Tracee[i].stopsig=0; return &Tracee[i]; } return 0; }
+static int pt_ntracees(void){ int i,n=0; for(i=0;i<PT_TRACEES;i++) if(Tracee[i].fd>=0) n++; return n; }
+static void pt_init_tracer_state(void){ int i;		/* also used to reset in a fork child */
+	for(i=0;i<PT_TRACEES;i++){ Tracee[i].fd=-1; Tracee[i].pid=0; } }
+static int pt_listener(void){
+	struct sockaddr_un sa; socklen_t len; int fd;
+	if(PtListen>=0) return PtListen;
+	fd=socket(AF_UNIX,SOCK_STREAM,0); if(fd<0) return -1;
+	len=pt_addr(&sa,(int)getpid());
+	if(bind(fd,(struct sockaddr*)&sa,len)<0){ close(fd); return -1; }
+	listen(fd,PT_TRACEES);
+	PtListen=pt_reserve(fd);
+	fcntl(PtListen,F_SETFL,fcntl(PtListen,F_GETFL,0)|O_NONBLOCK);
+	return PtListen;
+}
+static void pt_accept_new(void){		/* accept connects; read each tracee's first STOP */
+	if(PtListen<0) return;
+	for(;;){
+		int fd=accept(PtListen,0,0); int msg[3]; struct tracee *t;
+		if(fd<0) break;
+		fd=pt_reserve(fd);
+		if(rdall(fd,msg,sizeof msg)==0 && msg[0]==PT_MSG_STOP && (t=tracee_alloc(msg[1],fd))){
+			t->stopped=1; t->stopsig=msg[2];
+		} else pt_release(fd);
+	}
+}
+static void pt_pump_stops(void){		/* read a queued STOP off any readable channel */
+	int i;
+	for(i=0;i<PT_TRACEES;i++){
+		struct tracee *t=&Tracee[i]; struct pollfd p; int msg[3];
+		if(t->fd<0 || t->stopped) continue;
+		p.fd=t->fd; p.events=POLLIN; p.revents=0;
+		if(poll(&p,1,0)>0 && (p.revents&(POLLIN|POLLHUP))){
+			if(rdall(t->fd,msg,sizeof msg)==0 && msg[0]==PT_MSG_STOP){ t->stopped=1; t->stopsig=msg[2]; }
+			else { pt_release(t->fd); t->fd=-1; }		/* EOF: exited (host wait reports it) */
+		}
+	}
+}
+static int pt_deliverable_pending(void){	/* a caught signal that would interrupt wait */
+	int s;
+	for(s=1;s<32;s++) if(Pending[s] && !(Gsigmask & sigbit(s)) && Gsig[s]>1 && s!=20) return 1;
+	return 0;
+}
+/* Virtualized wait: returns 1 with *rpid/*hst set (rpid>0 event, 0=WNOHANG-none),
+ * -1 = EINTR, -2 = ECHILD.  hst is a host-format status (a trace-stop is
+ * (host_sig<<8)|0177, so the callers' wait_status_42 maps it back uniformly). */
+static int pt_wait(int wpid,int *hst,int opts,int *rpid){
+	pt_listener();
+	for(;;){
+		int st; pid_t r; struct tracee *t; int i;
+		pt_accept_new(); pt_pump_stops();
+		r=waitpid(wpid,&st,opts|WNOHANG|WUNTRACED);	/* real exits/kills of any child */
+		if(r>0){
+			t=tracee_by_pid((int)r);
+			if(t && (WIFEXITED(st)||WIFSIGNALED(st))){ pt_release(t->fd); t->fd=-1; }
+			*hst=st; *rpid=(int)r; return 1;
+		}
+		for(i=0;i<PT_TRACEES;i++){			/* a queued trace-stop matching wpid */
+			t=&Tracee[i];
+			if(t->fd>=0 && t->stopped && (wpid<=0 || t->pid==wpid)){
+				t->stopped=0;
+				*hst=(sig_g2h(t->stopsig)<<8)|0177; *rpid=t->pid; return 1;
+			}
+		}
+		if(r<0 && pt_ntracees()==0){ *rpid=-1; return -2; }	/* genuine ECHILD */
+		if(opts&WNOHANG){ *rpid=0; *hst=0; return 1; }
+		if(pt_deliverable_pending()) return -1;			/* interrupted by a caught signal */
+		{ struct pollfd pfd[PT_TRACEES+1]; int n=0;
+		  if(PtListen>=0){ pfd[n].fd=PtListen; pfd[n].events=POLLIN; pfd[n].revents=0; n++; }
+		  for(i=0;i<PT_TRACEES;i++) if(Tracee[i].fd>=0){ pfd[n].fd=Tracee[i].fd; pfd[n].events=POLLIN; pfd[n].revents=0; n++; }
+		  poll(pfd,n,200); }			/* SIGCHLD (child exit) interrupts; 200ms backstop */
+	}
+}
+/* tracer-side ptrace op on a stopped tracee: relay over its channel. */
+static int pt_tracer_op(int op,int pid,uint32_t addr,uint32_t data,long *prv){
+	struct tracee *t=tracee_by_pid(pid);
+	int req[3], rep[2]; uint32_t regs[17]; int i;
+	if(!t || t->fd<0) return ESRCH;
+	req[0]=op; req[1]=(int)addr; req[2]=(int)data;
+	if(op==PT_CONTINUE||op==PT_STEP||op==PT_KILL||op==PT_DETACH){
+		if(wrall(t->fd,req,sizeof req)<0) return ESRCH;
+		t->stopped=0;
+		if(op==PT_KILL||op==PT_DETACH){ /* channel closes when it exits/detaches */ }
+		*prv=0; return 0;
+	}
+	if(op==PT_GETREGS){
+		if(wrall(t->fd,req,sizeof req)<0||rdall(t->fd,rep,sizeof rep)<0||rdall(t->fd,regs,sizeof regs)<0) return ESRCH;
+		for(i=0;i<17;i++) w32(addr+4*i,regs[i]);	/* struct reg in the tracer's guest mem */
+		*prv=0; return rep[0];
+	}
+	if(op==PT_SETREGS){
+		for(i=0;i<17;i++) regs[i]=r32(addr+4*i);
+		if(wrall(t->fd,req,sizeof req)<0||wrall(t->fd,regs,sizeof regs)<0||rdall(t->fd,rep,sizeof rep)<0) return ESRCH;
+		*prv=0; return rep[0];
+	}
+	if(op==PT_READ_I||op==PT_READ_D){
+		if(wrall(t->fd,req,sizeof req)<0||rdall(t->fd,rep,sizeof rep)<0) return ESRCH;
+		*prv=(long)(int32_t)rep[1]; return rep[0];		/* NetBSD returns the word */
+	}
+	if(op==PT_WRITE_I||op==PT_WRITE_D){
+		if(wrall(t->fd,req,sizeof req)<0||rdall(t->fd,rep,sizeof rep)<0) return ESRCH;
+		*prv=0; return rep[0];
+	}
+	return EINVAL;
+}
+
 /* Deliver at most one pending, unblocked signal between instructions. */
 static void deliver_signals(void)
 {
@@ -702,7 +922,12 @@ static void deliver_signals(void)
 		if(!Pending[s]) continue;
 		if(Gsigmask & sigbit(s)) continue;	/* blocked: leave pending */
 		Pending[s]=0;
-		deliver_one(s);				/* control now in the handler */
+		if(Traced && s!=9){			/* traced: every signal but KILL becomes a
+						 * trace-stop, unless the tracer injected it */
+			if(PtInjectSig==s){ PtInjectSig=0; deliver_one(s); }
+			else trace_stop(s);
+		} else
+			deliver_one(s);			/* control now in the handler */
 		/* keep the gate hot while ANYTHING is still pending: two signals
 		 * arriving together (the subshell's SIGCHLD racing a kill) used
 		 * to orphan the second -- delivered only when some LATER signal
@@ -743,6 +968,13 @@ static void do_sigreturn(uint32_t scp)
  * emulation gaps (unimplemented opcodes) stay visible. */
 static int raise_fault(int s)
 {
+	if(s>0 && s<32 && Traced && !(Gsigmask & sigbit(s))){
+		/* under a debugger, a CPU fault (planted bpt, SIGILL/SEGV/...) is a
+		 * trace event even with no guest handler: deliver_signals routes it
+		 * to trace_stop.  R[PC] already points past the trapping insn. */
+		GSI[s].addr=R[PC]; GSI[s].code=1; Pending[s]=1; SigRaised=1;
+		return 1;
+	}
 	if(s>0 && s<32 && Gsig[s]>1 && !(Gsigmask & sigbit(s))){
 		GSI[s].code=1;		/* generic subcode: ILL_ILLOPC / TRAP_BRKPT /
 					 * FPE_INTDIV / BUS_ADRALN / SEGV_MAPERR are
@@ -1356,6 +1588,8 @@ static int do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 	free(path);
 	for(i=0;i<argc;i++) free(argv[i]);
 	for(i=0;i<envc;i++) free(envp[i]);
+	if(Traced){ Pending[5]=1; SigRaised=1; }	/* traced: SIGTRAP exec-stop before
+							 * the first instruction of the new image */
 	return 0;
 }
 
@@ -1698,7 +1932,8 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			case 6: rv=fcntl(fd,F_SETOWN,arg); break;
 			case 10: {	/* F_CLOSEM: close every fd >= fd */
 				int i,mx=(int)sysconf(_SC_OPEN_MAX); if(mx<0||mx>4096)mx=4096;
-				for(i=fd;i<mx;i++) close(i); rv=0; break; }
+				for(i=fd;i<mx;i++) if(!pt_is_internal(i)) close(i);	/* keep our channels */
+				rv=0; break; }
 			case 11: {	/* F_MAXFD: highest open fd */
 				int i; rv=-1; for(i=0;i<256;i++) if(fcntl(i,F_GETFD)>=0) rv=i; break; }
 			case 12: rv=fcntl(fd,F_DUPFD_CLOEXEC,arg); break;	/* F_DUPFD_CLOEXEC */
@@ -1769,13 +2004,25 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 				 * real host fork; r1 flags parent(0)/child(1) */
 		pid_t pid=fork();
 		if(pid<0){ syscall_ret(0,0,errno); if(TraceSys)fprintf(stderr," -> err\n"); return; }
-		if(pid==0){ R[0]=getppid(); R[1]=1; trace_reopen(); }	/* child: own trace file */
+		if(pid==0){ R[0]=getppid(); R[1]=1; trace_reopen();	/* child: own trace file */
+			if(Gptrace){		/* a forked child is untraced and is nobody's tracer
+					 * yet: drop inherited channels/table (real ptrace has
+					 * no TRACEFORK here) so it starts clean */
+				int fi; for(fi=0;fi<PtFdN;fi++) close(PtFd[fi]);
+				PtFdN=0; PtListen=-1; PtToTracer=-1; Traced=0; TraceStep=0;
+				pt_init_tracer_state();
+			}
+		}
 		else { R[0]=pid; R[1]=0; }		/* parent: child pid */
 		CC_C=0;
 		if(TraceSys) fprintf(stderr," -> fork %s\n", pid==0?"child":"parent");
 		return; }
 	case 7: {	/* old (4.1) wait(&status) -- blocking, any child */
-		int st; pid_t pid=waitpid(-1,&st,0);
+		int st; pid_t pid;
+		if(Gptrace){ int rp,rc=pt_wait(-1,&st,0,&rp);
+			if(rc==-1){ e=EINTR; break; } if(rc==-2){ e=ECHILD; break; }
+			if(rc==1){ R[0]=rp; R[1]=wait_status_42(st); CC_C=0; return; } }
+		pid=waitpid(-1,&st,0);
 		if(pid<0){ e=errno; break; }
 		R[0]=pid; R[1]=wait_status_42(st); CC_C=0;
 		if(TraceSys) fprintf(stderr," -> pid %d st %x\n", pid, R[1]);
@@ -1785,6 +2032,10 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			 * (libc's `bispsw $0xf`): then options are in r0, &rusage in r1. */
 		int st, opts=0; uint32_t rup=0; pid_t pid;
 		if(CC_N&&CC_Z&&CC_V&&CC_C){ opts=(int)R[0] & (WNOHANG|WUNTRACED); rup=R[1]; }
+		if(Gptrace){ int rp,rc=pt_wait(-1,&st,opts,&rp);
+			if(rc==-1){ e=EINTR; break; } if(rc==-2){ e=ECHILD; break; }
+			if(rc==1){ if(rup){ char z[72]; memset(z,0,sizeof z); guest_write(rup,z,sizeof z); }
+				R[0]=rp; R[1]=(rp==0)?0:wait_status_42(st); CC_C=0; return; } }
 		pid=waitpid(-1,&st,opts);
 		if(pid<0){ e=errno; break; }
 		if(rup){ char z[72]; memset(z,0,sizeof z); guest_write(rup,z,sizeof z); }	/* rusage: zeroed */
@@ -2397,6 +2648,16 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 				if(oldp){ uint32_t n=want<l?want:l; guest_write(oldp,s,n); }
 				if(oldlenp) w32(oldlenp,l); rv=0; break; } }
 		if(oldlenp) w32(oldlenp,0); rv=0; break; }	/* unknown: empty result, succeed */
+	case 26: {	/* ptrace(request, pid, addr, data) -- opt-in APSIM_PTRACE.
+			 * syscall 26 = ptrace in both the BSD a.out lineage and NetBSD,
+			 * so this serves every personality (struct reg order matches). */
+		int req=(int)sysarg(argbase,0), pid=(int)sysarg(argbase,1);
+		uint32_t addr=sysarg(argbase,2), data=sysarg(argbase,3); long prv=0; int er;
+		if(!Gptrace){ e=EINVAL; break; }
+		if(req==PT_TRACE_ME){ Traced=1; rv=0; break; }	/* tracee declares itself */
+		er=pt_tracer_op(req,pid,addr,data,&prv);	/* tracer op on a stopped child */
+		if(er){ e=er; break; }
+		rv=prv; break; }
 	case 344: case 455: {	/* kqueue() / kqueue1(flags) */
 		int i;
 		if(!Knetbsd){ e=EINVAL; break; }
@@ -2701,6 +2962,11 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		if(!Knetbsd){ e=EINVAL; break; }
 		pid=(int)sysarg(argbase,0); stp=sysarg(argbase,1);
 		opts=(int)sysarg(argbase,2)&(WNOHANG|WUNTRACED); rup=sysarg(argbase,3);
+		if(Gptrace){ int rp,rc=pt_wait(pid,&st,opts,&rp);
+			if(rc==-1){ e=EINTR; break; } if(rc==-2){ e=ECHILD; break; }
+			if(rc==1){ if(stp) w32(stp, rp? wait_status_42(st):0);
+				if(rup){ char z[80]; memset(z,0,sizeof z); guest_write(rup,z,sizeof z); }
+				rv=rp; break; } }
 		r=waitpid(pid,&st,opts);
 		if(r<0){ e=errno; break; }
 		if(stp) w32(stp, r? wait_status_42(st):0);
@@ -3829,6 +4095,8 @@ int main(int argc, char **argv)
 	  if(df){ DirfmtExplicit=1; Dir42 = (strstr(df,"4.2")||strstr(df,"4.3")||strchr(df,'n')); }
 	  else Dir42 = (Kern>=42); }		/* era default; "auto" refines it at load */
 	Gnet = getenv("APSIM_NET") != 0;	/* opt-in: enable BSD sockets */
+	Gptrace = getenv("APSIM_PTRACE") != 0;	/* opt-in: enable ptrace debug channel */
+	pt_init_tracer_state();
 	Progname = argv[ai];
 	initoptab();
 	trace_reopen();

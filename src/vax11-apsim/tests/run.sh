@@ -45,4 +45,16 @@ else
 	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
 fi
 
+# ptrace (opt-in APSIM_PTRACE): one binary debugs itself via the cooperative
+# debug channel -- PT_TRACE_ME, trace-stop, GETREGS/READ/WRITE/SETREGS across
+# processes, two single steps (pc advances one byte), continue, and the
+# virtualized wait reporting synthetic WIFSTOPPED
+"$AS" -o "$here/ptrace.out" "$here/ptrace.s"
+printf '%-8s ' ptrace
+if out=$(APSIM_PTRACE=1 timeout 15 "$APSIM" "$here/ptrace.out" 2>&1) && [ "$out" = "ok" ]; then
+	echo "ok    self-tracing debug channel (READ/WRITE/GETREGS/SETREGS/STEP/CONT)"
+else
+	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
+fi
+
 [ $fail -eq 0 ] && echo "ALL PASS" || { echo "SOME FAILED"; exit 1; }
