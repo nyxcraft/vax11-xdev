@@ -269,7 +269,7 @@ gated: `times` for the old ABI), `setgid`/`setegid`/`seteuid`(181-183),
 user mode** (pops PC+PSL; NetBSD libc uses it in context-restore paths) -- it
 had been misclassified as privileged.
 
-**Working now** (all in `tests/netbsd/rescue.sh`, 18 checks): `sh` and `ksh`
+**Working now** (all in `tests/netbsd/rescue.sh`, 19 checks): `sh` and `ksh`
 with pipelines (fork+pipe+execve+wait), globs, and `$((...))` arithmetic;
 `ls`/`ls -la`/`ls -l` (full fts + getdents; **owner/group names** resolved from
 a real NetBSD `pwd.db` via `pread`+`pathconf` when a root is supplied, numeric
@@ -299,12 +299,42 @@ F_DUPFD_CLOEXEC), NetBSD `<->` host **termios** translation for
 `pathconf`/`fpathconf`/`lpathconf`.  A new `APSIM_TRACEDIR` writes one `-s`/`-t`
 trace file per process (`trace.<pid>`) instead of interleaving a forked tree.
 
-Remaining known gaps: interactive `ksh` `fg` doesn't cleanly reclaim the
-terminal -- `tcsetpgrp` to the shell's own pgrp returns ENOTTY under the
-real-`fork` model even though the fd is a tty and the initial handoff to the
-job succeeds (a host controlling-terminal-ownership edge; job-stop detection
-itself works); and the NetBSD-native signal trampoline ABI (handlers still run
-on apsim's 4.2-style frame).
+**The full interactive loop** -- `cat`, `^Z`, `jobs`, `fg`, resumed I/O, `^D`,
+prompt -- **works in `ksh`**.  Closing it took three more kernel behaviours:
+
+- *Guest `SIG_IGN` of the tty stop signals is mirrored to the host*
+  (`sync_sigign`).  The host kernel consults its own disposition table when a
+  background process touches the tty, and for an **orphaned** process group
+  (any shell under a pty driver whose parent sits in another session) it turns
+  "would stop" into an error -- so `ksh`'s `fg` reclaim, `tcsetpgrp` from the
+  background with SIGTTOU ignored, failed ENOTTY until the guest's ignore was
+  visible to the host.  (Exec now also resets caught-handler dispositions to
+  SIG_DFL, per real exec semantics.)
+- *Kernel **ERESTART** semantics.*  A blocking syscall that comes back EINTR
+  only shows the error to the guest if a handler installed with interrupt
+  semantics is about to run.  Otherwise -- handler with `SA_RESTART` (the 4.2
+  `sigvec` default; old `signal()` keeps v7 interrupt semantics), a
+  job-control stop, an ignored signal -- the PC is backed up to the `chmk` and
+  the call re-issues invisibly.  `select`/`poll`/`pause`/`sigsuspend` are
+  never restarted once a handler runs, per historical BSD.  Without this, a
+  `fg`-resumed `cat` died with "Interrupted system call" instead of continuing
+  its read ( `catstop.c` now asserts exit 0 to pin the behaviour).
+  `SA_RESETHAND`/`SA_NODEFER` are honored too.
+- *The **native NetBSD signal frame*** (`sendsig_sighelper` +
+  `setupstack_siginfo3`).  A vers-3 trampoline registered via
+  `__sigaction_sigtramp` switches delivery to the real ABI: siginfo_t +
+  ucontext_t + a callg arglist `{3, sig, &si, &uc}` built on the guest stack,
+  entry into libc's `__sigtramp_siginfo_3` with `fp` = handler, and return via
+  a real `setcontext`(308) (`getcontext`(307) implemented as well).  All
+  delivery state lives in guest memory, so a handler that **longjmps out**
+  simply abandons its frame -- interactive `sh`'s `^C` handler does exactly
+  that, and used to die after 16 of them when each delivery leaked a host-side
+  nesting slot (`tests/netbsd/intrjmp.c` regression-guards 20 of them).
+  a.out personalities keep the classic 4.2-style frame.
+
+Remaining known gap: nothing on the current surface -- kqueue and the
+cross-process items (ptrace, shmat-as-MAP_SHARED) stay unimplemented until
+something needs them.
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an

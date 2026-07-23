@@ -346,6 +346,16 @@ static uint32_t map_gid(gid_t g){ return g==getgid()? (uint32_t)Ggid : (uint32_t
 #define sigbit(s)     (1u<<((s)-1))	/* BSD sigmask(s) */
 static int Gsig_reliable[32];		/* 1 = installed via sigvec (4.2 reliable) */
 static uint32_t Gsig_mask[32];		/* sv_mask: extra signals blocked in the handler */
+static uint32_t Gsig_flags[32];		/* per-signal flags, NetBSD sa_flags encoding:
+					 * SA_RESTART=2 SA_RESETHAND=4 SA_NODEFER=0x10.
+					 * sigvec's SV_INTERRUPT (also bit 2, inverse
+					 * sense) is translated at the install site. */
+static uint32_t ChmkPC;			/* start address of the executing chmk: backing
+					 * the PC up to it re-issues the syscall (the
+					 * kernel's ERESTART) */
+static uint32_t NbTramp[32];		/* NetBSD per-signal trampoline (__sigaction_sigtramp
+					 * vers 3): nonzero = deliver via the NATIVE frame */
+static int Knetbsd;			/* NetBSD ELF personality (set when an ELF loads) */
 static uint32_t Gsigmask;		/* current process blocked-signal mask */
 static int Gonstack;			/* nonzero while running on the signal stack */
 static uint32_t AltSp;			/* signal stack pointer (sigstack ss_sp), 0 = none */
@@ -438,6 +448,26 @@ static void install_signal_handlers(void)
 	for(i=0;i<sizeof hs/sizeof hs[0];i++) sigaction(hs[i], &sa, 0);
 }
 
+/* Keep the HOST disposition of the tty job-control signals in step with a
+ * guest SIG_IGN.  The host kernel consults its own disposition table when a
+ * background process touches the tty (read -> SIGTTIN, write/TIOCSPGRP ->
+ * SIGTTOU), and for an ORPHANED process group it turns "would stop" into
+ * EIO/ENOTTY instead.  A job-control shell -- whose pgrp is orphaned whenever
+ * it runs under a pty driver whose parent sits in another session -- ignores
+ * SIGTTOU precisely so it may reclaim the terminal with tcsetpgrp from the
+ * background; unless the guest's SIG_IGN is mirrored to the host, the kernel
+ * sees a caught (= not ignored) signal and fails the reclaim with ENOTTY. */
+static void sync_sigign(int s)
+{
+	struct sigaction sa;
+	if(s!=18 && s!=21 && s!=22) return;		/* TSTP TTIN TTOU */
+	memset(&sa,0,sizeof sa);
+	sa.sa_handler = Gsig[s]==1 ? SIG_IGN : on_host_signal;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags=0;
+	sigaction(sig_g2h(s), &sa, 0);
+}
+
 /* sigsuspend/sigpause state: while a guest waits with a temporary mask, the
  * ORIGINAL mask must be reinstated only after the woken signal's handler runs
  * (not before it is even delivered) -- else the handler, delivered under the
@@ -459,6 +489,53 @@ static void sig_suspend(uint32_t newmask)
 	}
 }
 
+/* NetBSD-native delivery (sendsig_sighelper + setupstack_siginfo3, vers 3).
+ * The kernel does not call the handler: it enters the REGISTERED libc
+ * trampoline (__sigtramp_siginfo_3) with fp = handler and sp = ap = a callg
+ * argument list {3, sig, &siginfo, &ucontext} built on the stack above the
+ * two structs.  The trampoline runs `callg (ap),(fp)` as ordinary guest code
+ * and, when the handler returns, `setcontext(&uc)` -- so ALL delivery state
+ * lives in guest memory and a handler that longjmps out simply abandons its
+ * frame, exactly as on the real kernel.  (The synthetic SigSave path keeps a
+ * host-side slot per delivery, which such a handler leaks -- interactive
+ * sh's ^C-longjmp used to die after 16 of them.)
+ *
+ * ucontext_t (vax): flags@0 link@4 sigmask@8[16] stack@24[12]
+ *                   mcontext@36 = r0-r11, ap, fp, sp, pc, psl  (= 104 bytes)
+ * siginfo_t: 128 bytes, si_signo@0 si_code@4 si_errno@8. */
+#define NB_UC_SZ  104
+#define NB_SI_SZ  128
+static void deliver_native_nb(int s, uint32_t h)
+{
+	uint32_t oldmask = Susp_pending ? Susp_mask : Gsigmask;
+	uint32_t sp, ucp, sip;
+	int onstack = Gsig_onstack[s] && AltSp && !Gonstack;
+	int k;
+	Susp_pending = 0;
+	sp = onstack ? AltSp : R[SP];
+	sp -= NB_UC_SZ;  ucp = sp;
+	sp -= NB_SI_SZ;  sip = sp;
+	sp -= 16;					/* struct trampoline3 */
+	w32(sp+0,3); w32(sp+4,(uint32_t)s); w32(sp+8,sip); w32(sp+12,ucp);
+	for(k=0;k<NB_SI_SZ;k+=4) w32(sip+k,0);		/* siginfo: signo only (kill-style) */
+	w32(sip+0,(uint32_t)s);
+	w32(ucp+0, 0x01|0x04 | (Gonstack?0x00010000:0x00020000));
+			/* _UC_SIGMASK|_UC_CPU + _UC_SETSTACK/_UC_CLRSTACK: whether the
+			 * INTERRUPTED context ran on the signal stack */
+	w32(ucp+4, 0);					/* uc_link */
+	w32(ucp+8, oldmask); w32(ucp+12,0); w32(ucp+16,0); w32(ucp+20,0);
+	w32(ucp+24,0); w32(ucp+28,0); w32(ucp+32,0);	/* uc_stack (kernel zeroes it) */
+	for(k=0;k<12;k++) w32(ucp+36+4*k, R[k]);
+	w32(ucp+36+4*12, R[AP]); w32(ucp+36+4*13, R[FP]);
+	w32(ucp+36+4*14, R[SP]); w32(ucp+36+4*15, R[PC]);
+	w32(ucp+36+4*16, pack_ps());
+	if(Gsig_flags[s]&0x04) Gsig[s]=0;			/* SA_RESETHAND */
+	Gsigmask |= Gsig_mask[s];
+	if(!(Gsig_flags[s]&0x10)) Gsigmask |= sigbit(s);	/* SA_NODEFER */
+	if(onstack) Gonstack=1;
+	R[FP]=h; R[SP]=sp; R[AP]=sp; R[PC]=NbTramp[s];
+}
+
 /* Enter guest handler for signal s (sendsig()). */
 static void deliver_one(int s)
 {
@@ -472,6 +549,7 @@ static void deliver_one(int s)
 		fprintf(stderr, "apsim: terminated by guest signal %d (pc=0x%08x)\n", s, R[PC]);
 		exit(128+s);
 	}
+	if(Knetbsd && NbTramp[s]){ deliver_native_nb(s,h); return; }
 	if(SigDepth>=SIG_MAXNEST) die("signal nesting too deep (sig %d)", s);
 	isp=R[SP]; ifp=R[FP]; iap=R[AP]; ipc=R[PC]; ips=pack_ps();
 	for(k=0;k<16;k++) SigSave[SigDepth].r[k]=R[k];		/* save interrupted context */
@@ -484,7 +562,9 @@ static void deliver_one(int s)
 	Susp_pending = 0;
 	if(Gsig_reliable[s]){			/* 4.2: block sig+sv_mask, build sigcontext */
 		int was_onstack=Gonstack;
-		Gsigmask |= sigbit(s) | Gsig_mask[s];
+		Gsigmask |= Gsig_mask[s];
+		if(!(Gsig_flags[s]&0x10)) Gsigmask |= sigbit(s);	/* SA_NODEFER */
+		if(Gsig_flags[s]&0x04) Gsig[s]=0;			/* SA_RESETHAND */
 		if(Gsig_onstack[s] && AltSp && !Gonstack){ R[SP]=AltSp; Gonstack=1; }	/* run on the signal stack */
 		R[SP]-=28; scp=R[SP];		/* struct sigcontext: 7 longs */
 		w32(scp+0,(uint32_t)was_onstack); w32(scp+4,SigSave[SigDepth].oldmask);
@@ -1035,6 +1115,15 @@ static int do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 		envp[envc++]=strdup(b);
 	}
 	envp[envc]=0;
+	/* exec signal semantics: caught handlers reset to SIG_DFL (their addresses
+	 * belong to the old image); ignored stay ignored; the mask is preserved. */
+	for(i=1;i<32;i++){
+		if(Gsig[i]>1) Gsig[i]=0;
+		Gsig_reliable[i]=0; Gsig_mask[i]=0; Gsig_onstack[i]=0; Gsig_flags[i]=0;
+		NbTramp[i]=0;
+		sync_sigign(i);
+	}
+	Gonstack=0; AltSp=0; SigDepth=0; Susp_pending=0;
 	/* tear down and load the new image */
 	mem_reset();
 	entry = load_image(path);
@@ -1173,7 +1262,9 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		if(wp){ for(i=0;i<(int)nfds;i++) if(r32(wp+(i/32)*4)&(1u<<(i%32))) FD_SET(i,&wset); wpp=&wset; }
 		if(ep){ for(i=0;i<(int)nfds;i++) if(r32(ep+(i/32)*4)&(1u<<(i%32))) FD_SET(i,&eset); epp=&eset; }
 		if(tp){ tv.tv_sec=(int32_t)r32(tp+0); tv.tv_usec=(int32_t)r32(tp+4); tvp=&tv; }
-		do rv=select((int)nfds, rpp, wpp, epp, tvp); while(rv<0 && errno==EINTR);
+		rv=select((int)nfds, rpp, wpp, epp, tvp);	/* EINTR: the generic
+				 * ERESTART filter below decides -- retrying here would
+				 * starve a pending guest handler of its delivery */
 		if(rv<0){ e=errno; break; }
 		nw=(nfds+31)/32;	/* write the ready masks back (cleared on timeout) */
 		if(rp) for(i=0;i<(int)nw;i++){ uint32_t w=0; for(b=0;b<32;b++){ fd=i*32+b; if(fd<(int)nfds&&FD_ISSET(fd,&rset)) w|=(1u<<b);} w32(rp+i*4,w); }
@@ -1284,7 +1375,9 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 27:	/* alarm(sec) */ rv=alarm(sysarg(argbase,0)); break;
 	case 48: {	/* ssig(sig, handler) -> old handler  (4.1 one-shot signal()) */
 		int sig=sysarg(argbase,0); uint32_t h=sysarg(argbase,1);
-		if(sig>=1 && sig<32){ rv=Gsig[sig]; Gsig[sig]=h; Gsig_reliable[sig]=0; Gsig_mask[sig]=0; }
+		if(sig>=1 && sig<32){ rv=Gsig[sig]; Gsig[sig]=h; Gsig_reliable[sig]=0; Gsig_mask[sig]=0;
+			Gsig_flags[sig]=0;	/* v7/4.1: interrupted syscalls EINTR */
+			sync_sigign(sig); }
 		else e=EINVAL;
 		break; }
 	case 37: {	/* kill(pid,sig) */
@@ -1364,8 +1457,12 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		int sig=sysarg(argbase,0); uint32_t vec=sysarg(argbase,1), ovec=sysarg(argbase,2);
 		if(sig<1 || sig>=32){ e=EINVAL; break; }
 		if(ovec){ w32(ovec+0, Gsig[sig]); w32(ovec+4, Gsig_mask[sig]); w32(ovec+8, Gsig_onstack[sig]?1:0); }
-		if(vec){ Gsig[sig]=r32(vec+0); Gsig_mask[sig]=r32(vec+4); Gsig_reliable[sig]=1;
-			Gsig_onstack[sig] = (r32(vec+8) & 0x0001); }	/* SV_ONSTACK */
+		if(vec){ uint32_t svf=r32(vec+8);
+			Gsig[sig]=r32(vec+0); Gsig_mask[sig]=r32(vec+4); Gsig_reliable[sig]=1;
+			Gsig_onstack[sig] = (svf & 0x0001);		/* SV_ONSTACK */
+			Gsig_flags[sig] = (svf & 0x0002) ? 0 : 2;	/* SV_INTERRUPT off
+									 * = 4.2 default: restart */
+			sync_sigign(sig); }
 		rv=0; break; }
 	case 109: {	/* sigblock(mask) -> old mask */
 		uint32_t old=Gsigmask; Gsigmask |= sysarg(argbase,0); rv=old; break; }
@@ -1880,15 +1977,56 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		sig_suspend(sp? r32(sp):0); SigRaised=1; e=EINTR; break; }
 	case 340: {	/* __sigaction_sigtramp(sig, nsa, osa, tramp, vers)
 			 * struct sigaction: handler@0, sigset_t mask@4 (16 bytes), flags@20.
-			 * Handlers are delivered via apsim's own frame (not the guest
-			 * trampoline), which suffices for handler/IGN/DFL semantics. */
-		int s; uint32_t nsa, osa;
+			 * A vers-3 trampoline (libc __sigtramp_siginfo_3, the only vers
+			 * NetBSD 10/vax libc registers) switches delivery to the NATIVE
+			 * siginfo/ucontext frame; otherwise the synthetic path serves. */
+		int s; uint32_t nsa, osa, tramp, vers;
 		if(!Knetbsd){ e=EINVAL; break; }
 		s=(int)sysarg(argbase,0); nsa=sysarg(argbase,1); osa=sysarg(argbase,2);
+		tramp=sysarg(argbase,3); vers=sysarg(argbase,4);
 		if(s<1||s>31){ e=EINVAL; break; }
 		if(osa){ w32(osa+0,Gsig[s]); w32(osa+4,Gsig_mask[s]);
-			 w32(osa+8,0); w32(osa+12,0); w32(osa+16,0); w32(osa+20,0); }
-		if(nsa){ Gsig[s]=r32(nsa+0); Gsig_mask[s]=r32(nsa+4); Gsig_reliable[s]=1; }
+			 w32(osa+8,0); w32(osa+12,0); w32(osa+16,0); w32(osa+20,Gsig_flags[s]); }
+		if(nsa){ Gsig[s]=r32(nsa+0); Gsig_mask[s]=r32(nsa+4); Gsig_reliable[s]=1;
+			Gsig_flags[s]=r32(nsa+20);	/* sa_flags: RESTART/RESETHAND/NODEFER */
+			Gsig_onstack[s]=(Gsig_flags[s]&1);	/* SA_ONSTACK */
+			NbTramp[s] = (vers==3 && Gsig[s]>1) ? tramp : 0;
+			sync_sigign(s); }
+		if(TraceSys) fprintf(stderr," [sig %d h=0x%08x fl=0x%x tramp=0x%08x v%u]",
+			s, nsa?Gsig[s]:0xffffffffu, nsa?Gsig_flags[s]:0, tramp, vers);
+		rv=0; break; }
+	case 308: {	/* setcontext(ucp) -- the return half of native delivery: the
+			 * trampoline re-enters the kernel here after the handler, and
+			 * the whole CPU/mask/sigstack state comes from guest memory. */
+		uint32_t ucp=sysarg(argbase,0), fl; int k;
+		if(!Knetbsd){ e=EINVAL; break; }
+		if(!ucp){ e=EINVAL; break; }
+		fl=r32(ucp+0);
+		if(fl&0x04){					/* _UC_CPU */
+			for(k=0;k<12;k++) R[k]=r32(ucp+36+4*k);
+			R[AP]=r32(ucp+36+48); R[FP]=r32(ucp+36+52);
+			R[SP]=r32(ucp+36+56); R[PC]=r32(ucp+36+60);
+			unpack_ps(r32(ucp+36+64));
+		}
+		if(fl&0x01) Gsigmask = r32(ucp+8) & ~(sigbit(9)|sigbit(17));	/* _UC_SIGMASK */
+		if(fl&0x00010000) Gonstack=1;			/* _UC_SETSTACK */
+		if(fl&0x00020000) Gonstack=0;			/* _UC_CLRSTACK */
+		SigRaised=1;			/* mask change may free a pending signal */
+		if(TraceSys) fprintf(stderr," -> setcontext pc=0x%08x\n",R[PC]);
+		return; }			/* context fully replaced -- no syscall_ret */
+	case 307: {	/* getcontext(ucp) -- resuming the stored context re-returns
+			 * from getcontext with r0=0 (stored, not live) */
+		uint32_t ucp=sysarg(argbase,0); int k;
+		if(!Knetbsd){ e=EINVAL; break; }
+		w32(ucp+0, 0x01|0x02|0x04);	/* _UC_SIGMASK|_UC_STACK|_UC_CPU */
+		w32(ucp+4, 0);
+		w32(ucp+8, Gsigmask); w32(ucp+12,0); w32(ucp+16,0); w32(ucp+20,0);
+		w32(ucp+24,0); w32(ucp+28,0); w32(ucp+32, AltSp?0:4);	/* SS_DISABLE */
+		w32(ucp+36+0, 0);				/* r0: success on resume */
+		for(k=1;k<12;k++) w32(ucp+36+4*k, R[k]);
+		w32(ucp+36+48, R[AP]); w32(ucp+36+52, R[FP]);
+		w32(ucp+36+56, R[SP]); w32(ucp+36+60, R[PC]);
+		w32(ucp+36+64, pack_ps());
 		rv=0; break; }
 	case 453: {	/* pipe2(fildes[2], flags) -- NetBSD O_NONBLOCK=4, O_CLOEXEC=0x400000 */
 		int hf=0, fds[2]; uint32_t gp, gfl;
@@ -2051,6 +2189,31 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	default:
 		fprintf(stderr, "apsim: syscall %u unimplemented -> EINVAL (pc=0x%08x)\n", code, R[PC]);
 		e=EINVAL; break;		/* real kernel fails unused/unknown numbers */
+	}
+	/* ERESTART: a blocking call came back EINTR, but the guest may only see
+	 * that error if a handler installed with interrupt semantics is about to
+	 * run.  Otherwise -- handler with SA_RESTART (the 4.2 sigvec default), a
+	 * job-control stop, an ignored signal, or a host signal with no guest
+	 * mapping at all -- the interruption must be invisible: back the PC up to
+	 * the chmk so the call re-issues once the boundary action is done.  The
+	 * registers a re-issue depends on (r0/r1 for wait3, the CC bits selecting
+	 * it) are untouched here and are saved/restored around any handler.
+	 * select/poll/pause/sigsuspend are never restarted (any handler => EINTR),
+	 * per the historical BSD behaviour Linux still documents in signal(7);
+	 * for stop/ignore they restart too, which for pause/sigsuspend just
+	 * re-enters the wait -- exactly POSIX's "stops do not wake it". */
+	if(e==EINTR){
+		int s, handler=0, interrupts=0;
+		int never = (code==93 || code==209 || code==29 || code==111 || code==294);
+		for(s=1;s<32;s++){
+			if(!Pending[s] || (Gsigmask & sigbit(s))) continue;
+			if(Gsig[s]>1){ handler=1; if(!(Gsig_flags[s]&2)) interrupts=1; }
+		}
+		if(!handler || !(never || interrupts)){
+			R[PC]=ChmkPC;
+			if(TraceSys) fprintf(stderr," -> restart\n");
+			return;
+		}
 	}
 	syscall_ret((uint32_t)rv,(uint32_t)rv2,e);
 	if(TraceSys) fprintf(stderr, e?" -> err %d\n":" -> %ld\n", e, rv);

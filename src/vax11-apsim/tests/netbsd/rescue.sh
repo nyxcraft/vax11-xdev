@@ -88,11 +88,21 @@ if [ -n "$NBROOT" ] && [ -f "$NBROOT/etc/pwd.db" ]; then
 fi
 
 # interactive-signal path with a REAL binary: ^Z suspends a blocking cat,
-# SIGCONT resumes it (needs a controlling pty and SA_RESTART-free signals)
+# SIGCONT resumes it (needs a controlling pty and SA_RESTART-free signals),
+# and the resumed read must RESTART transparently (kernel ERESTART semantics)
 if cc -O -o "$here/catstop" "$here/catstop.c" -lutil 2>/dev/null; then
 	if timeout 25 "$here/catstop" "$APSIM" "$R/cat" | grep -q PASS
 	then echo "ok    ^Z suspends a blocking cat, SIGCONT resumes (pty)"
 	else echo "FAIL  cat ^Z/SIGCONT"; fail=1; fi
+fi
+
+# native signal trampoline: 20 ^C's at an interactive sh prompt; every SIGINT
+# handler longjmps out, so delivery state must live in abandonable guest
+# sigframes (sendsig -> __sigtramp_siginfo_3 -> setcontext), not host slots
+if cc -O -o "$here/intrjmp" "$here/intrjmp.c" -lutil 2>/dev/null; then
+	if timeout 30 "$here/intrjmp" "$APSIM" "$R/sh" | grep -q PASS
+	then echo "ok    20x ^C-longjmp handlers (native sigtramp/setcontext)"
+	else echo "FAIL  ^C-longjmp survival"; fail=1; fi
 fi
 
 [ $fail -eq 0 ] && echo "ALL PASS (rescue)" || { echo "SOME FAILED"; exit 1; }

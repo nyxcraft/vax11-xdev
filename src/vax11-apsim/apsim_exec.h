@@ -396,6 +396,7 @@ static void exec(void)
 
 		/* ---- chmk (syscall) ---- */
 		case 0xbc: {	/* chmk  code.rw */
+			ChmkPC = opc_pc;
 			do_syscall(ops[0].val, R[AP]+4);
 			break; }
 

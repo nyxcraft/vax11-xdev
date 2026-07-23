@@ -2,6 +2,16 @@
 	.globl	_main
 _main:
 	.word	0
+	/* readiness handshake: the child SIGALRMs us once its SIGCONT handler
+	 * and process group are in place.  Without it, a fast ^Z can stop the
+	 * child BEFORE it installs the handler; the later SIGCONT is then taken
+	 * with the default (ignore) disposition, flag never gets set, and both
+	 * sides deadlock -- on real hardware just the same. */
+	pushl	$onalrm
+	pushl	$14
+	pushl	$2
+	movl	sp,ap
+	chmk	$48
 	chmk	$2			/* fork() */
 	tstl	r1
 	jneq	child			/* r1==1 -> child (the job) */
@@ -40,7 +50,10 @@ _main:
 	movl	sp,ap
 	chmk	$54
 	jcs	sfail
-	/* write "R": job is grouped and foreground; harness may now send ^Z */
+	/* wait for the child's ready SIGALRM before inviting the ^Z */
+pw:	tstl	pready
+	jeql	pw
+	/* write "R": job is grouped, foreground and stop-ready; send ^Z */
 	pushl	$1
 	movab	rdy,r0
 	pushl	r0
@@ -90,6 +103,7 @@ sexit:	pushl	r0
 
 	/* ================= child (the job) ================= */
 child:	/* install a SIGCONT handler so we can exit cleanly once resumed */
+	movl	r0,ppid			/* fork handed us the parent pid in r0 */
 	pushl	$oncont
 	pushl	$19
 	pushl	$2
@@ -101,6 +115,12 @@ child:	/* install a SIGCONT handler so we can exit cleanly once resumed */
 	pushl	$2
 	movl	sp,ap
 	chmk	$82
+	/* kill(ppid, SIGALRM): handler + pgrp in place, safe to be stopped */
+	pushl	$14
+	pushl	ppid
+	pushl	$2
+	movl	sp,ap
+	chmk	$37
 	/* run in the foreground until ^Z stops us, then SIGCONT -> oncont -> exit */
 cspin:	tstl	flag
 	jeql	cspin
@@ -114,8 +134,13 @@ cspin:	tstl	flag
 oncont:	.word	0
 	movl	$1,flag
 	ret
+onalrm:	.word	0
+	movl	$1,pready
+	ret
 cpid:	.long	0
+ppid:	.long	0
 rus:	.long	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 rdy:	.byte	82
 	.byte	0,0,0
 flag:	.long	0
+pready:	.long	0

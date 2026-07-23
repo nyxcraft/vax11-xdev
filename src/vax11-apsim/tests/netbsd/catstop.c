@@ -56,10 +56,16 @@ int main(int argc, char **argv)
 	kill(pid,SIGCONT);				/* resume, then EOF -> cat exits */
 	{ char eof=004; write(m,&eof,1); }
 	if(waitpid(pid,&st,0)<0){ perror("waitpid2"); return 2; }
-	if(WIFEXITED(st)){
-		printf("PASS: ^Z suspended a real blocking cat (stop sig %d), SIGCONT+EOF resumed it (exit %d)\n",
-			stopsig, WEXITSTATUS(st));
+	if(WIFEXITED(st) && WEXITSTATUS(st)==0){
+		/* exit 0 asserts the RESUMED read restarted transparently: without
+		 * kernel ERESTART semantics cat exits 1 ("Interrupted system call") */
+		printf("PASS: ^Z suspended a real blocking cat (stop sig %d), SIGCONT+EOF resumed it cleanly\n",
+			stopsig);
 		return 0; }
+	if(WIFEXITED(st)){
+		printf("FAIL: cat resumed but exited %d (read not restarted after stop?)\n",
+			WEXITSTATUS(st));
+		return 1; }
 	printf("FAIL: after SIGCONT, cat killed by signal %d\n",WTERMSIG(st));
 	return 1;
 }
