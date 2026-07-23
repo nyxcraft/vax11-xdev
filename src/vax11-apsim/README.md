@@ -578,16 +578,20 @@ wake them.  `tests/lwppipe.s` validates it: one LWP blocks in `read` on an
 empty pipe while the *only* LWP that fills it is the other -- a hard deadlock
 without the yield, `ok` with it.
 
-Where it stands: the multithreaded `gdb` starts, drives ptrace, and reads a
-stopped target's registers; with the yield discipline in place a two-LWP guest
-that blocks across threads no longer deadlocks.  Running `gdb` all the way
-through a target to exit still hangs, for a cause not yet isolated in this
-environment (a candidate is the missing vax-`netbsd` *osabi* tdep -- the
-startup warning -- which governs how gdb tracks the dynamic loader and solibs
-after the first stop).  Remaining: finish the yield discipline on the last
-blocking calls (`write`, `waitpid`) as consumers need them, per-LWP signal
-*routing* (delivery targets the running LWP today), and the gdb-to-completion
-hang.
+Where it stands: **the multithreaded `gdb` drives a target end to end** -- it
+forks the child, catches the exec-stop, reads registers, resumes, and runs the
+program to exit (a debugged `hi` prints its output under gdb's control).  The
+non-blocking-yield discipline is what makes this work: gdb's main LWP waits on
+its event-loop fds while the worker LWP runs, without either freezing the
+other.  (An earlier report that this "hung" was a test-harness artifact -- an
+orphaned tracee held the output pipe open past gdb's own exit -- not a real
+deadlock; a `setsid` + process-group kill reaps cleanly and the run completes.)
+Remaining refinements: the yield discipline on the last blocking calls
+(`write`, `waitpid`) as consumers need them; per-LWP signal *routing* (delivery
+targets the running LWP today); and single-stepping a target through gdb
+(`stepi`), which exercises the `PT_SETSTEP` path more heavily.  The startup
+"OS ABI NetBSD not built in" warning (the vax signal-frame/solib *osabi* tdep)
+is cosmetic for this flow.
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an
