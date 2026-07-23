@@ -539,6 +539,8 @@ static int Dir42;			/* 0 = V7/4.1 16-byte, 1 = 4.2 struct direct */
  * v7/3bsd/4.1 share one ABI (indistinguishable in a static binary); the real
  * split is <=4.1 vs >=4.2.  "auto" scans the text for 4.2-only syscalls. */
 static int Kern=41, KernAuto, DirfmtExplicit;
+static int Ksys3;			/* System III (AT&T/USG) personality: 57=utssys,
+					 * 62=fcntl, 63=ulimit instead of the BSD meanings */
 static struct dirsnap { int fd; unsigned char *buf; long len, off; } Dirs[64];
 
 static struct dirsnap *dir_find(int fd)
@@ -1101,9 +1103,17 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 40: {	/* lstat(path, buf) */
 		struct stat st; char *p=hostpath(sysarg(argbase,0));
 		if(lstat(p,&st)<0) e=errno; else put_guest_stat42(sysarg(argbase,1),&st); break; }
-	case 62: {	/* fstat(fd, buf) */
+	case 62: {	/* fstat(fd,buf) [BSD]  /  fcntl(fd,cmd,arg) [System III] */
 		struct stat st;
+		if(Ksys3){ rv=fcntl(sysarg(argbase,0),sysarg(argbase,1),sysarg(argbase,2)); if(rv<0)e=errno; break; }
 		if(fstat(sysarg(argbase,0),&st)<0) e=errno; else put_guest_stat42(sysarg(argbase,1),&st); break; }
+	case 63: {	/* ulimit(cmd, newlimit) -- System III user limits (BSD leaves 63 unused) */
+		int cmd=(int)sysarg(argbase,0);
+		if(cmd==1||cmd==2) rv=0x7fffffff;	/* max file size, 512-blocks */
+		else if(cmd==3) rv=0x40000000;		/* max break value */
+		else if(cmd==4) rv=64;			/* max open files */
+		else e=EINVAL;
+		break; }
 	/* ---- BSD sockets (opt-in via APSIM_NET; AF_UNIX + AF_INET) ---- */
 	case 97:	/* socket(domain, type, protocol) */
 		if(!Gnet){ e=EAFNOSUPPORT; break; }
@@ -1226,7 +1236,16 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		rv=0; break; }
 	case 44:	/* profil(buff, bufsiz, offset, scale) -- accepted (no PC sampling) */
 		rv=0; break;
-	case 57:	/* symlink(target, linkpath) -- target stored verbatim, link created under root */
+	case 57:	/* symlink(target,linkpath) [BSD]  /  utssys(cbuf,mv,type) [System III] */
+		if(Ksys3){	/* type 0 = uname (36-byte utsname), type 2 = ustat */
+			uint32_t cb=sysarg(argbase,0); int type=sysarg(argbase,2);
+			if(type==0){ char u[36], hn[65];
+				memset(u,0,sizeof u); memcpy(u,"sys3",4);
+				if(gethostname(hn,sizeof hn)==0){ hn[8]=0; memcpy(u+9,hn,strlen(hn)); } else memcpy(u+9,"apsim",5);
+				memcpy(u+18,"3.0",3); memcpy(u+27,"1",1);
+				guest_write(cb,u,sizeof u); rv=0; }
+			else e=EINVAL;
+			break; }
 		if(symlink(gstr(sysarg(argbase,0)), hostpath(sysarg(argbase,1)))<0) e=errno; break;
 	case 58: {	/* readlink(path, buf, bufsiz) -> byte count */
 		char tmp[1024]; uint32_t bs=sysarg(argbase,2);
@@ -1999,6 +2018,7 @@ int main(int argc, char **argv)
 	  if(u) Guid=atoi(u); if(g) Ggid=atoi(g); }
 	{ char *k=getenv("APSIM_KERNEL");	/* emulated-kernel era -> ABI defaults */
 	  if(!k || strstr(k,"auto")) KernAuto=1;	/* default: auto-detect per image */
+	  else if(strstr(k,"sys3")||strstr(k,"iii")||strstr(k,"s3")) Ksys3=1;	/* System III */
 	  else if(strstr(k,"4.3")||strstr(k,"43")) Kern=43;
 	  else if(strstr(k,"4.2")||strstr(k,"42")) Kern=42;
 	  else if(strstr(k,"4.1")||strstr(k,"41")) Kern=41;

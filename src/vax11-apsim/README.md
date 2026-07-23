@@ -21,7 +21,7 @@ itself uses.
 
     APSIM_ROOT   guest-root directory (guest absolute paths resolve under it)
     APSIM_ENV    guest environment, '|'-separated (default TERM/HOME/PATH)
-    APSIM_KERNEL emulated-kernel era: auto (default) | v7 | 3bsd | 4.1 | 4.2 | 4.3
+    APSIM_KERNEL emulated-kernel: auto (default) | v7 | 3bsd | 4.1 | 4.2 | 4.3 | sys3
     APSIM_DIRFMT directory read() format override: 16-byte (V7/4.1) or 4.2 (FFS)
     APSIM_NET    set to enable BSD sockets (AF_UNIX + AF_INET); off by default
 
@@ -157,6 +157,18 @@ picks 16-byte vs FFS directories accordingly -- verified to classify the real
 Note: v7/3bsd/4.1 share one ABI and are *not* distinguishable in a static
 binary (there is no era stamp); the detectable split is <=4.1 vs >=4.2.
 `APSIM_DIRFMT` still overrides the format explicitly.
+
+`APSIM_KERNEL=sys3` selects the AT&T/USG **System III** personality instead of
+the BSD lineage.  System III shares the V7 core but diverges at three numbers,
+which apsim then routes to the USG meaning rather than BSD's: 57 `utssys`
+(uname/ustat) not `symlink`, 62 `fcntl` not `fstat`, and 63 `ulimit` (BSD
+leaves 63 unused).  Checked against the System III VAX `sysent` (47/58 real
+calls covered; the rest are privileged `mount`/`ptrace`/`acct`/`chroot` etc.).
+This must be explicit -- System III and BSD share the low syscall numbers, so a
+static binary can't be told apart by the auto-detector.  (The System III VAX
+port's kernel sources are here but its shipped userland is PDP-11, so this is
+verified with vax11-as probes: `utssys` type 0 returns the `utsname`, `ulimit`
+returns limits, `fcntl` passes through.)
 
 Still to do: interactive `csh` `^Z`/bg/fg end-to-end (the job-control primitives
 are in place but unverified without a controlling-tty harness).  Socket options
