@@ -547,24 +547,35 @@ and `tests/lwppark.s` (a five-round park/unpark ping-pong -- both the token
 path and waking a genuinely-parked LWP).
 
 With real LWPs, **the actual multithreaded C++ `gdb` 11 from the comp set
-runs** -- it creates its worker thread, completes startup, and prints its
-banner.  It even begins driving the ptrace channel: `run` forks the target,
-gets the exec-stop, and `PT_GET_SIGINFO`/`PT_GETREGS` read the stopped state
-(PC landed in the rtld base, as it should).  It then hits an assertion in
-gdb's OWN thread bookkeeping (`switch_to_thread: thr != NULL`) right after the
-first stop -- and this binary warns at startup that "a handler for the OS ABI
-NetBSD is not built into this configuration," i.e. it lacks the NetBSD LWP/
-thread support, so its ptid model can't match the stop.  That is a limit of
-the shipped `gdb` build, not of apsim's LWP scheduler or ptrace surface
-(`PT_LWPNEXT`/`PT_LWPSTATUS`/`PT_GET_SIGINFO`/`PT_GET_PROCESS_STATE` are all
-implemented).
+runs** -- it creates its worker thread, completes startup, prints its banner,
+and **drives the ptrace channel to debug a target**: `run` forks the child,
+catches the exec-stop, and `PT_GET_SIGINFO`/`PT_GETREGS` read the stopped
+state (PC lands in the rtld base, as it should), then resumes and catches a
+further stop.  Getting there took the rest of the debugger surface --
+`PT_GET_SIGINFO`, `PT_LWPNEXT`/`PT_LWPSTATUS`, `PT_GET_PROCESS_STATE`,
+`PT_RESUME`/`PT_SUSPEND`, `PT_SETSTEP`/`PT_CLEARSTEP` -- and one bug worth
+recording: the first stop asserted in gdb's thread bookkeeping
+(`switch_to_thread: thr != NULL`) because apsim reported the SIGTRAP's
+`si_code` as `SI_USER`(0).  NetBSD's `nbsd-nat.c` does `if (code <= SI_USER)
+return` *before* it re-tags the stopped thread's ptid from `(pid)` to
+`(pid, lwp)` -- so a 0 code made gdb skip the re-tag and then fail to find the
+thread.  Reporting the real trap codes (`TRAP_EXEC`=3 for the exec-stop,
+`TRAP_BRKPT`=1 for a `bpt`, `TRAP_TRACE`=2 for a step) fixed it.  (The startup
+warning about the "OS ABI NetBSD" tdep is real but unrelated -- it is the
+signal-frame/solib *osabi* glue for vax, missing in this build; the LWP/thread
+support this gdb DOES have is separate `netbsd_nat` code.)
 
-Remaining phase-3 work: cooperative scheduling blocks the whole process during
-a genuinely-blocking host syscall (one LWP waiting on I/O while another
-computes) -- the fix is a non-blocking-yield wrapper on `read`/`write`/`poll`/
-`wait`, added per-syscall when a consumer needs it; per-LWP signal *routing*
-(delivery currently targets the running LWP); and a NetBSD-ABI `gdb` (or a
-thread-free debugger) to drive a target end to end.
+Where it stops: with the complete surface gdb reaches its full resume-and-wait
+flow and **deadlocks on the cooperative-scheduling limitation** -- its main
+LWP blocks in a host `select` (its event-loop self-pipe) while its worker LWP,
+which would write that pipe, is frozen because cooperative scheduling does not
+preempt during a blocking host syscall.  This is the known gap: a
+non-blocking-yield discipline on the blocking syscalls (`select`/`poll`/
+`read`/`write`/`wait`) so a would-block call runs the other LWPs instead of
+freezing them.  That is the real remaining phase-3 work (plus per-LWP signal
+*routing*; delivery currently targets the running LWP).  gdb reads a stopped
+target's registers today; running it under the debugger to completion waits on
+that discipline.
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an

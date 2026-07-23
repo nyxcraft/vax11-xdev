@@ -736,7 +736,7 @@ static void deliver_one(int s)
 static int PtToTracer=-1;		/* tracee's connection to its tracer */
 static int PtListen=-1;			/* tracer's abstract listening socket */
 #define PT_TRACEES 16
-static struct tracee { int pid, fd, stopped, stopsig, stopcode; } Tracee[PT_TRACEES];
+static struct tracee { int pid, fd, stopped, stopsig, stopcode, stepping; } Tracee[PT_TRACEES];
 
 /* reserved internal fds: kept clear of the guest fd space and F_CLOSEM */
 static int PtFd[PT_TRACEES+2]; static int PtFdN;
@@ -933,7 +933,13 @@ static int pt_tracer_op(int op,int pid,uint32_t addr,uint32_t data,long *prv){
 		uint32_t k; for(k=0;k<8 && k+4<=data;k+=4) w32(addr+k,0); *prv=0; return 0;
 	}
 	if(op==16||op==17){ *prv=0; return 0; }	/* PT_SET/GET_EVENT_MASK -- accept/none */
+	if(op==21||op==22||op==23){ *prv=0; return 0; }	/* PT_RESUME/PT_SUSPEND/PT_STOP a
+					 * specific LWP -- single-LWP inferior: no-op.  gdb
+					 * issues PT_RESUME before every PT_CONTINUE. */
+	if(op==35){ t->stepping=1; *prv=0; return 0; }	/* PT_SETSTEP: single-step on next continue */
+	if(op==36){ t->stepping=0; *prv=0; return 0; }	/* PT_CLEARSTEP */
 	if(op==PT_CONTINUE||op==PT_STEP||op==PT_KILL||op==PT_DETACH){
+		if(op==PT_CONTINUE && t->stepping) req[0]=PT_STEP;	/* PT_SETSTEP+PT_CONTINUE == step */
 		if(wrall(t->fd,req,sizeof req)<0) return ESRCH;
 		t->stopped=0;
 		if(op==PT_KILL||op==PT_DETACH){ /* channel closes when it exits/detaches */ }
@@ -1773,8 +1779,11 @@ static int do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 	free(path);
 	for(i=0;i<argc;i++) free(argv[i]);
 	for(i=0;i<envc;i++) free(envp[i]);
-	if(Traced){ Pending[5]=1; SigRaised=1; }	/* traced: SIGTRAP exec-stop before
-							 * the first instruction of the new image */
+	if(Traced){ Pending[5]=1; SigRaised=1; GSI[5].code=3; }	/* SIGTRAP exec-stop
+							 * (si_code TRAP_EXEC) before the first
+							 * instruction of the new image; the code
+							 * matters -- nbsd gdb re-tags the stopped
+							 * thread's ptid only for code > SI_USER */
 	return 0;
 }
 
@@ -2843,7 +2852,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		uint32_t addr=sysarg(argbase,2), data=sysarg(argbase,3); long prv=0; int er;
 		if(!Gptrace){ e=EINVAL; break; }
 		if(req==PT_TRACE_ME){ Traced=1; rv=0; break; }	/* tracee declares itself */
-		er=pt_tracer_op(req,pid,addr,data,&prv);	/* tracer op on a stopped child */
+		er=pt_tracer_op(req,pid,addr,data,&prv);
 		if(er){ e=er; break; }
 		rv=prv; break; }
 	case 344: case 455: {	/* kqueue() / kqueue1(flags) */

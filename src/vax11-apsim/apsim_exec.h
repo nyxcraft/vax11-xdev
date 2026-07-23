@@ -663,7 +663,7 @@ static void exec(void)
 			if(raise_fault(4)){ R[PC]=opc_pc; break; }	/* -> SIGILL (else gap stays visible) */
 			die("unimplemented opcode 0x%02x %s (pc=0x%08x)", op, od->name, opc_pc);
 		}
-		if(TraceStep){ TraceStep=0; Pending[5]=1; SigRaised=1; }	/* PT_STEP: SIGTRAP
+		if(TraceStep){ TraceStep=0; Pending[5]=1; SigRaised=1; GSI[5].code=2; }	/* PT_STEP: SIGTRAP, si_code TRAP_TRACE
 					 * after exactly one instruction -> trace-stop */
 	}
 }
