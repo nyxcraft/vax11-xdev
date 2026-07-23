@@ -21,7 +21,7 @@ itself uses.
 
     APSIM_ROOT   guest-root directory (guest absolute paths resolve under it)
     APSIM_ENV    guest environment, '|'-separated (default TERM/HOME/PATH)
-    APSIM_KERNEL emulated-kernel: auto (default) | v7 | 3bsd | 4.1 | 4.2 | 4.3 | sys3
+    APSIM_KERNEL emulated-kernel: auto (default) | v7 | 3bsd | 4.1 | 4.2 | 4.3 | sys3 | svr2
     APSIM_DIRFMT directory read() format override: 16-byte (V7/4.1) or 4.2 (FFS)
     APSIM_NET    set to enable BSD sockets (AF_UNIX + AF_INET); off by default
 
@@ -170,10 +170,153 @@ port's kernel sources are here but its shipped userland is PDP-11, so this is
 verified with vax11-as probes: `utssys` type 0 returns the `utsname`, `ulimit`
 returns limits, `fcntl` passes through.)
 
-Still to do: interactive `csh` `^Z`/bg/fg end-to-end (the job-control primitives
-are in place but unverified without a controlling-tty harness).  Socket options
-beyond `SOL_SOCKET`/TCP/IP are best-effort; `SO_ERROR` returns the host errno
-value.
+`APSIM_KERNEL=svr2` selects the **System V Release 2** personality: the System
+III core (so it routes `utssys`/`fcntl`/`ulimit` exactly as `sys3` does) *plus*
+the SysV IPC cluster, which fills three slots left `nosys` in BSD -- `msgsys`
+(49), `shmsys` (52), `semsys` (53) -- and `plock` (45).  Message queues and
+semaphores pass through to the host's System V IPC (the flag/mode bits
+`IPC_CREAT`/`EXCL`/`NOWAIT` and `IPC_RMID`/`SET`/`STAT` are identical to the
+host's; only the sem-specific `semctl` commands are renumbered, and `long`/
+`time_t` widen 4->8, so the `*id_ds` structs are translated field by field to
+the guest's 32-bit VAX layout, clamping the 16-bit SVR2 counter fields).
+Because a guest `fork()` is a real host `fork()`, a host IPC object created in
+one guest process is shared by its children exactly as on the real kernel.
+Verified with vax11-as probes against the genuine SVR2-VAX kernel sources (the
+`msgsys`/`semsys`/`shmsys` sub-op dispatch and the `msqid_ds`/`semid_ds`/
+`ipc_perm` layouts): a message-queue round trip (`msgget`->`msgsnd`->`msgctl`
+IPC_STAT->`msgrcv`->IPC_RMID, contents and `msg_qnum`/`msg_qbytes` confirmed)
+and a semaphore set (`semget`, `SETVAL`/`GETVAL`, `SETALL`/`GETALL`, `semop`,
+IPC_RMID).  **Shared memory** (`shmsys`: `shmat`/`shmdt`/`shmget`/`shmctl`) is
+*not* supported -- attaching a segment would mean mapping host shared memory
+into the guest's sparse address space (the same cross-process problem as
+`ptrace`) -- and returns `ENOSYS`.  `plock` needs privilege and faithfully
+returns `EPERM` for the unprivileged guest.  Like `sys3`, `svr2` must be
+explicit (SVR2 shares BSD's low numbers) and there are no VAX SVR2 userland
+binaries to test against -- only the kernel sources -- so validation is by
+probe.  SVR2 was the only VAX System V release; SVR3/SVR4 added `statfs`,
+`uadmin`, etc. and are out of scope.
+
+**NetBSD/vax ELF (in progress).**  NetBSD still ships a VAX port (10.0/10.1),
+whose userland is statically-linked **ELF32** (`EM_VAX`) -- the *same* VAX
+instruction set and the *same* `chmk`/carry syscall ABI as the a.out lineage
+(`SYSTRAP(x)` is literally `chmk $SYS_x`, args in the `ap` frame, error in the
+carry bit), so the CPU and the trap mechanism are already covered.  apsim
+auto-detects an ELF image by its `\x7fELF` magic and loads it: each `PT_LOAD`
+segment is mapped at its `p_vaddr` (bss past `p_filesz` reads back as zero,
+since guest pages are `calloc`'d) and execution starts at `e_entry` (real code,
+no a.out entry-mask skip); the a.out path is unchanged.  Loading an ELF selects
+the NetBSD personality.  A synthetic `write`+`exit` binary (`tests/netbsd/`,
+assembled by `vax11-as` and wrapped by `mkelf.py`) confirms the loader in
+isolation; the real payoff is that **genuine, unmodified NetBSD 10.0/vax
+binaries run**.
+
+*Process start.*  NetBSD's crt0 `__start` enters with `r9` = `&ps_strings` and
+`r7` = cleanup; `___start` reads `argc`/`argv`/`environ` from the `struct
+ps_strings` and finds the ELF auxv right after `envp`.  apsim lays down the
+SVR4-style stack (`argc, argv[], NULL, envp[], NULL, {AT_*,val}..., AT_NULL`),
+writes a `struct ps_strings` at `PS_STRINGS` (`USRSTACK-16`), and sets `r9`.
+The auxv carries `AT_PHDR`/`AT_PHENT`/`AT_PHNUM`/`AT_ENTRY`/`AT_PAGESZ`/
+`AT_BASE`/`AT_{EU,RU,EG,RG}ID`.
+
+*Startup syscalls* (all gated to the NetBSD personality, since the numbers
+diverge from BSD above the shared low block): `mmap`(197) anonymous (bump
+allocator; file-backed reads via `pread`) for the TLS block, `__sysctl`(202)
+for `KERN_ARND` (stack-guard entropy) and `HW_PAGESIZE`, `_lwp_setprivate`/
+`_lwp_getprivate`(316/317) for the TLS TCB, `_lwp_self`(311), `issetugid`(305),
+`munmap`/`mprotect`/`madvise`/`minherit` (accepted), `break`(17, shared),
+`__gettimeofday50`(418)/`__clock_gettime50`(427), and the modern 124-byte
+`struct stat` via `__stat50`/`__fstat50`/`__lstat50`(439/440/441) -- 64-bit
+`dev`/`ino`/`off`/`time`, packed at 4-byte alignment (VAX `BIGGEST_ALIGNMENT`).
+
+*Working today* (the 6.8 MB statically-linked `/rescue` crunchgen binary, run as
+each applet via `argv[0]`): `echo` (`echo hi`, `echo -n`, multi-arg), `test`/`[`
+(`test 1 = 1`, `test -d /`, correct exit codes), and `cat` (reads real host
+files through `__fstat50`+`read`/`write`).  Startup runs all the way through
+libc init to `main`.
+
+*Milestone 3 -- SOLVED (two hidden bugs + a syscall batch).*  The long-mysterious
+"64-bit integer formatting is broken" symptom (`expr`/`ls`/`date`/`dd` garbage
+or silence while `echo`/`cat`/`test` worked) turned out to be **no CPU bug at
+all** but two emulation-environment bugs, found by *symbolizing the stripped
+crunchgen binary against `libc.a`* (pin each object's link address by
+relocation-aware byte matching; then every trace PC gets a `function+offset`
+name and every `calls` a callee name from the relocations):
+
+1. **`mmap` ignored NetBSD's `MAP_ALIGNED(n)`** (alignment request in the flag
+   word's top byte).  jemalloc requires chunk-aligned chunks and computes every
+   pointer->metadata lookup by *masking with the chunk alignment*; unaligned
+   chunks made it read metadata from the wrong place (which reads as zeros in
+   apsim's never-faulting memory), silently corrupting the heap on every
+   free/realloc path.  Tools that never free (echo, cat, test) worked; tools
+   that realloc (asprintf's exact-size realloc -- i.e. every number formatter)
+   broke.  The symbolized trace showed `__ultoa(2)` producing "2" correctly and
+   `asprintf` *succeeding* -- into a buffer whose arena had been double-booked.
+2. **Syscall 13 collision: `time` [V7..4.3] vs `fchdir` [NetBSD]**.  fts(3)
+   descends with `fchdir` and treats nonzero as failure; apsim answered with
+   `time()`, so every fts consumer (`ls`, `pax`, ...) silently listed nothing.
+   Found by disassembling `__fts_read60` from `fts.o` and matching its
+   `calls fchdir` relocation against the trace.
+
+Plus a batch of NetBSD syscalls: `__getdents30`(390, modern 64-bit-ino dirent
+records built from host `getdents64`, with lseek pushback for partial reads),
+`__wait450`(449), `__sigprocmask14`/`__sigsuspend14`(293/294),
+`__sigaction_sigtramp`(340, handlers delivered via apsim's own frame),
+`pipe2`(453), `poll`(209), `__vfork14`(282), `__getcwd`(296), `lseek`(199,
+64-bit off_t in r0/r1), `__fstatvfs190`(485 -- **`opendir` gates on it** for
+MNT_UNION/NFS detection), `__socket30`(394), `geteuid`(25), `getegid`(43,
+gated: `times` for the old ABI), `setgid`/`setegid`/`seteuid`(181-183),
+`get`/`setrlimit`(194/195, 64-bit rlim_t); and one CPU fix: **`rei` is legal in
+user mode** (pops PC+PSL; NetBSD libc uses it in context-restore paths) -- it
+had been misclassified as privileged.
+
+**Working now** (all in `tests/netbsd/rescue.sh`): `sh` with pipelines
+(fork+pipe+execve+wait), globs, and `$((...))` arithmetic; `ls`/`ls -la` (full
+fts + getdents + passwd fallback); `expr`; `date`; `dd`; `grep`; `ed`; `cat`;
+`echo`; `test`; and a `gzip -c | gunzip -c` round-trip between two guests.
+Remaining known gaps, all shallow: `df` (getvfsstat), `hostname` (sysctl
+KERN_HOSTNAME string), `ksh` startup, passwd-db lookups (`lpathconf` 499), and
+the NetBSD-native signal trampoline ABI (handlers currently run on apsim's
+4.2-style frame).
+
+A debugging postscript: before the real causes surfaced, the symptom was
+methodically mis-attributed to the CPU, and each suspect was cleared by an
+isolation probe now kept as a regression in `tests/netbsd/` -- `casetest.s`
+(the `case`/`casel` jump table), `va64.s` (64-bit `calls`-frame varargs),
+`mq.s` (`movq` in every addressing mode), `vafwd.s` (va-list forwarding with a
+64-bit `va_arg`).  All passed, correctly indicating the fault was environmental
+rather than a CPU primitive.  The technique that finally cracked it -- pinning
+each `libc.a` object's link address inside the stripped crunchgen binary by
+relocation-aware byte matching, then symbolizing the instruction trace and
+resolving `calls` targets from relocations -- turns any stripped-binary hunt
+into a symbolic one, and the `-t` trace now dumps all of r0-r11 to support it.
+
+**Job control, verified end-to-end** (`tests/`).  A small C harness (`jc.c`,
+using `forkpty`) puts apsim under a real controlling pty -- the exact setting a
+login shell has -- and drives the primitives that can't be exercised any other
+way, each with a `vax11-as` probe.  `tests/run.sh` runs three:
+
+- `jcpgrp` -- `TIOCGPGRP`/`TIOCSPGRP` foreground-group get/set round-trips
+  through the real tty.
+- `jcstop` -- a `^Z` written to the pty master reaches the line discipline as
+  `VSUSP`, which sends `SIGTSTP` to the foreground group; the guest stops (host
+  `SIGSTOP`), and a subsequent `SIGCONT` resumes it and delivers the guest's
+  `SIGCONT` handler.
+- `jcshell` -- the full two-process dance: a guest "shell" forks a job,
+  `setpgid`s it into its own process group, hands it the terminal with
+  `tcsetpgrp`, then `^Z` suspends the job, the shell's `wait3(WUNTRACED)` reaps
+  the stop (status `0177`), and `SIGCONT` (fg) runs it to completion -- which
+  the shell reaps with a plain `wait`.
+
+One fidelity note: because a guest stop is realized as a host `SIGSTOP`
+(`kill(getpid, SIGSTOP)`), a `wait`-ing guest parent always sees stop signal
+`17` (STOP), even when the trigger was `TSTP`/`TTIN`/`TTOU` -- the originating
+guest signal can't cross the real-`fork` boundary in the wait status.  Programs
+that only test *that* a child stopped (the common case) are unaffected.
+
+Still to do: drive the *genuine* `csh` binary interactively (the primitives are
+now verified, but a real shell session needs an interactive input harness).
+Socket options beyond `SOL_SOCKET`/TCP/IP are best-effort; `SO_ERROR` returns
+the host errno value.
 
 ## Provenance / license
 

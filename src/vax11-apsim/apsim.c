@@ -38,6 +38,14 @@
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <termios.h>
+#include <sys/ipc.h>		/* SysV IPC (APSIM_KERNEL=svr2): msgsys/semsys */
+#include <sys/msg.h>
+#include <sys/sem.h>
+#include <poll.h>		/* NetBSD personality: poll passthrough */
+#include <sys/syscall.h>	/* NetBSD personality: host getdents64 for __getdents30 */
+
+/* glibc no longer defines union semun; declare it for semctl(). */
+union semun_h { int val; struct semid_ds *buf; unsigned short *array; };
 
 /* ---- guest memory: sparse 2-level page table over the 4 GB VA space ---- */
 #define PGBITS	12
@@ -541,6 +549,8 @@ static int Dir42;			/* 0 = V7/4.1 16-byte, 1 = 4.2 struct direct */
 static int Kern=41, KernAuto, DirfmtExplicit;
 static int Ksys3;			/* System III (AT&T/USG) personality: 57=utssys,
 					 * 62=fcntl, 63=ulimit instead of the BSD meanings */
+static int Ksvr2;			/* System V R2: sys3 core + SysV IPC (msgsys 49,
+					 * shmsys 52, semsys 53) and lock/plock 45 */
 static struct dirsnap { int fd; unsigned char *buf; long len, off; } Dirs[64];
 
 static struct dirsnap *dir_find(int fd)
@@ -798,8 +808,37 @@ static void put_guest_stat42(uint32_t d, struct stat *st)
 	w32(d+56, 0); w32(d+60, 0);			/* st_spare4[2] */
 }
 
+/* NetBSD "50" struct stat (64-bit dev/ino/off/time, 64-bit-time_t timespecs).
+ * VAX BIGGEST_ALIGNMENT is 32 bits, so every field packs at 4-byte alignment;
+ * total size 124.  Only the time seconds' low 32 bits are filled (dates fit). */
+static void put_guest_stat_nb(uint32_t d, struct stat *st)
+{
+	uint64_t dev=st->st_dev, ino=st->st_ino, rdev=st->st_rdev;
+	int64_t sz=st->st_size, blk=st->st_blocks;
+	w32(d+0,(uint32_t)dev);   w32(d+4,(uint32_t)(dev>>32));	/* st_dev  */
+	w32(d+8, st->st_mode);					/* st_mode */
+	w32(d+12,(uint32_t)ino);  w32(d+16,(uint32_t)(ino>>32));	/* st_ino  */
+	w32(d+20, st->st_nlink);				/* st_nlink*/
+	w32(d+24, st->st_uid);    w32(d+28, st->st_gid);
+	w32(d+32,(uint32_t)rdev); w32(d+36,(uint32_t)(rdev>>32));/* st_rdev */
+	w32(d+40,(uint32_t)st->st_atime); w32(d+44,0); w32(d+48,0);	/* atim {sec64,nsec} */
+	w32(d+52,(uint32_t)st->st_mtime); w32(d+56,0); w32(d+60,0);	/* mtim */
+	w32(d+64,(uint32_t)st->st_ctime); w32(d+68,0); w32(d+72,0);	/* ctim */
+	w32(d+76,0); w32(d+80,0); w32(d+84,0);			/* birthtim */
+	w32(d+88,(uint32_t)sz);   w32(d+92,(uint32_t)(sz>>32));	/* st_size */
+	w32(d+96,(uint32_t)blk);  w32(d+100,(uint32_t)(blk>>32));/* st_blocks */
+	w32(d+104, st->st_blksize?st->st_blksize:1024);		/* st_blksize */
+	w32(d+108,0); w32(d+112,0); w32(d+116,0); w32(d+120,0);	/* flags,gen,spare[2] */
+}
+
 static uint32_t load_aout(const char *path);
+static uint32_t load_image(const char *path);
 static uint32_t setup_stack(int argc, char **argv, char **envp);
+static uint32_t setup_stack_nb(int argc, char **argv, char **envp);
+static int Knetbsd;			/* NetBSD ELF personality (defined at load_elf) */
+static uint32_t NB_ps_strings;		/* r9 (ps_strings) for the started image */
+static uint32_t NB_mmap_next;		/* anonymous-mmap bump allocator */
+static uint32_t NB_lwp_private;		/* _lwp_setprivate TCB pointer (TLS) */
 
 /* execve: gather argv/envp out of the OLD guest image, tear it down, load
  * the new binary, and rebuild the stack -- then the exec() loop resumes at
@@ -816,10 +855,11 @@ static int do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 	/* verify it exists and is a VAX a.out before destroying the old image */
 	tf=fopen(path,"rb");
 	if(!tf){ free(path); return errno; }
-	{ unsigned char m[4]; uint32_t mag;
+	{ unsigned char m[4]; uint32_t mag; int is_elf;
 	  if(fread(m,1,4,tf)!=4){ fclose(tf); free(path); return ENOEXEC; }
 	  mag=m[0]|m[1]<<8|m[2]<<16|(uint32_t)m[3]<<24; fclose(tf);
-	  if(mag!=0407 && mag!=0410 && mag!=0413){ free(path); return ENOEXEC; } }
+	  is_elf = (m[0]==0x7f && m[1]=='E' && m[2]=='L' && m[3]=='F');
+	  if(!is_elf && mag!=0407 && mag!=0410 && mag!=0413){ free(path); return ENOEXEC; } }
 	/* copy argv strings to host memory (still reading the old image) */
 	for(p=argvva; argc<255; p+=4){
 		uint32_t s=r32(p); if(!s) break;
@@ -835,15 +875,66 @@ static int do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 	envp[envc]=0;
 	/* tear down and load the new image */
 	mem_reset();
-	entry = load_aout(path);
-	sp = setup_stack(argc, argv, envc?envp:0);
+	entry = load_image(path);
+	sp = Knetbsd ? setup_stack_nb(argc, argv, envc?envp:0)
+		     : setup_stack(argc, argv, envc?envp:0);
 	for(i=0;i<16;i++) R[i]=0;
-	R[SP]=sp; R[FP]=sp; R[AP]=sp; R[PC]=entry+2;
+	R[SP]=sp; R[FP]=sp; R[AP]=sp; R[PC]=entry;
+	if(Knetbsd){ R[9]=NB_ps_strings; R[7]=0; }
 	CC_N=CC_Z=CC_V=CC_C=0;
 	free(path);
 	for(i=0;i<argc;i++) free(argv[i]);
 	for(i=0;i<envc;i++) free(envp[i]);
 	return 0;
+}
+
+/* ---- System V IPC (APSIM_KERNEL=svr2): msgsys 49, semsys 53, shmsys 52 --- *
+ * The SVR2-VAX multiplexed IPC calls translate to host SysV IPC.  The IPC
+ * flag/mode bits (IPC_CREAT/EXCL/NOWAIT, IPC_RMID/SET/STAT) are identical to
+ * the host's; only the sem-specific semctl commands differ, and long/time_t
+ * widen 4->8 on the LP64 host, so the *id_ds structs are translated field by
+ * field to/from the guest's 32-bit VAX layout.  Guest fork() is a real host
+ * fork(), so a host IPC object created in one guest process is shared by its
+ * children exactly as on the real kernel.  Shared memory (shmsys/shmat) is not
+ * supported -- it would require mapping a host segment into the guest's sparse
+ * address space -- and returns ENOSYS.
+ *
+ * Guest ipc_perm: uid@0 gid@2 cuid@4 cgid@6 mode@8 seq@10 (ushort) key@12(long) = 16B */
+static void ipcperm_h2g(uint32_t g, const struct ipc_perm *p){
+	w16(g+0,p->uid); w16(g+2,p->gid); w16(g+4,p->cuid); w16(g+6,p->cgid);
+	w16(g+8,p->mode); w16(g+10,p->__seq); w32(g+12,(uint32_t)p->__key);
+}
+static void ipcperm_g2h(uint32_t g, struct ipc_perm *p){	/* only user-settable fields */
+	p->uid=r16(g+0); p->gid=r16(g+2); p->mode=r16(g+8);
+}
+/* clamp a host counter to the 16-bit SVR2 field it must fit in */
+static uint16_t clamp16(unsigned long v){ return v>0xffff ? 0xffff : (uint16_t)v; }
+/* guest msqid_ds: perm@0 cbytes@24 qnum@26 qbytes@28 lspid@30 lrpid@32
+ * (2-byte pad) stime@36 rtime@40 ctime@44 = 48B.  cbytes/qnum/qbytes are
+ * 16-bit on SVR2, so host values (Linux MSGMNB is 65536) are clamped. */
+static void msqid_h2g(uint32_t g, const struct msqid_ds *m){
+	ipcperm_h2g(g+0,&m->msg_perm);
+	w16(g+24,clamp16(m->__msg_cbytes)); w16(g+26,clamp16(m->msg_qnum));
+	w16(g+28,clamp16(m->msg_qbytes));   w16(g+30,(uint16_t)m->msg_lspid);
+	w16(g+32,(uint16_t)m->msg_lrpid);
+	w32(g+36,(uint32_t)m->msg_stime); w32(g+40,(uint32_t)m->msg_rtime);
+	w32(g+44,(uint32_t)m->msg_ctime);
+}
+static void msqid_g2h(uint32_t g, struct msqid_ds *m){	/* IPC_SET: perm + qbytes */
+	ipcperm_g2h(g+0,&m->msg_perm); m->msg_qbytes=r16(g+28);
+}
+/* guest semid_ds: perm@0 (ptr@16) nsems@20 (2-byte pad) otime@24 ctime@28 = 32B */
+static void semid_h2g(uint32_t g, const struct semid_ds *s){
+	ipcperm_h2g(g+0,&s->sem_perm); w16(g+20,(uint16_t)s->sem_nsems);
+	w32(g+24,(uint32_t)s->sem_otime); w32(g+28,(uint32_t)s->sem_ctime);
+}
+/* SVR2 semctl command number -> host command number (the GET/SET cmds differ) */
+static int semcmd_g2h(int c){
+	switch(c){
+	case 0: return IPC_RMID; case 1: return IPC_SET; case 2: return IPC_STAT;
+	case 3: return GETNCNT;  case 4: return GETPID;  case 5: return GETVAL;
+	case 6: return GETALL;   case 7: return GETZCNT; case 8: return SETVAL;
+	case 9: return SETALL;   default: return -1; }
 }
 
 static void do_syscall(uint32_t code, uint32_t argbase)
@@ -940,8 +1031,12 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		rv=Guid; rv2=Guid; break;
 	case 47:	/* getgid */
 		rv=Ggid; rv2=Ggid; break;
-	case 13: {	/* time -- APSIM_EPOCH pins the guest clock (unix seconds) */
-		char *ep=getenv("APSIM_EPOCH");
+	case 13: {	/* time [V7..4.3] / fchdir [NetBSD] -- a genuine number collision:
+			 * fts(3) descends via fchdir and treats nonzero as failure, so
+			 * answering with time() here silently broke every fts consumer. */
+		char *ep;
+		if(Knetbsd){ if(fchdir(sysarg(argbase,0))<0) e=errno; break; }
+		ep=getenv("APSIM_EPOCH");
 		rv= ep ? strtoul(ep,0,0) : (getenv("APSIM_DET")?1000000000:time(0)); break; }	/* base 0: accept hex/octal/decimal */
 	case 17: {	/* sbrk/break(addr) -- set program break */
 		uint32_t na=sysarg(argbase,0);
@@ -1025,7 +1120,8 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		rv=getpgid((pid_t)sysarg(argbase,0)); if(rv<0)e=errno; break;
 	case 82:	/* setpgrp(pid, pgrp) */
 		rv=setpgid((pid_t)sysarg(argbase,0),(pid_t)sysarg(argbase,1)); if(rv<0)e=errno; break;
-	case 2: case 66: {	/* fork / vfork(66) -- real host fork; r1 flags parent(0)/child(1) */
+	case 2: case 66: case 282: {	/* fork / vfork(66) / NetBSD __vfork14(282) --
+				 * real host fork; r1 flags parent(0)/child(1) */
 		pid_t pid=fork();
 		if(pid<0){ syscall_ret(0,0,errno); if(TraceSys)fprintf(stderr," -> err\n"); return; }
 		if(pid==0){ R[0]=getppid(); R[1]=1; }	/* child */
@@ -1064,8 +1160,10 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		e=do_execve(sysarg(argbase,0), sysarg(argbase,1), sysarg(argbase,2));
 		if(e==0) return;
 		break;
-	case 43: {	/* times(buf) -> fill tms, return clock */
-		uint32_t buf=sysarg(argbase,0); clock_t c=clock();
+	case 43: {	/* times(buf) [V7..4.3]  /  getegid [NetBSD] */
+		uint32_t buf; clock_t c;
+		if(Knetbsd){ rv=Ggid; break; }
+		buf=sysarg(argbase,0); c=clock();
 		w32(buf+0,(uint32_t)c); w32(buf+4,0); w32(buf+8,0); w32(buf+12,0);
 		rv=(long)time(0)*60; break; }
 	/* ---- 4.2BSD reliable-signal API (sigvec/sigblock/sigsetmask/sigreturn) */
@@ -1114,6 +1212,100 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		else if(cmd==4) rv=64;			/* max open files */
 		else e=EINVAL;
 		break; }
+	/* ---- System V IPC (APSIM_KERNEL=svr2): all reserved/nosys in BSD ---- */
+	case 45:	/* lock/plock(flag) -- lock process in memory (needs privilege) */
+		if(!Ksvr2){ e=EINVAL; break; }
+		e=EPERM; break;			/* faithful: unprivileged guest can't lock */
+	case 52:	/* shmsys -- shared memory: needs guest-VA mapping, not supported */
+		e = Ksvr2 ? ENOSYS : EINVAL; break;
+	case 49: {	/* msgsys(id, ...) : calls[] = {msgget, msgctl, msgrcv, msgsnd} */
+		int id;
+		if(!Ksvr2){ e=EINVAL; break; }
+		id=(int)sysarg(argbase,0);
+		if(id==0){		/* msgget(key, msgflg) */
+			rv=msgget((key_t)sysarg(argbase,1),(int)sysarg(argbase,2));
+			if(rv<0)e=errno; break; }
+		if(id==3){		/* msgsnd(msqid, msgp, msgsz, msgflg) */
+			int qid=(int)sysarg(argbase,1); uint32_t mp=sysarg(argbase,2);
+			long sz=(int32_t)sysarg(argbase,3); int fl=(int)sysarg(argbase,4);
+			char *hb;
+			if(sz<0){ e=EINVAL; break; }
+			hb=malloc(sizeof(long)+sz);
+			*(long*)hb=(int32_t)r32(mp);		/* mtype (guest 4-byte long) */
+			if(sz) guest_read(mp+4, hb+sizeof(long), sz);
+			if(msgsnd(qid,hb,sz,fl)<0)e=errno; else rv=0;
+			free(hb); break; }
+		if(id==2){		/* msgrcv(msqid, msgp, msgsz, msgtyp, msgflg) */
+			int qid=(int)sysarg(argbase,1); uint32_t mp=sysarg(argbase,2);
+			long sz=(int32_t)sysarg(argbase,3), typ=(int32_t)sysarg(argbase,4);
+			int fl=(int)sysarg(argbase,5); char *hb; long n;
+			if(sz<0){ e=EINVAL; break; }
+			hb=malloc(sizeof(long)+sz);
+			n=msgrcv(qid,hb,sz,typ,fl);
+			if(n<0){ e=errno; free(hb); break; }
+			w32(mp,(uint32_t)*(long*)hb);		/* mtype back into guest */
+			if(n) guest_write(mp+4, hb+sizeof(long), n);
+			rv=n; free(hb); break; }
+		if(id==1){		/* msgctl(msqid, cmd, buf) */
+			int qid=(int)sysarg(argbase,1), cmd=(int)sysarg(argbase,2);
+			uint32_t bp=sysarg(argbase,3); struct msqid_ds m;
+			if(cmd==2){				/* IPC_STAT */
+				if(msgctl(qid,IPC_STAT,&m)<0){ e=errno; break; }
+				if(bp) msqid_h2g(bp,&m); rv=0; break; }
+			if(cmd==1){				/* IPC_SET */
+				if(msgctl(qid,IPC_STAT,&m)<0){ e=errno; break; }	/* seed */
+				if(bp) msqid_g2h(bp,&m);
+				if(msgctl(qid,IPC_SET,&m)<0){ e=errno; break; } rv=0; break; }
+			if(cmd==0){				/* IPC_RMID */
+				if(msgctl(qid,IPC_RMID,0)<0)e=errno; else rv=0; break; }
+			e=EINVAL; break; }
+		e=EINVAL; break; }
+	case 53: {	/* semsys(id, ...) : calls[] = {semctl, semget, semop} */
+		int id;
+		if(!Ksvr2){ e=EINVAL; break; }
+		id=(int)sysarg(argbase,0);
+		if(id==1){		/* semget(key, nsems, semflg) */
+			rv=semget((key_t)sysarg(argbase,1),(int)sysarg(argbase,2),(int)sysarg(argbase,3));
+			if(rv<0)e=errno; break; }
+		if(id==2){		/* semop(semid, sops, nsops) */
+			int sid=(int)sysarg(argbase,1); uint32_t sp=sysarg(argbase,2);
+			unsigned n=sysarg(argbase,3), i; struct sembuf *hb;
+			if(n==0){ rv=0; break; }
+			hb=malloc(n*sizeof *hb);		/* guest sembuf = 6 bytes each */
+			for(i=0;i<n;i++){ hb[i].sem_num=r16(sp+i*6+0);
+				hb[i].sem_op =(int16_t)r16(sp+i*6+2);
+				hb[i].sem_flg=(int16_t)r16(sp+i*6+4); }
+			if(semop(sid,hb,n)<0)e=errno; else rv=0;
+			free(hb); break; }
+		if(id==0){		/* semctl(semid, semnum, cmd, arg) */
+			int sid=(int)sysarg(argbase,1), num=(int)sysarg(argbase,2);
+			int cmd=(int)sysarg(argbase,3); uint32_t arg=sysarg(argbase,4);
+			int hc=semcmd_g2h(cmd); union semun_h su; struct semid_ds sd;
+			su.val=0;
+			if(hc<0){ e=EINVAL; break; }
+			if(cmd==2){				/* IPC_STAT */
+				su.buf=&sd; if(semctl(sid,0,IPC_STAT,su)<0){ e=errno; break; }
+				if(arg) semid_h2g(arg,&sd); rv=0; break; }
+			if(cmd==1){				/* IPC_SET */
+				su.buf=&sd; if(semctl(sid,0,IPC_STAT,su)<0){ e=errno; break; }
+				if(arg){ ipcperm_g2h(arg+0,&sd.sem_perm); }
+				if(semctl(sid,0,IPC_SET,su)<0){ e=errno; break; } rv=0; break; }
+			if(cmd==0){				/* IPC_RMID */
+				if(semctl(sid,0,IPC_RMID,su)<0)e=errno; else rv=0; break; }
+			if(cmd==8){				/* SETVAL: arg = int value */
+				su.val=(int)arg; if(semctl(sid,num,SETVAL,su)<0)e=errno; else rv=0; break; }
+			if(cmd==6||cmd==9){			/* GETALL / SETALL: arg -> ushort[nsems] */
+				unsigned short *arr; int ns,k;
+				su.buf=&sd; if(semctl(sid,0,IPC_STAT,su)<0){ e=errno; break; }
+				ns=(int)sd.sem_nsems; arr=malloc((ns?ns:1)*sizeof(short));
+				if(cmd==9){ for(k=0;k<ns;k++) arr[k]=r16(arg+k*2); }
+				su.array=arr;
+				if(semctl(sid,0,hc,su)<0){ e=errno; free(arr); break; }
+				if(cmd==6){ for(k=0;k<ns;k++) w16(arg+k*2,arr[k]); }
+				free(arr); rv=0; break; }
+			{ int r=semctl(sid,num,hc,su);		/* GETVAL/GETPID/GETNCNT/GETZCNT */
+			  if(r<0)e=errno; else rv=r; } break; }
+		e=EINVAL; break; }
 	/* ---- BSD sockets (opt-in via APSIM_NET; AF_UNIX + AF_INET) ---- */
 	case 97:	/* socket(domain, type, protocol) */
 		if(!Gnet){ e=EAFNOSUPPORT; break; }
@@ -1334,6 +1526,228 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 88:	/* sethostname -- accepted (no-op) */ rv=0; break;
 	case 142:	/* gethostid -> 0 */ rv=0; break;
 	case 143:	/* sethostid -- accepted */ rv=0; break;
+	/* ---- NetBSD/vax (ELF) personality: numbers that diverge from BSD ---- */
+	case 197: {	/* mmap(addr,len,prot,flags,fd,pad,off_t pos) -- NetBSD 6-arg+pad */
+		uint32_t addr=sysarg(argbase,0), len=sysarg(argbase,1);
+		int flags=(int)sysarg(argbase,3), fd=(int)sysarg(argbase,4);
+		uint32_t alog=((uint32_t)flags>>24)&0xff;	/* NetBSD MAP_ALIGNED(n): align to 1<<n.
+					 * jemalloc requires chunk-aligned chunks and computes
+					 * every pointer->metadata lookup by masking with the
+					 * chunk alignment -- ignoring this corrupts the heap. */
+		if(!Knetbsd){ e=EINVAL; break; }
+		len=(len+PGMASK)&~PGMASK;
+		if(alog){
+			uint32_t align;
+			if(alog<PGBITS) alog=PGBITS;
+			if(alog>28){ e=ENOMEM; break; }	/* >256MB alignment: refuse */
+			align=1u<<alog;
+			NB_mmap_next=(NB_mmap_next+align-1)&~(align-1);
+			if(Dbg) fprintf(stderr,"{mmap MAP_ALIGNED(%u) -> 0x%08x}\n",alog,NB_mmap_next);
+		}
+		if(flags&0x10) rv=addr;				/* MAP_FIXED: honor request */
+		else if(flags&0x1000){ rv=NB_mmap_next; NB_mmap_next+=len; }  /* MAP_ANON */
+		else if(fd>=0){					/* file-backed: read it in */
+			uint32_t base=NB_mmap_next, i; off_t pos;
+			unsigned char *tmp; long got;
+			NB_mmap_next+=len;
+			pos=(off_t)sysarg(argbase,6) | ((off_t)sysarg(argbase,7)<<32);
+			tmp=malloc(len); got=pread(fd,tmp,len,pos);
+			for(i=0;got>0 && i<(uint32_t)got;i++) wb(base+i,tmp[i]);
+			free(tmp); rv=base;
+		} else e=EINVAL;
+		break; }
+	case 73:	/* munmap -- accept (sparse VA is not reclaimed) */
+		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
+	case 74:	/* mprotect -- accept (no per-page protection emulated) */
+		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
+	case 75:	/* madvise -- accept */
+		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
+	case 273:	/* minherit -- accept */
+		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
+	case 202: {	/* __sysctl(name,namelen,old,oldlenp,new,newlen) */
+		uint32_t namep=sysarg(argbase,0), nlen=sysarg(argbase,1);
+		uint32_t oldp=sysarg(argbase,2), oldlenp=sysarg(argbase,3);
+		uint32_t top,sub,want,i; static uint32_t sctl_seed=0x2545f491u;
+		if(!Knetbsd){ e=EINVAL; break; }
+		top = nlen>=1 ? r32(namep)   : 0;
+		sub = nlen>=2 ? r32(namep+4) : 0;
+		want = oldlenp ? r32(oldlenp) : 0;
+		if(top==1 && sub==81){		/* CTL_KERN.KERN_ARND -> random bytes (stack guard) */
+			for(i=0;oldp && i<want;i++){ sctl_seed=sctl_seed*1103515245u+12345u; wb(oldp+i,(sctl_seed>>16)&0xff); }
+			if(oldlenp) w32(oldlenp,want); rv=0; break; }
+		if(top==6 && sub==7){		/* CTL_HW.HW_PAGESIZE */
+			if(oldp && want>=4) w32(oldp,PGSZ); if(oldlenp) w32(oldlenp,4); rv=0; break; }
+		if(oldlenp) w32(oldlenp,0); rv=0; break; }	/* unknown: empty result, succeed */
+	case 305:	/* issetugid -> 0 (not set-id) */
+		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
+	case 311:	/* _lwp_self -> 1 */
+		if(!Knetbsd){ e=EINVAL; break; } rv=1; break;
+	case 316:	/* _lwp_getprivate -> stored TCB pointer */
+		if(!Knetbsd){ e=EINVAL; break; } rv=NB_lwp_private; break;
+	case 317:	/* _lwp_setprivate(ptr) -- store TLS/TCB pointer */
+		if(!Knetbsd){ e=EINVAL; break; } NB_lwp_private=sysarg(argbase,0); rv=0; break;
+	case 418: {	/* __gettimeofday50(tv, tz) -- 64-bit time_t */
+		uint32_t tvp=sysarg(argbase,0); struct timeval tv;
+		if(!Knetbsd){ e=EINVAL; break; }
+		gettimeofday(&tv,0);
+		if(tvp){ w32(tvp+0,(uint32_t)tv.tv_sec); w32(tvp+4,(uint32_t)((uint64_t)tv.tv_sec>>32)); w32(tvp+8,tv.tv_usec); }
+		rv=0; break; }
+	case 427: {	/* __clock_gettime50(clk, ts) -- 64-bit time_t */
+		int clk=(int)sysarg(argbase,0); uint32_t tsp=sysarg(argbase,1); struct timespec ts;
+		if(!Knetbsd){ e=EINVAL; break; }
+		clock_gettime(clk==3?CLOCK_MONOTONIC:CLOCK_REALTIME,&ts);
+		if(tsp){ w32(tsp+0,(uint32_t)ts.tv_sec); w32(tsp+4,(uint32_t)((uint64_t)ts.tv_sec>>32)); w32(tsp+8,ts.tv_nsec); }
+		rv=0; break; }
+	case 439: {	/* __stat50(path, buf) */
+		struct stat st; if(!Knetbsd){ e=EINVAL; break; }
+		if(stat(hostpath(sysarg(argbase,0)),&st)<0) e=errno; else put_guest_stat_nb(sysarg(argbase,1),&st); break; }
+	case 440: {	/* __fstat50(fd, buf) */
+		struct stat st; if(!Knetbsd){ e=EINVAL; break; }
+		if(fstat(sysarg(argbase,0),&st)<0) e=errno; else put_guest_stat_nb(sysarg(argbase,1),&st); break; }
+	case 441: {	/* __lstat50(path, buf) */
+		struct stat st; if(!Knetbsd){ e=EINVAL; break; }
+		if(lstat(hostpath(sysarg(argbase,0)),&st)<0) e=errno; else put_guest_stat_nb(sysarg(argbase,1),&st); break; }
+	case 390: {	/* __getdents30(fd, buf, count) -- modern NetBSD dirent:
+			 * d_fileno u64 @0, d_reclen u16 @8, d_namlen u16 @10,
+			 * d_type u8 @12, name @13; reclen = (13+len+1+7)&~7 */
+		int fd=(int)sysarg(argbase,0); uint32_t gbuf=sysarg(argbase,1), cnt=sysarg(argbase,2);
+		char hb[4096]; long n, off; uint32_t out=0; long long resume=-1;
+		off_t before;
+		if(!Knetbsd){ e=EINVAL; break; }
+		before=lseek(fd,0,SEEK_CUR);
+		n=syscall(SYS_getdents64, fd, hb, sizeof hb);
+		if(n<0){ e=errno; break; }
+		for(off=0; off<n; ){
+			uint64_t ino; int64_t doff; uint16_t hrl; unsigned char typ; char *nm;
+			uint32_t nl, rl, z;
+			memcpy(&ino,hb+off,8); memcpy(&doff,hb+off+8,8);
+			memcpy(&hrl,hb+off+16,2); typ=hb[off+18]; nm=hb+off+19;
+			nl=strlen(nm); rl=(13u+nl+1+7u)&~7u;
+			if(out+rl>cnt){		/* push unconsumed entries back to the kernel */
+				lseek(fd, resume>=0?(off_t)resume:before, SEEK_SET);
+				if(out==0) e=EINVAL;
+				break; }
+			w32(gbuf+out+0,(uint32_t)ino); w32(gbuf+out+4,(uint32_t)(ino>>32));
+			w16(gbuf+out+8,(uint16_t)rl); w16(gbuf+out+10,(uint16_t)nl);
+			wb(gbuf+out+12,typ);
+			guest_write(gbuf+out+13, nm, nl+1);
+			for(z=out+13+nl+1; z<out+rl; z++) wb(gbuf+z,0);
+			out+=rl; resume=doff; off+=hrl;
+		}
+		rv=out; break; }
+	case 449: {	/* __wait450(pid, status, options, rusage) */
+		int pid, opts, st; uint32_t stp, rup; pid_t r;
+		if(!Knetbsd){ e=EINVAL; break; }
+		pid=(int)sysarg(argbase,0); stp=sysarg(argbase,1);
+		opts=(int)sysarg(argbase,2)&(WNOHANG|WUNTRACED); rup=sysarg(argbase,3);
+		r=waitpid(pid,&st,opts);
+		if(r<0){ e=errno; break; }
+		if(stp) w32(stp, r? wait_status_42(st):0);
+		if(rup){ char z[80]; memset(z,0,sizeof z); guest_write(rup,z,sizeof z); }  /* rusage50: 2 tv + 14 longs */
+		rv=r; break; }
+	case 293: {	/* __sigprocmask14(how, set, oset) -- sigset_t = 4 words, we use word 0 */
+		int how; uint32_t us, uo, old=Gsigmask;
+		if(!Knetbsd){ e=EINVAL; break; }
+		how=(int)sysarg(argbase,0); us=sysarg(argbase,1); uo=sysarg(argbase,2);
+		if(uo){ w32(uo,old); w32(uo+4,0); w32(uo+8,0); w32(uo+12,0); }
+		if(us){ uint32_t m=r32(us);
+			if(how==1) Gsigmask|=m;			/* SIG_BLOCK */
+			else if(how==2) Gsigmask&=~m;		/* SIG_UNBLOCK */
+			else if(how==3) Gsigmask=m;		/* SIG_SETMASK */
+			else { e=EINVAL; break; }
+			Gsigmask &= ~(sigbit(9)|sigbit(17)); }	/* KILL/STOP unblockable */
+		rv=0; break; }
+	case 294: {	/* __sigsuspend14(set) -- like sigpause with the new sigset */
+		uint32_t sp=sysarg(argbase,0), old=Gsigmask;
+		if(!Knetbsd){ e=EINVAL; break; }
+		Gsigmask = sp? r32(sp):0;
+		pause(); Gsigmask=old; SigRaised=1; e=EINTR; break; }
+	case 340: {	/* __sigaction_sigtramp(sig, nsa, osa, tramp, vers)
+			 * struct sigaction: handler@0, sigset_t mask@4 (16 bytes), flags@20.
+			 * Handlers are delivered via apsim's own frame (not the guest
+			 * trampoline), which suffices for handler/IGN/DFL semantics. */
+		int s; uint32_t nsa, osa;
+		if(!Knetbsd){ e=EINVAL; break; }
+		s=(int)sysarg(argbase,0); nsa=sysarg(argbase,1); osa=sysarg(argbase,2);
+		if(s<1||s>31){ e=EINVAL; break; }
+		if(osa){ w32(osa+0,Gsig[s]); w32(osa+4,Gsig_mask[s]);
+			 w32(osa+8,0); w32(osa+12,0); w32(osa+16,0); w32(osa+20,0); }
+		if(nsa){ Gsig[s]=r32(nsa+0); Gsig_mask[s]=r32(nsa+4); Gsig_reliable[s]=1; }
+		rv=0; break; }
+	case 453: {	/* pipe2(fildes[2], flags) -- NetBSD O_NONBLOCK=4, O_CLOEXEC=0x400000 */
+		int hf=0, fds[2]; uint32_t gp, gfl;
+		if(!Knetbsd){ e=EINVAL; break; }
+		gp=sysarg(argbase,0); gfl=sysarg(argbase,1);
+		if(gfl&4) hf|=O_NONBLOCK;
+		if(gfl&0x400000) hf|=O_CLOEXEC;
+		if(pipe2(fds,hf)<0){ e=errno; break; }
+		w32(gp,fds[0]); w32(gp+4,fds[1]); rv=0; break; }
+	case 209: {	/* poll(fds, nfds, timeout) -- struct pollfd and event bits match */
+		uint32_t gp=sysarg(argbase,0), nf=sysarg(argbase,1), i;
+		int tmo=(int)(int32_t)sysarg(argbase,2); struct pollfd *pf;
+		if(!Knetbsd){ e=EINVAL; break; }
+		if(nf>256){ e=EINVAL; break; }
+		pf=malloc(nf*sizeof *pf);
+		for(i=0;i<nf;i++){ pf[i].fd=(int32_t)r32(gp+i*8); pf[i].events=r16(gp+i*8+4); pf[i].revents=0; }
+		rv=poll(pf,nf,tmo);
+		if(rv<0) e=errno;
+		else for(i=0;i<nf;i++) w16(gp+i*8+6, pf[i].revents);
+		free(pf); break; }
+	case 25:	/* geteuid [NetBSD] */
+		if(!Knetbsd){ e=EINVAL; break; } rv=Guid; break;
+	case 181:	/* setgid  -- accept (single-user sandbox) */
+	case 182:	/* setegid -- accept */
+	case 183:	/* seteuid -- accept */
+		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
+	case 194: {	/* getrlimit(res, rlp) -- NetBSD rlim_t is 64-bit: 2 x u64 */
+		uint32_t rlp=sysarg(argbase,1);
+		if(!Knetbsd){ e=EINVAL; break; }
+		if(rlp){ w32(rlp+0,0xffffffff); w32(rlp+4,0x7fffffff);	/* cur = RLIM_INFINITY */
+			 w32(rlp+8,0xffffffff); w32(rlp+12,0x7fffffff); }	/* max */
+		rv=0; break; }
+	case 195:	/* setrlimit -- accept */
+		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
+	case 485: {	/* __fstatvfs190(fd, buf, flags) -- opendir() gates on this
+			 * (MNT_UNION / NFS detection); a plain-ffs answer suffices.
+			 * struct statvfs90: flag@0 bsize@4 frsize@8 iosize@12,
+			 * 8 x u64 counts@16, 4 x u64 rw-stats@80, fsidx@112, fsid@120,
+			 * namemax@124, owner@128, spare@132, fstypename@148[32],
+			 * mntonname@180[90], mntfromname@270[90] = 360 bytes */
+		uint32_t bp=sysarg(argbase,1); char z[360];
+		if(!Knetbsd){ e=EINVAL; break; }
+		memset(z,0,sizeof z);
+		z[4]=0x00; z[5]=0x02;			/* f_bsize = 512 */
+		z[8]=0x00; z[9]=0x02;			/* f_frsize = 512 */
+		z[12]=0x00; z[13]=0x20;			/* f_iosize = 8192 */
+		z[124]=255;				/* f_namemax */
+		memcpy(z+148,"ffs",3);			/* f_fstypename */
+		z[180]='/';				/* f_mntonname */
+		if(bp) guest_write(bp,z,sizeof z);
+		rv=0; break; }
+	case 199: {	/* lseek(fd, pad, off_t offset, whence) -- NetBSD 64-bit off_t;
+			 * returns the new offset in r0(lo)/r1(hi) */
+		int fd, wh; int64_t off; off_t r;
+		if(!Knetbsd){ e=EINVAL; break; }
+		fd=(int)sysarg(argbase,0);
+		off=(int64_t)(((uint64_t)sysarg(argbase,3)<<32)|sysarg(argbase,2));
+		wh=(int)sysarg(argbase,4);
+		r=lseek(fd,(off_t)off,wh);
+		if(r<0){ e=errno; break; }
+		rv=(uint32_t)r; rv2=(uint32_t)((uint64_t)r>>32); break; }
+	case 394:	/* __socket30(domain, type, protocol) */
+		if(!Knetbsd){ e=EINVAL; break; }
+		if(!Gnet){ e=EAFNOSUPPORT; break; }
+		rv=socket(sysarg(argbase,0),sysarg(argbase,1),sysarg(argbase,2)); if(rv<0)e=errno; break;
+	case 296: {	/* __getcwd(buf, len) */
+		char hc[1024]; uint32_t gb, gl, l;
+		if(!Knetbsd){ e=EINVAL; break; }
+		gb=sysarg(argbase,0); gl=sysarg(argbase,1);
+		if(!getcwd(hc,sizeof hc)){ e=errno; break; }
+		if(Root && strncmp(hc,Root,strlen(Root))==0){	/* present the guest view */
+			char *p=hc+strlen(Root);
+			memmove(hc, *p?p:"/", strlen(*p?p:"/")+1); }
+		l=strlen(hc)+1; if(l>gl){ e=ERANGE; break; }
+		guest_write(gb,hc,l); rv=0; break; }
 	default:
 		fprintf(stderr, "apsim: syscall %u unimplemented -> EINVAL (pc=0x%08x)\n", code, R[PC]);
 		e=EINVAL; break;		/* real kernel fails unused/unknown numbers */
@@ -1910,6 +2324,77 @@ static int text_uses_42_syscall(const unsigned char *b, uint32_t n)
 	return 0;
 }
 
+/* ---- ELF32-VAX loader (NetBSD/vax) ------------------------------------- *
+ * NetBSD/vax userland is statically-linked ELF32 (EM_VAX): the same VAX ISA
+ * and the same `chmk`/carry syscall ABI as the a.out lineage -- only the
+ * container, the syscall numbers, and the struct layouts differ.  Map each
+ * PT_LOAD at its p_vaddr (guest pages are calloc'd, so the bss tail past
+ * p_filesz reads back as zero for free) and start at e_entry, which already
+ * points at real code -- there is no a.out entry-mask word to skip. */
+static int Knetbsd;			/* NetBSD ELF personality (set when an ELF loads) */
+/* ELF facts stashed for the NetBSD process-start stack (auxv) */
+static uint32_t NB_phdr_va, NB_phent, NB_phnum, NB_entry;
+static uint32_t NB_mmap_next=0x40000000;	/* bump allocator for anonymous mmap */
+static uint32_t NB_lwp_private;			/* _lwp_setprivate TCB pointer (TLS) */
+
+static uint32_t rd32le(const unsigned char *p){ return p[0]|p[1]<<8|p[2]<<16|(uint32_t)p[3]<<24; }
+static uint32_t rd16le(const unsigned char *p){ return p[0]|p[1]<<8; }
+
+static uint32_t load_elf(const char *path)
+{
+	FILE *f=fopen(path,"rb");
+	unsigned char eh[52], ph[32];
+	uint32_t entry, phoff, phnum, phentsize, i, top=0;
+	if(!f) die("%s: cannot open", path);
+	if(fread(eh,1,52,f)!=52) die("%s: short ELF header", path);
+	if(eh[4]!=1 || eh[5]!=1) die("%s: not ELF32 little-endian", path);
+	if(rd16le(eh+18)!=75) die("%s: not EM_VAX (e_machine=%u)", path, rd16le(eh+18));
+	entry     = rd32le(eh+24);
+	phoff     = rd32le(eh+28);
+	phentsize = rd16le(eh+42);
+	phnum     = rd16le(eh+44);
+	NB_entry = entry; NB_phent = phentsize; NB_phnum = phnum; NB_phdr_va = 0;
+	for(i=0;i<phnum;i++){
+		uint32_t ptype, poff, pvaddr, pfilesz, pmemsz;
+		fseek(f, phoff+i*phentsize, SEEK_SET);
+		if(fread(ph,1,32,f)!=32) die("%s: short program header", path);
+		ptype = rd32le(ph+0);
+		if(ptype!=1) continue;			/* PT_LOAD only */
+		poff    = rd32le(ph+4);
+		pvaddr  = rd32le(ph+8);
+		pfilesz = rd32le(ph+16);
+		pmemsz  = rd32le(ph+20);
+		if(pfilesz){
+			unsigned char *seg=malloc(pfilesz);
+			fseek(f, poff, SEEK_SET);
+			if(fread(seg,1,pfilesz,f)!=pfilesz) die("%s: short PT_LOAD read", path);
+			guest_write(pvaddr, seg, pfilesz);
+			free(seg);
+		}
+		if(poff<=phoff && phoff<poff+pfilesz)	/* segment holding the phdrs */
+			NB_phdr_va = pvaddr + (phoff - poff);
+		if(pvaddr+pmemsz>top) top=pvaddr+pmemsz;	/* bss reads as 0 (calloc'd pages) */
+	}
+	fclose(f);
+	Brk = (top + PGMASK) & ~PGMASK;
+	Knetbsd=1; KernAuto=0;				/* ELF VAX == NetBSD personality */
+	if(Dbg||Trace) fprintf(stderr,"apsim: loaded ELF32-VAX, entry=0x%08x brk=0x%08x\n", entry, Brk);
+	return entry;
+}
+
+/* Dispatch on the file's magic: ELF -> load_elf (entry is real code); a.out ->
+ * load_aout (+2 to skip the entry mask word).  Returns the ready-to-run PC. */
+static uint32_t load_image(const char *path)
+{
+	FILE *f=fopen(path,"rb"); unsigned char m[4];
+	if(!f) die("%s: cannot open", path);
+	if(fread(m,1,4,f)!=4){ fclose(f); die("%s: short header", path); }
+	fclose(f);
+	if(m[0]==0x7f && m[1]=='E' && m[2]=='L' && m[3]=='F') return load_elf(path);
+	Knetbsd=0;
+	return load_aout(path) + 2;
+}
+
 static uint32_t load_aout(const char *path)
 {
 	FILE *f=fopen(path,"rb");
@@ -1991,6 +2476,68 @@ static uint32_t setup_stack(int argc, char **argv, char **envp)
 	return sp;
 }
 
+/* ---- NetBSD/vax process start ----------------------------------------- *
+ * NetBSD's crt0 __start enters with r9 = &ps_strings, r7 = cleanup(0).  Its
+ * ___start reads argc/argv/environ out of the ps_strings struct, then finds
+ * the ELF auxv at ps_argvstr[argc+envc+2] -- i.e. a contiguous SVR4 stack:
+ *   argc, argv[], NULL, envp[], NULL, {AT_type,AT_val}..., AT_NULL
+ * We lay that down, put a struct ps_strings at PS_STRINGS (USRSTACK-16)
+ * pointing into it, and return SP (= &argc); the caller sets r9/r7. */
+#define NB_AT_NULL 0
+#define NB_AT_PHDR 3
+#define NB_AT_PHENT 4
+#define NB_AT_PHNUM 5
+#define NB_AT_PAGESZ 6
+#define NB_AT_BASE 7
+#define NB_AT_FLAGS 8
+#define NB_AT_ENTRY 9
+#define NB_AT_STACKBASE 13
+#define NB_AT_EUID 2000
+#define NB_AT_RUID 2001
+#define NB_AT_EGID 2002
+#define NB_AT_RGID 2003
+static uint32_t NB_ps_strings;		/* r9 for the started image */
+
+static uint32_t setup_stack_nb(int argc, char **argv, char **envp)
+{
+	uint32_t aux[32]; unsigned na=0;
+	uint32_t nc=0, ps, strbase, arr, p, strp, argv_arr, env_arr, words;
+	int envc=0, i;
+	for(i=0;i<argc;i++) nc += strlen(argv[i])+1;
+	for(i=0;envp && envp[i];i++){ nc += strlen(envp[i])+1; envc++; }
+	aux[na++]=NB_AT_PHDR;   aux[na++]=NB_phdr_va;
+	aux[na++]=NB_AT_PHENT;  aux[na++]=NB_phent;
+	aux[na++]=NB_AT_PHNUM;  aux[na++]=NB_phnum;
+	aux[na++]=NB_AT_PAGESZ; aux[na++]=PGSZ;
+	aux[na++]=NB_AT_BASE;   aux[na++]=0;
+	aux[na++]=NB_AT_FLAGS;  aux[na++]=0;
+	aux[na++]=NB_AT_ENTRY;  aux[na++]=NB_entry;
+	aux[na++]=NB_AT_STACKBASE; aux[na++]=USRSTACK;
+	aux[na++]=NB_AT_EUID;   aux[na++]=Guid;
+	aux[na++]=NB_AT_RUID;   aux[na++]=Guid;
+	aux[na++]=NB_AT_EGID;   aux[na++]=Ggid;
+	aux[na++]=NB_AT_RGID;   aux[na++]=Ggid;
+	aux[na++]=NB_AT_NULL;   aux[na++]=0;
+	ps = USRSTACK - 16;			/* struct ps_strings */
+	strbase = (ps - nc) & ~3u;		/* string area just below it */
+	words = 1 + argc + 1 + envc + 1 + na;	/* argc, argv, 0, envp, 0, aux pairs */
+	arr = (strbase - words*4) & ~7u;
+	p = arr; strp = strbase;
+	w32(p, argc); p+=4;
+	argv_arr = p;
+	for(i=0;i<argc;i++){ w32(p, strp); p+=4;
+		guest_write(strp, argv[i], strlen(argv[i])+1); strp += strlen(argv[i])+1; }
+	w32(p,0); p+=4;
+	env_arr = p;
+	for(i=0;envp && envp[i];i++){ w32(p, strp); p+=4;
+		guest_write(strp, envp[i], strlen(envp[i])+1); strp += strlen(envp[i])+1; }
+	w32(p,0); p+=4;
+	for(i=0;i<(int)na;i++){ w32(p, aux[i]); p+=4; }
+	w32(ps+0, argv_arr); w32(ps+4, argc); w32(ps+8, env_arr); w32(ps+12, envc);
+	NB_ps_strings = ps;
+	return arr;
+}
+
 int main(int argc, char **argv)
 {
 	uint32_t entry, sp;
@@ -2018,6 +2565,7 @@ int main(int argc, char **argv)
 	  if(u) Guid=atoi(u); if(g) Ggid=atoi(g); }
 	{ char *k=getenv("APSIM_KERNEL");	/* emulated-kernel era -> ABI defaults */
 	  if(!k || strstr(k,"auto")) KernAuto=1;	/* default: auto-detect per image */
+	  else if(strstr(k,"svr2")||strstr(k,"sysv")||strstr(k,"system v")||strstr(k,"s5")) { Ksys3=1; Ksvr2=1; }	/* System V R2 = sys3 core + SysV IPC */
 	  else if(strstr(k,"sys3")||strstr(k,"iii")||strstr(k,"s3")) Ksys3=1;	/* System III */
 	  else if(strstr(k,"4.3")||strstr(k,"43")) Kern=43;
 	  else if(strstr(k,"4.2")||strstr(k,"42")) Kern=42;
@@ -2031,7 +2579,7 @@ int main(int argc, char **argv)
 	Progname = argv[ai];
 	initoptab();
 
-	entry = load_aout(argv[ai]);
+	entry = load_image(argv[ai]);
 
 	/* guest environment */
 	penv = getenv("APSIM_ENV");
@@ -2046,9 +2594,11 @@ int main(int argc, char **argv)
 	}
 	defenv[ne]=0; genv=defenv;
 
-	sp = setup_stack(argc-ai, argv+ai, genv);
+	sp = Knetbsd ? setup_stack_nb(argc-ai, argv+ai, genv)
+		     : setup_stack(argc-ai, argv+ai, genv);
 	R[SP]=sp; R[FP]=sp; R[AP]=sp;
-	R[PC]=entry+2;			/* skip the 2-byte entry mask */
+	R[PC]=entry;			/* load_image already applied the a.out entry-mask skip */
+	if(Knetbsd){ R[9]=NB_ps_strings; R[7]=0; }	/* NetBSD crt0: r9=ps_strings, r7=cleanup */
 	(void)i;
 	exec();
 	return 0;

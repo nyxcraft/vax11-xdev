@@ -68,8 +68,8 @@ static void exec(void)
 		na = od->nargs;
 
 		if(Trace){
-			fprintf(stderr,"%08x: %-8s r0=%08x r1=%08x sp=%08x fp=%08x ap=%08x\n",
-				opc_pc, od->name, R[0],R[1],R[SP],R[FP],R[AP]);
+			fprintf(stderr,"%08x: %-8s %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x sp=%08x\n",
+				opc_pc, od->name, R[0],R[1],R[2],R[3],R[4],R[5],R[6],R[7],R[8],R[9],R[10],R[11],R[SP]);
 		}
 		if(g_watch) g_pc = opc_pc;	/* for the APSIM_WATCH write watchpoint */
 		/* decode all operands per the table signature */
@@ -94,12 +94,20 @@ static void exec(void)
 				 * already points past the bpt, so resume there. */
 			if(raise_fault(5)) break;			/* -> SIGTRAP */
 			die("breakpoint trap (SIGTRAP), no handler, at pc=0x%08x", opc_pc);
+		case 0x02: {	/* rei -- return from exception/interrupt.  LEGAL in user
+			 * mode: pops new PC and PSL from the stack (the CPU checks the
+			 * new PSL cannot raise privilege).  NetBSD/vax libc uses it in
+			 * its context-restore paths, so model the user-visible effect:
+			 * take the PC and the condition codes from the popped PSL. */
+			uint32_t npc=r32(R[SP]), npsl=r32(R[SP]+4);
+			R[SP]+=8; R[PC]=npc;
+			CC_C=npsl&1; CC_V=(npsl>>1)&1; CC_Z=(npsl>>2)&1; CC_N=(npsl>>3)&1;
+			break; }
 		/* Privileged / system-context instructions.  In the user mode apsim
 		 * models these take a fault (reserved-to-privileged, or they need
 		 * PSL/PCB/SCB/MMU state a user-mode simulator does not maintain) and
 		 * never appear in a user program.  Recognized here only so the
 		 * diagnostic names the instruction rather than "unimplemented opcode". */
-		case 0x02:	/* rei    -- return from exception/interrupt */
 		case 0x06:	/* ldpctx -- load process context (PCB) */
 		case 0x07:	/* svpctx -- save process context (PCB) */
 		case 0x0c:	/* prober -- probe read accessibility */
