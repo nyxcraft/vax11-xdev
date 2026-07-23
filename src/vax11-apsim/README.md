@@ -269,7 +269,7 @@ gated: `times` for the old ABI), `setgid`/`setegid`/`seteuid`(181-183),
 user mode** (pops PC+PSL; NetBSD libc uses it in context-restore paths) -- it
 had been misclassified as privileged.
 
-**Working now** (all in `tests/netbsd/rescue.sh`, 30 checks): `sh` and `ksh`
+**Working now** (all in `tests/netbsd/rescue.sh`, 31 checks): `sh` and `ksh`
 with pipelines (fork+pipe+execve+wait), globs, and `$((...))` arithmetic;
 `ls`/`ls -la`/`ls -l` (full fts + getdents; **owner/group names** resolved from
 a real NetBSD `pwd.db` via `pread`+`pathconf` when a root is supplied, numeric
@@ -427,9 +427,23 @@ now shows the shell, background jobs and itself, with tty names resolved
 (the `/dev` passthrough lets devname scan real host ptys), states, and
 the `+` foreground flag.  `KERN_BOOTTIME` comes from `/proc/uptime`.
 
-Remaining known gap: kqueue and the cross-process items (ptrace,
-shmat-as-MAP_SHARED) stay unimplemented until something needs them;
-siginfo bodies carry `si_signo` only.
+**kqueue/kevent -- `tail -f` follows live.**  A kqueue is a placeholder
+host fd (so guest fd numbering and close() behave) with the registered
+filters in a side table; `kevent` applies the changelist and then polls:
+`EVFILT_READ`/`WRITE` via host `poll()`, `EVFILT_VNODE` by watching
+`fstat` deltas (size growth = `NOTE_EXTEND|WRITE`, vanished link =
+`NOTE_DELETE`), `EVFILT_TIMER` by interval, on a 100ms tick.  `kqueue`,
+`kqueue1`, `__kevent50` and `__kevent100` all serve the 28-byte VAX
+`struct kevent`.  Chasing a 1-in-20 flake in the cross-process trap test
+also uncovered a real delivery bug: `deliver_signals` cleared `SigRaised`
+and delivered only the FIRST pending signal, orphaning any second signal
+that had arrived together with it (a subshell's SIGCHLD racing a `kill`)
+until some later signal re-raised the flag -- possibly never.  The gate
+now stays hot while anything is pending.
+
+Remaining known gap: the cross-process items (ptrace, shmat-as-MAP_SHARED)
+stay unimplemented until something needs them; siginfo bodies carry
+`si_signo` only.
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an

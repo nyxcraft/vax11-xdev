@@ -603,13 +603,18 @@ static void deliver_one(int s)
 /* Deliver at most one pending, unblocked signal between instructions. */
 static void deliver_signals(void)
 {
-	int s;
+	int s, k;
 	SigRaised = 0;
 	for(s=1;s<32;s++){
 		if(!Pending[s]) continue;
 		if(Gsigmask & sigbit(s)) continue;	/* blocked: leave pending */
 		Pending[s]=0;
 		deliver_one(s);				/* control now in the handler */
+		/* keep the gate hot while ANYTHING is still pending: two signals
+		 * arriving together (the subshell's SIGCHLD racing a kill) used
+		 * to orphan the second -- delivered only when some LATER signal
+		 * re-raised the flag, i.e. possibly never */
+		for(k=1;k<32;k++) if(Pending[k]){ SigRaised=1; break; }
 		return;
 	}
 }
@@ -1305,6 +1310,31 @@ static int semcmd_g2h(int c){
 	case 9: return SETALL;   default: return -1; }
 }
 
+/* ---- kqueue/kevent (tail -f and friends) -------------------------------- *
+ * A kqueue is a placeholder host fd (dup of /dev/null) so guest fd numbering
+ * and close() behave; the registered filters live in a side table.  kevent()
+ * applies the changelist, then polls: EVFILT_READ/WRITE via host poll(),
+ * EVFILT_VNODE by watching fstat deltas (size growth = NOTE_EXTEND|WRITE,
+ * mtime = NOTE_WRITE, nlink 0 = NOTE_DELETE), EVFILT_TIMER by its interval.
+ * A 100ms re-check approximates event delivery well enough for the real
+ * consumers (tail -f sleeps in kevent and re-reads on NOTE_WRITE).
+ * struct kevent (NetBSD 10, VAX): ident@0 filter@4 flags@8 fflags@12
+ * data@16(i64) udata@24 = 28 bytes. */
+#define KQ_MAX 8
+#define KQEV_MAX 32
+struct kqev { int live; uint32_t ident, filter, flags, fflags, udata;
+	off_t vsize; time_t vmtime; nlink_t vnlink;	/* VNODE watch state */
+	int64_t tnext_ms, tival_ms; };			/* TIMER state */
+static struct kq { int fd; struct kqev ev[KQEV_MAX]; } Kq[KQ_MAX];
+static struct kq *kq_find(int fd){
+	int i;
+	if(fd<=0) return 0;		/* 0 marks a free slot, never a kqueue */
+	for(i=0;i<KQ_MAX;i++) if(Kq[i].fd==fd) return &Kq[i];
+	return 0; }
+static int64_t now_ms(void){
+	struct timespec ts; clock_gettime(CLOCK_MONOTONIC,&ts);
+	return (int64_t)ts.tv_sec*1000 + ts.tv_nsec/1000000; }
+
 /* ---- KERN_PROC2 (ps): the guest process table from host /proc ---------- *
  * With the real-fork model every guest process IS a host process, so the
  * guest's process table is exactly the set of live host processes running
@@ -1438,6 +1468,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		break; }
 	case 6:	/* close */
 		dir_close((int)sysarg(argbase,0));
+		{ struct kq *q=kq_find((int)sysarg(argbase,0)); if(q) q->fd=0; }
 		rv=close(sysarg(argbase,0)); if(rv<0)e=errno; break;
 	case 8: {	/* creat(path,mode) */
 		char *p=hostpath(sysarg(argbase,0));
@@ -2199,6 +2230,89 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 				if(oldp){ uint32_t n=want<l?want:l; guest_write(oldp,s,n); }
 				if(oldlenp) w32(oldlenp,l); rv=0; break; } }
 		if(oldlenp) w32(oldlenp,0); rv=0; break; }	/* unknown: empty result, succeed */
+	case 344: case 455: {	/* kqueue() / kqueue1(flags) */
+		int i;
+		if(!Knetbsd){ e=EINVAL; break; }
+		for(i=0;i<KQ_MAX && Kq[i].fd>0;i++);
+		if(i==KQ_MAX){ e=EMFILE; break; }
+		rv=open("/dev/null",O_RDONLY|(code==455 && (sysarg(argbase,0)&0x400000)?O_CLOEXEC:0));
+		if(rv<0){ e=errno; break; }
+		Kq[i].fd=(int)rv; memset(Kq[i].ev,0,sizeof Kq[i].ev);
+		break; }
+	case 435: case 501: {	/* __kevent50/__kevent100(kq, chg, nchg, evl, nev, ts) */
+		struct kq *q; uint32_t chg, nchg, evl, nev, tsp, i, nout=0;
+		int64_t deadline=-1;
+		if(!Knetbsd){ e=EINVAL; break; }
+		q=kq_find((int)sysarg(argbase,0));
+		if(!q){ e=EBADF; break; }
+		chg=sysarg(argbase,1); nchg=sysarg(argbase,2);
+		evl=sysarg(argbase,3); nev=sysarg(argbase,4); tsp=sysarg(argbase,5);
+		if(nchg>64||nev>64){ e=EINVAL; break; }
+		if(tsp) deadline = now_ms() + (int64_t)(int32_t)r32(tsp)*1000 + (int32_t)r32(tsp+8)/1000000;
+		for(i=0;i<nchg;i++){		/* apply the changelist */
+			uint32_t c=chg+i*28, id=r32(c), fil=r32(c+4), fl=r32(c+8);
+			int k, free_=-1, found=-1;
+			for(k=0;k<KQEV_MAX;k++){
+				if(q->ev[k].live && q->ev[k].ident==id && q->ev[k].filter==fil) found=k;
+				else if(!q->ev[k].live && free_<0) free_=k;
+			}
+			if(fl&0x0002){ if(found>=0) q->ev[found].live=0; continue; }	/* EV_DELETE */
+			if(!(fl&0x0001)) continue;					/* !EV_ADD */
+			k = found>=0?found:free_;
+			if(k<0) continue;
+			q->ev[k].live=1; q->ev[k].ident=id; q->ev[k].filter=fil;
+			q->ev[k].flags=fl; q->ev[k].fflags=r32(c+12); q->ev[k].udata=r32(c+24);
+			if(fil==3){ struct stat st;			/* VNODE: baseline */
+				if(fstat((int)id,&st)==0){ q->ev[k].vsize=st.st_size;
+					q->ev[k].vmtime=st.st_mtime; q->ev[k].vnlink=st.st_nlink; } }
+			if(fil==6){ int64_t iv=(int64_t)(int32_t)r32(c+16);	/* TIMER: ms */
+				q->ev[k].tival_ms=iv>0?iv:1; q->ev[k].tnext_ms=now_ms()+q->ev[k].tival_ms; }
+		}
+		for(;;){			/* poll loop until an event or the timeout */
+			int k;
+			for(k=0;k<KQEV_MAX && nout<nev;k++){
+				struct kqev *v=&q->ev[k];
+				uint32_t trig=0; int64_t data=0;
+				if(!v->live) continue;
+				if(v->filter==0||v->filter==1){		/* READ/WRITE */
+					struct pollfd pf; pf.fd=(int)v->ident;
+					pf.events = v->filter==0?POLLIN:POLLOUT; pf.revents=0;
+					if(poll(&pf,1,0)>0 && (pf.revents&(pf.events|POLLHUP))){
+						trig=1; if(v->filter==0){ int na=0;
+							if(ioctl(pf.fd,FIONREAD,&na)==0) data=na; } }
+				} else if(v->filter==3){		/* VNODE */
+					struct stat st;
+					if(fstat((int)v->ident,&st)<0 || st.st_nlink==0){
+						if(v->fflags&0x0001){ trig=0x0001; }	/* NOTE_DELETE */
+					} else {
+						uint32_t ff=0;
+						if(st.st_size>v->vsize && (v->fflags&(0x0002|0x0004))) ff|=0x0002|0x0004;
+						else if(st.st_mtime!=v->vmtime && (v->fflags&0x0002)) ff|=0x0002;
+						if(ff){ trig=ff&v->fflags;
+							v->vsize=st.st_size; v->vmtime=st.st_mtime; }
+					}
+				} else if(v->filter==6){		/* TIMER */
+					if(now_ms()>=v->tnext_ms){ trig=1;
+						data=1; v->tnext_ms += v->tival_ms; }
+				}
+				if(trig){
+					uint32_t o=evl+nout*28;
+					w32(o,v->ident); w32(o+4,v->filter); w32(o+8,v->flags&0x0020);
+					w32(o+12, v->filter==3?trig:0);
+					w32(o+16,(uint32_t)data); w32(o+20,(uint32_t)(data>>32));
+					w32(o+24,v->udata);
+					if(v->flags&0x0010) v->live=0;		/* EV_ONESHOT */
+					nout++;
+				}
+			}
+			if(nout || nev==0) break;
+			if(deadline>=0 && now_ms()>=deadline) break;
+			{ struct timespec del={0,100000000};		/* 100ms tick */
+			  if(nanosleep(&del,0)<0 && errno==EINTR){ e=EINTR; break; } }
+			if(SigRaised){ e=EINTR; break; }
+		}
+		if(!e) rv=nout;
+		break; }
 	case 305:	/* issetugid -> 0 (not set-id) */
 		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
 	case 311:	/* _lwp_self -> 1 */
@@ -2670,7 +2784,8 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	 * re-enters the wait -- exactly POSIX's "stops do not wake it". */
 	if(e==EINTR){
 		int s, handler=0, interrupts=0;
-		int never = (code==93 || code==417 || code==209 || code==29 || code==111 || code==294);
+		int never = (code==93 || code==417 || code==209 || code==29 || code==111
+			  || code==294 || code==435 || code==501);
 		for(s=1;s<32;s++){
 			if(!Pending[s] || (Gsigmask & sigbit(s))) continue;
 			if(Gsig[s]>1){ handler=1; if(!(Gsig_flags[s]&2)) interrupts=1; }

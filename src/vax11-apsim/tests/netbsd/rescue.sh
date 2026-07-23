@@ -158,6 +158,21 @@ if [ -n "$NBROOT" ] && [ -x "$NBROOT/libexec/ld.elf_so" ] && [ -x "$NBROOT/bin/e
 		if [ "$got" = "banana" ]; then echo "ok    dynamic sh pipeline (fork+exec of PT_INTERP binaries)"
 		else echo "FAIL  dynamic pipeline: got [$got]"; fail=1; fi
 	fi
+	# tail -f: kqueue/kevent (EVFILT_VNODE watch on a growing file); the
+	# follow loop must deliver lines appended AFTER tail started
+	if [ -x "$NBROOT/usr/bin/tail" ]; then
+		# the log lives INSIDE the guest root and is passed as a guest path
+		mkdir -p "$NBROOT/tmp"; tout=$(mktemp)
+		printf 'one\n' > "$NBROOT/tmp/kqlog"
+		APSIM_ROOT="$NBROOT" timeout 12 "$APSIM" "$NBROOT/usr/bin/tail" -f /tmp/kqlog > "$tout" 2>/dev/null &
+		tfp=$!
+		sleep 2; printf 'two\n' >> "$NBROOT/tmp/kqlog"; sleep 3
+		kill $tfp 2>/dev/null; wait $tfp 2>/dev/null
+		if [ "$(cat "$tout" | tr '\n' ' ')" = "one two " ]
+		then echo "ok    tail -f (kqueue EVFILT_VNODE)"
+		else echo "FAIL  tail -f: got [$(cat "$tout" | tr '\n' ' ')]"; fail=1; fi
+		rm -f "$tout" "$NBROOT/tmp/kqlog"
+	fi
 	# ps: KERN_PROC2/KERN_LWP synthesized from host /proc -- a shell running
 	# ps must see BOTH itself (sh) and the ps process, each correctly named
 	if [ -x "$NBROOT/bin/ps" ] && [ -x "$NBROOT/bin/sh" ]; then
