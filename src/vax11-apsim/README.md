@@ -454,7 +454,8 @@ now stays hot while anything is pending.
 `SA_SIGINFO`, so the host's own siginfo feeds the guest's: a native-frame
 handler's `siginfo_t` now carries `si_code`, and per class -- SIGCHLD gets
 `_child` (`si_pid`, `si_uid`, `si_status`, with a KILLED/STOPPED status
-crossing back to guest signal numbering), kill-style signals get `_rt`
+crossing back to guest signal numbering, plus `si_utime`/`si_stime` forwarded
+straight from the host's own SIGCHLD siginfo), kill-style signals get `_rt`
 (sender `si_pid`/`si_uid`; timer expiries present as `SI_TIMER`), and the
 emulated CPU faults get `_fault` (`si_addr`, generic subcode) -- one slot
 per signal, one-shot, like the kernel's non-queued delivery.  The classic
@@ -649,9 +650,12 @@ The *genuine* `csh` binary now runs interactively through a pty
 (`rescue.sh`): the REPL prompt, command execution, variable expansion, and
 background job control (`sleep &`, `jobs` -> `[n] pid` / `Running`) all work.
 One csh-specific gap remains -- a foreground `^Z` does not suspend the job
-(while `ksh`'s does, and csh's *background* jobs are fine), so csh's
-`SIGTSTP`/foreground-`tcsetpgrp` path needs its own look; it is not the
-generic job-control primitives, which the probes verify.  Socket options
+(while `ksh`'s does, and csh's *background* jobs are fine).  A trace shows
+csh, right after its `setpgid`, spinning on a tty `ioctl` that keeps coming
+back EINTR and ERESTART-re-issuing (20+ times) instead of completing -- a
+csh-specific `ioctl`/signal/ERESTART interaction, not the generic
+job-control primitives (the `jcpgrp`/`jcstop`/`jcshell` probes verify those,
+and `ksh`'s `^Z` works).  Socket options
 beyond `SOL_SOCKET`/TCP/IP are best-effort; `SO_ERROR` returns the host errno
 value.
 

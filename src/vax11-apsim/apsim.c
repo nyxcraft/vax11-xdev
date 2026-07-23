@@ -467,7 +467,7 @@ static int sig_h2g(int h)	/* Linux host signal -> guest (BSD) (0=not forwarded) 
  * siginfo_t body is filled from at delivery.  Sources: the host's own siginfo
  * (SA_SIGINFO catcher below), the guest kill self-raise path, and raise_fault.
  * A single slot per signal mirrors the kernel's own non-queued behaviour. */
-static struct gsiginfo { int32_t code, pid, uid, status; uint32_t addr; } GSI[32];
+static struct gsiginfo { int32_t code, pid, uid, status, utime, stime; uint32_t addr; } GSI[32];
 
 static void on_host_signal(int hs, siginfo_t *hi, void *uc)
 {
@@ -477,11 +477,13 @@ static void on_host_signal(int hs, siginfo_t *hi, void *uc)
 	if(hi){
 		struct gsiginfo *gi=&GSI[g];
 		gi->code=hi->si_code; gi->pid=hi->si_pid; gi->uid=hi->si_uid;
-		gi->status=0; gi->addr=0;
+		gi->status=0; gi->addr=0; gi->utime=0; gi->stime=0;
 		if(g==20){			/* SIGCHLD: status is an exit code for
 						 * CLD_EXITED, else a SIGNAL number that
 						 * must cross to guest numbering */
 			gi->status = hi->si_status;
+			gi->utime = (int32_t)hi->si_utime;	/* child CPU times (real host */
+			gi->stime = (int32_t)hi->si_stime;	/* data) forwarded to _child */
 			if(hi->si_code==CLD_KILLED||hi->si_code==CLD_DUMPED||
 			   hi->si_code==CLD_STOPPED||hi->si_code==CLD_CONTINUED){
 				int gs=sig_h2g(hi->si_status);
@@ -622,9 +624,10 @@ static void deliver_native_nb(int s, uint32_t h)
 	 * _child{pid,uid,status} / _fault{addr,trap} / _rt{pid,uid,value} */
 	w32(sip+0,(uint32_t)s);
 	w32(sip+4,(uint32_t)GSI[s].code);
-	if(s==20){					/* SIGCHLD */
+	if(s==20){					/* SIGCHLD: _child{pid,uid,status,utime,stime} */
 		w32(sip+12,(uint32_t)GSI[s].pid); w32(sip+16,(uint32_t)GSI[s].uid);
 		w32(sip+20,(uint32_t)GSI[s].status);
+		w32(sip+24,(uint32_t)GSI[s].utime); w32(sip+28,(uint32_t)GSI[s].stime);
 	} else if(s==4||s==5||s==8||s==10||s==11){	/* ILL TRAP FPE BUS SEGV */
 		w32(sip+12,GSI[s].addr); w32(sip+16,0);
 	} else {					/* kill-style: _rt */
