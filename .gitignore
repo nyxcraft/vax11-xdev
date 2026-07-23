@@ -18,3 +18,4 @@ src/vax11-apsim/tests/netbsd/chldinfo.elf
 src/vax11-apsim/tests/ptrace.out
 src/vax11-apsim/tests/lwp.out
 src/vax11-apsim/tests/lwppark.out
+src/vax11-apsim/tests/lwppipe.out

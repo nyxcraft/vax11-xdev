@@ -565,17 +565,29 @@ warning about the "OS ABI NetBSD" tdep is real but unrelated -- it is the
 signal-frame/solib *osabi* glue for vax, missing in this build; the LWP/thread
 support this gdb DOES have is separate `netbsd_nat` code.)
 
-Where it stops: with the complete surface gdb reaches its full resume-and-wait
-flow and **deadlocks on the cooperative-scheduling limitation** -- its main
-LWP blocks in a host `select` (its event-loop self-pipe) while its worker LWP,
-which would write that pipe, is frozen because cooperative scheduling does not
-preempt during a blocking host syscall.  This is the known gap: a
-non-blocking-yield discipline on the blocking syscalls (`select`/`poll`/
-`read`/`write`/`wait`) so a would-block call runs the other LWPs instead of
-freezing them.  That is the real remaining phase-3 work (plus per-LWP signal
-*routing*; delivery currently targets the running LWP).  gdb reads a stopped
-target's registers today; running it under the debugger to completion waits on
-that discipline.
+**The non-blocking-yield discipline.**  Cooperative scheduling's hazard is a
+genuinely-blocking host syscall: while one LWP sits in a host `read`/`select`/
+`poll`/`wait`, the interpreter can't reach an instruction boundary, so the
+other LWPs freeze -- a deadlock if the blocked LWP is waiting for one of them.
+The fix: when a blocking syscall would block AND another LWP is runnable, don't
+block the host -- back the PC up to the `chmk` and yield (the call re-issues,
+args unchanged, when this LWP is next scheduled).  `select`/`poll`/`read` and
+apsim's own `pt_wait` (the ptrace-channel wait) do this now; when no other LWP
+can run they fall back to a bounded real block so deadlines and signals still
+wake them.  `tests/lwppipe.s` validates it: one LWP blocks in `read` on an
+empty pipe while the *only* LWP that fills it is the other -- a hard deadlock
+without the yield, `ok` with it.
+
+Where it stands: the multithreaded `gdb` starts, drives ptrace, and reads a
+stopped target's registers; with the yield discipline in place a two-LWP guest
+that blocks across threads no longer deadlocks.  Running `gdb` all the way
+through a target to exit still hangs, for a cause not yet isolated in this
+environment (a candidate is the missing vax-`netbsd` *osabi* tdep -- the
+startup warning -- which governs how gdb tracks the dynamic loader and solibs
+after the first stop).  Remaining: finish the yield discipline on the last
+blocking calls (`write`, `waitpid`) as consumers need them, per-LWP signal
+*routing* (delivery targets the running LWP today), and the gdb-to-completion
+hang.
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an

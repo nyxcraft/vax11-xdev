@@ -410,6 +410,9 @@ static volatile sig_atomic_t Pending[32];	/* per-signal pending flags (set by ca
 static volatile sig_atomic_t SigRaised;		/* cheap "something may be deliverable" gate */
 static int Gptrace;			/* APSIM_PTRACE: ptrace debug channel enabled */
 static int Traced;			/* this process is a tracee (parks on trace events) */
+static int Nlwp;			/* live LWP count (forward: pt_wait yields when >1) */
+static int lwp_other_runnable(void);	/* forward: another LWP ready to run? */
+static void lwp_switch(void);		/* forward: yield to the scheduler */
 static int TraceStep;			/* single-step armed: trap after one instruction */
 static int PtInjectSig;			/* PT_CONTINUE(sig): deliver once, don't trace-stop */
 #define SIG_MAXNEST 16
@@ -890,10 +893,12 @@ static int pt_wait(int wpid,int *hst,int opts,int *rpid){
 		if(r<0 && pt_ntracees()==0){ *rpid=-1; return -2; }	/* genuine ECHILD */
 		if(opts&WNOHANG){ *rpid=0; *hst=0; return 1; }
 		if(pt_deliverable_pending()) return -1;			/* interrupted by a caught signal */
-		{ struct pollfd pfd[PT_TRACEES+1]; int n=0;
+		if(lwp_other_runnable()) return -3;	/* another LWP can run: yield instead of
+					 * freezing it here (the caller re-issues the wait) */
+		{ struct pollfd pfd[PT_TRACEES+1]; int n=0;	/* alone: bounded block, then re-probe */
 		  if(PtListen>=0){ pfd[n].fd=PtListen; pfd[n].events=POLLIN; pfd[n].revents=0; n++; }
 		  for(i=0;i<PT_TRACEES;i++) if(Tracee[i].fd>=0){ pfd[n].fd=Tracee[i].fd; pfd[n].events=POLLIN; pfd[n].revents=0; n++; }
-		  poll(pfd,n,200); }			/* SIGCHLD (child exit) interrupts; 200ms backstop */
+		  poll(pfd,n,Nlwp>1?20:200); }		/* SIGCHLD interrupts; short slice while threaded */
 	}
 }
 /* tracer-side ptrace op on a stopped tracee: relay over its channel. */
@@ -1009,6 +1014,7 @@ struct glwp {
 	int unpark; int64_t deadline;		/* park token; timed-park wake (ms), -1 none */
 	int detached; uint32_t exitval;
 	int waitlid; uint32_t waitdep;		/* _lwp_wait: target lid, &departed */
+	int polling; int64_t poll_deadline;	/* cooperative select/poll: absolute wake (ms) */
 	/* per-LWP signal-delivery + misc exec state */
 	int sigdepth, gonstack, susp_pending, tracestep;
 	uint32_t altsp, susp_mask, chmkpc;
@@ -1016,7 +1022,7 @@ struct glwp {
 };
 static struct glwp Lwp[NLWP];
 static struct glwp *Cur;
-static int Nlwp, LidNext=1;
+static int LidNext=1;
 static int PreemptCtr=1000000000;		/* instructions until the next yield tick */
 
 static int64_t lwp_now_ms(void){ struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t);
@@ -1072,6 +1078,12 @@ static struct glwp *lwp_pick(void){
 		else { int64_t d=soonest-now; struct timespec ts; if(d<0)d=0;
 			ts.tv_sec=d/1000; ts.tv_nsec=(d%1000)*1000000L; nanosleep(&ts,0); }
 	}
+}
+static int lwp_other_runnable(void){		/* another LWP ready to run right now? */
+	int i;
+	if(Nlwp<=1) return 0;
+	for(i=0;i<NLWP;i++) if(&Lwp[i]!=Cur && Lwp[i].state==LWP_RUN) return 1;
+	return 0;
 }
 static void lwp_switch(void){			/* Cur yielded/blocked: run someone else */
 	struct glwp *n;
@@ -1986,6 +1998,14 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			long avail=ds->len-ds->off; if((long)n>avail) n=avail; if((long)n<0) n=0;
 			guest_write(buf, ds->buf+ds->off, n); ds->off+=n; rv=n; break; }
 		if(n>16*1024*1024) n=16*1024*1024;
+		if(Nlwp>1 && lwp_other_runnable()){	/* cooperative: if this read would
+				 * block and another LWP can run, yield rather than freeze
+				 * the whole process in a host read().  A regular file always
+				 * polls ready, so only pipes/sockets/ttys yield; the read
+				 * re-issues (args unchanged) when this LWP is rescheduled. */
+			struct pollfd p; p.fd=(int)fd; p.events=POLLIN; p.revents=0;
+			if(poll(&p,1,0)==0){ R[PC]=ChmkPC; lwp_switch(); return; }
+		}
 		tmp=malloc(n?n:1); if(!tmp){ e=ENOMEM; break; }
 		rv=read(fd,tmp,n);
 		if(Dbg) fprintf(stderr,"[read fd=%u n=%u -> %ld]\n",fd,n,rv);
@@ -2045,10 +2065,37 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		if(ep){ for(i=0;i<(int)nfds;i++) if(r32(ep+(i/32)*4)&(1u<<(i%32))) FD_SET(i,&eset); epp=&eset; }
 		if(tp){ tv.tv_sec=(int32_t)r32(tp+0);
 			tv.tv_usec=(int32_t)r32(tp + (code==417?8:4)); tvp=&tv; }
-		rv=select((int)nfds, rpp, wpp, epp, tvp);	/* EINTR: the generic
-				 * ERESTART filter below decides -- retrying here would
-				 * starve a pending guest handler of its delivery */
-		if(rv<0){ e=errno; break; }
+		if(Nlwp>1){
+			/* Cooperative: never block the whole process while another LWP
+			 * could run.  Probe non-blocking; if empty and someone else is
+			 * runnable, back the PC to the chmk and yield (the select
+			 * re-issues when this LWP is next scheduled -- args are unchanged
+			 * in guest memory).  When nobody else can run, block for a bounded
+			 * slice so deadlines/signals still wake us.  The absolute deadline
+			 * is latched once so re-issues don't restart the timeout. */
+			int64_t now=lwp_now_ms(); struct timeval slice; int timedout;
+			if(!Cur->polling){ Cur->polling=1;
+				Cur->poll_deadline = tvp ? now + (int64_t)tv.tv_sec*1000 + tv.tv_usec/1000 : -1; }
+			timedout = (Cur->poll_deadline>=0 && now>=Cur->poll_deadline);
+			if(!timedout && !lwp_other_runnable()){		/* bounded real block */
+				int64_t rem = Cur->poll_deadline<0 ? 50 : Cur->poll_deadline-now;
+				if(rem>50) rem=50; if(rem<0) rem=0;
+				slice.tv_sec=rem/1000; slice.tv_usec=(rem%1000)*1000;
+			} else { slice.tv_sec=0; slice.tv_usec=0; }	/* probe only */
+			rv=select((int)nfds, rpp, wpp, epp, &slice);
+			if(rv<0){ Cur->polling=0; e=errno; break; }
+			if(rv==0 && !timedout){				/* nothing ready yet */
+				if(SigRaised){ Cur->polling=0; e=EINTR; break; }
+				R[PC]=ChmkPC;				/* re-issue the select */
+				if(lwp_other_runnable()) lwp_switch();	/* ...after running others */
+				return;
+			}
+			Cur->polling=0;					/* ready, or timed out */
+		} else {
+			rv=select((int)nfds, rpp, wpp, epp, tvp);	/* single-LWP: EINTR handled
+					 * by the generic ERESTART filter below */
+			if(rv<0){ e=errno; break; }
+		}
 		nw=(nfds+31)/32;	/* write the ready masks back (cleared on timeout) */
 		if(rp) for(i=0;i<(int)nw;i++){ uint32_t w=0; for(b=0;b<32;b++){ fd=i*32+b; if(fd<(int)nfds&&FD_ISSET(fd,&rset)) w|=(1u<<b);} w32(rp+i*4,w); }
 		if(wp) for(i=0;i<(int)nw;i++){ uint32_t w=0; for(b=0;b<32;b++){ fd=i*32+b; if(fd<(int)nfds&&FD_ISSET(fd,&wset)) w|=(1u<<b);} w32(wp+i*4,w); }
@@ -2214,6 +2261,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 7: {	/* old (4.1) wait(&status) -- blocking, any child */
 		int st; pid_t pid;
 		if(Gptrace){ int rp,rc=pt_wait(-1,&st,0,&rp);
+			if(rc==-3){ R[PC]=ChmkPC; lwp_switch(); return; }
 			if(rc==-1){ e=EINTR; break; } if(rc==-2){ e=ECHILD; break; }
 			if(rc==1){ R[0]=rp; R[1]=wait_status_42(st); CC_C=0; return; } }
 		pid=waitpid(-1,&st,0);
@@ -2227,6 +2275,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		int st, opts=0; uint32_t rup=0; pid_t pid;
 		if(CC_N&&CC_Z&&CC_V&&CC_C){ opts=(int)R[0] & (WNOHANG|WUNTRACED); rup=R[1]; }
 		if(Gptrace){ int rp,rc=pt_wait(-1,&st,opts,&rp);
+			if(rc==-3){ R[PC]=ChmkPC; lwp_switch(); return; }
 			if(rc==-1){ e=EINTR; break; } if(rc==-2){ e=ECHILD; break; }
 			if(rc==1){ if(rup){ char z[72]; memset(z,0,sizeof z); guest_write(rup,z,sizeof z); }
 				R[0]=rp; R[1]=(rp==0)?0:wait_status_42(st); CC_C=0; return; } }
@@ -3261,6 +3310,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		pid=(int)sysarg(argbase,0); stp=sysarg(argbase,1);
 		opts=(int)sysarg(argbase,2)&(WNOHANG|WUNTRACED); rup=sysarg(argbase,3);
 		if(Gptrace){ int rp,rc=pt_wait(pid,&st,opts,&rp);
+			if(rc==-3){ R[PC]=ChmkPC; lwp_switch(); return; }
 			if(rc==-1){ e=EINTR; break; } if(rc==-2){ e=ECHILD; break; }
 			if(rc==1){ if(stp) w32(stp, rp? wait_status_42(st):0);
 				if(rup){ char z[80]; memset(z,0,sizeof z); guest_write(rup,z,sizeof z); }
@@ -3354,6 +3404,25 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		if(nf>256){ e=EINVAL; break; }
 		pf=malloc(nf*sizeof *pf);
 		for(i=0;i<nf;i++){ pf[i].fd=(int32_t)r32(gp+i*8); pf[i].events=r16(gp+i*8+4); pf[i].revents=0; }
+		if(Nlwp>1){	/* cooperative: yield rather than freeze the other LWPs (see select) */
+			int64_t now=lwp_now_ms(); int slice, timedout;
+			if(!Cur->polling){ Cur->polling=1; Cur->poll_deadline = tmo<0 ? -1 : now+tmo; }
+			timedout = (Cur->poll_deadline>=0 && now>=Cur->poll_deadline);
+			slice = (!timedout && !lwp_other_runnable())
+				? (int)(Cur->poll_deadline<0 ? 50 : (Cur->poll_deadline-now>50?50:Cur->poll_deadline-now)) : 0;
+			rv=poll(pf,nf,slice);
+			if(rv<0){ Cur->polling=0; e=errno; free(pf); break; }
+			if(rv==0 && !timedout){
+				free(pf);
+				if(SigRaised){ Cur->polling=0; e=EINTR; break; }
+				R[PC]=ChmkPC;
+				if(lwp_other_runnable()) lwp_switch();
+				return;
+			}
+			Cur->polling=0;
+			for(i=0;i<nf;i++) w16(gp+i*8+6, pf[i].revents);
+			free(pf); break;
+		}
 		rv=poll(pf,nf,tmo);
 		if(rv<0) e=errno;
 		else for(i=0;i<nf;i++) w16(gp+i*8+6, pf[i].revents);

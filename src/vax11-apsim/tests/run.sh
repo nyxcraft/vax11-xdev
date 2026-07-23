@@ -61,7 +61,8 @@ fi
 # the park/unpark rendezvous.  Two LWPs share ONE guest address space, so a
 # worker's store into shared memory is seen by main with no copy.
 for t in "lwp:create+exit+wait (shared memory across LWPs)" \
-         "lwppark:park/unpark ping-pong (5 rounds)"; do
+         "lwppark:park/unpark ping-pong (5 rounds)" \
+         "lwppipe:blocking read yields to the LWP that fills the pipe"; do
 	nm=${t%%:*}; desc=${t#*:}
 	"$AS" -o "$here/$nm.out" "$here/$nm.s"
 	printf '%-8s ' "$nm"
