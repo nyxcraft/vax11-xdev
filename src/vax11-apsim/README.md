@@ -591,10 +591,24 @@ deadlock; a `setsid` + process-group kill reaps cleanly and the run completes.)
 Remaining refinements: per-LWP signal *routing* (a process-directed signal
 lands on the running LWP today rather than any LWP that leaves it unblocked,
 and `_lwp_kill` doesn't target a specific LWP -- the harder, non-mechanical
-item); and single-stepping a target through gdb (`stepi`), which exercises the
-`PT_SETSTEP` path more heavily.  The startup
-"OS ABI NetBSD not built in" warning (the vax signal-frame/solib *osabi* tdep)
-is cosmetic for this flow.
+item).
+
+And one that a deep investigation showed is genuinely hard, not a quick fix:
+gdb commands that *stop* the target and return to the command loop (`starti`,
+`stepi`) hang, while `run` (which never stops before exit) works.  Traced to
+the bone: at the stop gdb's main LWP blocks in a plain `read` on an internal
+pipe while its thread-pool worker LWP sits infinitely `_lwp_park`ed -- and
+under cooperative scheduling the worker can't run while main is blocked in a
+host syscall, so whatever main is waiting for never arrives.  (Two hypotheses
+were tested and rejected: it is not the shell double-exec -- it hangs with
+`startup-with-shell off` -- and it is not a missing SIGCHLD-to-the-tracer
+wakeup -- gdb installs no SIGCHLD handler, `Gsig[20]==0`, so the signal is
+ignored.)  This is the textbook case the design notes flagged for the
+cooperative model, and the clean resolution is the host-thread-per-LWP + GIL
+scheme (where a blocked host thread simply releases the lock and the worker
+runs), rather than a patch to the yield discipline.  The startup "OS ABI
+NetBSD not built in" warning (the vax signal-frame/solib *osabi* tdep) is
+cosmetic for the working flows.
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an
