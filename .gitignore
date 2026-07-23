@@ -13,3 +13,5 @@ src/vax11-apsim/tests/netbsd/peek*
 src/vax11-apsim/tests/netbsd/intrjmp
 src/vax11-apsim/tests/netbsd/ptydrive
 src/vax11-apsim/tests/netbsd/movc3o.aout
+src/vax11-apsim/tests/netbsd/chldinfo.aout
+src/vax11-apsim/tests/netbsd/chldinfo.elf

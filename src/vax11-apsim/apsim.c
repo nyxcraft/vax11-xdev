@@ -411,7 +411,39 @@ static int sig_h2g(int h)	/* Linux host signal -> guest (BSD) (0=not forwarded) 
 	if(h==SIGUSR1)return 30; if(h==SIGUSR2)return 31;
 	return 0;
 }
-static void on_host_signal(int hs){ int g=sig_h2g(hs); if(g){ Pending[g]=1; SigRaised=1; } }
+/* Captured per-signal siginfo, guest numbering/layout: what the NATIVE frame's
+ * siginfo_t body is filled from at delivery.  Sources: the host's own siginfo
+ * (SA_SIGINFO catcher below), the guest kill self-raise path, and raise_fault.
+ * A single slot per signal mirrors the kernel's own non-queued behaviour. */
+static struct gsiginfo { int32_t code, pid, uid, status; uint32_t addr; } GSI[32];
+
+static void on_host_signal(int hs, siginfo_t *hi, void *uc)
+{
+	int g=sig_h2g(hs);
+	(void)uc;
+	if(!g) return;
+	if(hi){
+		struct gsiginfo *gi=&GSI[g];
+		gi->code=hi->si_code; gi->pid=hi->si_pid; gi->uid=hi->si_uid;
+		gi->status=0; gi->addr=0;
+		if(g==20){			/* SIGCHLD: status is an exit code for
+						 * CLD_EXITED, else a SIGNAL number that
+						 * must cross to guest numbering */
+			gi->status = hi->si_status;
+			if(hi->si_code==CLD_KILLED||hi->si_code==CLD_DUMPED||
+			   hi->si_code==CLD_STOPPED||hi->si_code==CLD_CONTINUED){
+				int gs=sig_h2g(hi->si_status);
+				if(gs) gi->status=gs;
+			}
+		} else if(hi->si_code==SI_KERNEL){
+			gi->code=-2;		/* timer expiry: NetBSD SI_TIMER */
+			gi->pid=0; gi->uid=0;
+		} else if(hi->si_code<0){	/* SI_TKILL etc: present as SI_USER */
+			gi->code=0;
+		}
+	}
+	Pending[g]=1; SigRaised=1;
+}
 
 /* SIG_DFL action for guest signal s: 0 = terminate, 1 = ignore, 2 = stop */
 static int sig_dfl_action(int s)
@@ -451,14 +483,16 @@ static void install_signal_handlers(void)
 	unsigned i;
 	struct sigaction sa;
 	memset(&sa,0,sizeof sa);
-	sa.sa_handler=on_host_signal;
+	sa.sa_sigaction=on_host_signal;
 	sigemptyset(&sa.sa_mask);
-	sa.sa_flags=0;			/* NO SA_RESTART: a forwarded signal must
+	sa.sa_flags=SA_SIGINFO;		/* NO SA_RESTART: a forwarded signal must
 					 * interrupt a blocking guest syscall (read on
 					 * a tty, wait, ...) so the exec loop can deliver
 					 * it -- otherwise e.g. ^Z never suspends a guest
 					 * blocked in read().  signal() defaults to
-					 * SA_RESTART on glibc, which silently ate this. */
+					 * SA_RESTART on glibc, which silently ate this.
+					 * SA_SIGINFO: the host's siginfo (child pid and
+					 * status, sender pid) feeds the guest's. */
 	for(i=0;i<sizeof hs/sizeof hs[0];i++) sigaction(hs[i], &sa, 0);
 }
 
@@ -476,9 +510,9 @@ static void sync_sigign(int s)
 	struct sigaction sa;
 	if(s!=18 && s!=21 && s!=22) return;		/* TSTP TTIN TTOU */
 	memset(&sa,0,sizeof sa);
-	sa.sa_handler = Gsig[s]==1 ? SIG_IGN : on_host_signal;
 	sigemptyset(&sa.sa_mask);
-	sa.sa_flags=0;
+	if(Gsig[s]==1){ sa.sa_handler=SIG_IGN; sa.sa_flags=0; }
+	else { sa.sa_sigaction=on_host_signal; sa.sa_flags=SA_SIGINFO; }
 	sigaction(sig_g2h(s), &sa, 0);
 }
 
@@ -531,8 +565,20 @@ static void deliver_native_nb(int s, uint32_t h)
 	sp -= NB_SI_SZ;  sip = sp;
 	sp -= 16;					/* struct trampoline3 */
 	w32(sp+0,3); w32(sp+4,(uint32_t)s); w32(sp+8,sip); w32(sp+12,ucp);
-	for(k=0;k<NB_SI_SZ;k+=4) w32(sip+k,0);		/* siginfo: signo only (kill-style) */
+	for(k=0;k<NB_SI_SZ;k+=4) w32(sip+k,0);
+	/* siginfo body: signo@0 code@4 errno@8, union@12 --
+	 * _child{pid,uid,status} / _fault{addr,trap} / _rt{pid,uid,value} */
 	w32(sip+0,(uint32_t)s);
+	w32(sip+4,(uint32_t)GSI[s].code);
+	if(s==20){					/* SIGCHLD */
+		w32(sip+12,(uint32_t)GSI[s].pid); w32(sip+16,(uint32_t)GSI[s].uid);
+		w32(sip+20,(uint32_t)GSI[s].status);
+	} else if(s==4||s==5||s==8||s==10||s==11){	/* ILL TRAP FPE BUS SEGV */
+		w32(sip+12,GSI[s].addr); w32(sip+16,0);
+	} else {					/* kill-style: _rt */
+		w32(sip+12,(uint32_t)GSI[s].pid); w32(sip+16,(uint32_t)GSI[s].uid);
+	}
+	memset(&GSI[s],0,sizeof GSI[s]);		/* one-shot, like the kernel */
 	w32(ucp+0, 0x01|0x04 | (Gonstack?0x00010000:0x00020000));
 			/* _UC_SIGMASK|_UC_CPU + _UC_SETSTACK/_UC_CLRSTACK: whether the
 			 * INTERRUPTED context ran on the signal stack */
@@ -592,7 +638,10 @@ static void deliver_one(int s)
 	/* handler(signo, code, scp): push args right-to-left + count, enter via
 	 * the CPU call convention with a sentinel return PC. */
 	R[SP]-=4; w32(R[SP], scp);		/* arg3: scp (4.2) or interrupted pc (4.1) */
-	R[SP]-=4; w32(R[SP], 0);		/* arg2: code */
+	R[SP]-=4; w32(R[SP],			/* arg2: code -- hardware subcode for
+						 * the fault signals, 0 elsewhere as on
+						 * the historical kernels */
+		(s==4||s==5||s==8||s==10||s==11)?(uint32_t)GSI[s].code:0);
 	R[SP]-=4; w32(R[SP], (uint32_t)s);	/* arg1: signo */
 	R[SP]-=4; w32(R[SP], 3);
 	arglist=R[SP];
@@ -651,6 +700,11 @@ static void do_sigreturn(uint32_t scp)
 static int raise_fault(int s)
 {
 	if(s>0 && s<32 && Gsig[s]>1 && !(Gsigmask & sigbit(s))){
+		GSI[s].code=1;		/* generic subcode: ILL_ILLOPC / TRAP_BRKPT /
+					 * FPE_INTDIV / BUS_ADRALN / SEGV_MAPERR are
+					 * all 1 -- the plausible default per signal */
+		GSI[s].addr=R[PC];	/* mid-instruction, close enough for si_addr */
+		GSI[s].pid=0; GSI[s].uid=0; GSI[s].status=0;
 		Pending[s]=1; SigRaised=1;
 		return 1;
 	}
@@ -1628,7 +1682,11 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		int pid=(int)sysarg(argbase,0), gsig=(int)sysarg(argbase,1);
 		int self = getenv("APSIM_DET") ? 4242 : (int)getpid();
 		if(pid==self || pid==(int)getpid()){	/* kill self == raise: deliver in-loop */
-			if(gsig>=1 && gsig<32){ Pending[gsig]=1; SigRaised=1; rv=0; } else e=EINVAL;
+			if(gsig>=1 && gsig<32){
+				GSI[gsig].code=0;		/* SI_USER, from ourselves */
+				GSI[gsig].pid=(int32_t)getpid(); GSI[gsig].uid=(int32_t)Guid;
+				GSI[gsig].status=0; GSI[gsig].addr=0;
+				Pending[gsig]=1; SigRaised=1; rv=0; } else e=EINVAL;
 		} else {				/* other process: translate BSD->host signal */
 			int hs = (gsig>=1 && gsig<32) ? sig_g2h(gsig) : gsig;
 			rv=kill(pid, hs?hs:gsig); if(rv<0)e=errno;

@@ -441,9 +441,21 @@ that had arrived together with it (a subshell's SIGCHLD racing a `kill`)
 until some later signal re-raised the flag -- possibly never.  The gate
 now stays hot while anything is pending.
 
+**siginfo bodies carry real data.**  The host catchers are installed with
+`SA_SIGINFO`, so the host's own siginfo feeds the guest's: a native-frame
+handler's `siginfo_t` now carries `si_code`, and per class -- SIGCHLD gets
+`_child` (`si_pid`, `si_uid`, `si_status`, with a KILLED/STOPPED status
+crossing back to guest signal numbering), kill-style signals get `_rt`
+(sender `si_pid`/`si_uid`; timer expiries present as `SI_TIMER`), and the
+emulated CPU faults get `_fault` (`si_addr`, generic subcode) -- one slot
+per signal, one-shot, like the kernel's non-queued delivery.  The classic
+4.2 frame's `code` argument now carries the fault subcode too.  Probed by
+`tests/netbsd/chldinfo.s`: a hand-written vers-3 trampoline + handler
+asserts a forked child's exit reports `CLD_EXITED` with the right pid and
+status 42 in the siginfo body.
+
 Remaining known gap: the cross-process items (ptrace, shmat-as-MAP_SHARED)
-stay unimplemented until something needs them; siginfo bodies carry
-`si_signo` only.
+stay unimplemented until something needs them.
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an

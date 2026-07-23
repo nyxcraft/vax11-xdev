@@ -28,3 +28,15 @@ if [ "$out" = "ok" ] && [ $rc -eq 0 ]; then
 else
 	echo "FAIL: movc3 overlap probe: '$out' exit $rc"; exit 1
 fi
+
+# siginfo probe: a native-frame SIGCHLD handler must receive the child's
+# pid, CLD_EXITED, and exit status in the siginfo_t body (hand-written
+# vers-3 trampoline; also exercises setcontext resuming a compute loop)
+"$AS" -o "$here/chldinfo.aout" "$here/chldinfo.s"
+python3 "$here/mkelf.py" "$here/chldinfo.aout" "$here/chldinfo.elf" >/dev/null
+out=$(timeout 15 "$APSIM" "$here/chldinfo.elf"); rc=$?
+if [ "$out" = "ok" ] && [ $rc -eq 0 ]; then
+	echo "PASS: SIGCHLD siginfo body (si_pid/si_code/si_status)"
+else
+	echo "FAIL: siginfo probe: '$out' exit $rc"; exit 1
+fi
