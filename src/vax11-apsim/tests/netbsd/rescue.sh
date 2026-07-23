@@ -67,6 +67,36 @@ got=$(echo "compress me" | timeout 20 "$APSIM" "$R/gzip" -c 2>/dev/null \
 if [ "$got" = "compress me" ]; then echo "ok    gzip|gunzip round-trip"
 else echo "FAIL  gzip round-trip: got [$got]"; fail=1; fi
 
+# the *at syscall family (NetBSD 10 coreutils: ln -> linkat) and
+# clock_nanosleep (sleep(1) uses it now)
+atd=$(mktemp -d); echo "hard" > "$atd/f"
+timeout 15 "$APSIM" "$R/ln" "$atd/f" "$atd/g" 2>/dev/null
+if cmp -s "$atd/f" "$atd/g" && [ "$(stat -c %h "$atd/f")" = 2 ]
+then echo "ok    ln hard link (linkat)"
+else echo "FAIL  ln hard link"; fail=1; fi
+rm -rf "$atd"
+t0=$(date +%s)
+if timeout 15 "$APSIM" "$R/sleep" 1 && [ $(( $(date +%s) - t0 )) -ge 1 ]
+then echo "ok    sleep 1 (clock_nanosleep)"
+else echo "FAIL  sleep 1"; fail=1; fi
+
+# tar round-trip (byte-exact) and bzip2|bunzip2 between two guests.
+# bunzip2 is the movc3-overlap regression: the MTF list is shuffled with
+# memmove(pp+1, pp, n) = overlapping movc3, which a forward-only loop
+# corrupted for every input whose MTF stream moved a symbol up by >= 2
+tard=$(mktemp -d); mkdir -p "$tard/src/sub" "$tard/out"
+printf 'tar me\n' > "$tard/src/a.txt"; printf 'x\n' > "$tard/src/sub/b.txt"
+( cd "$tard/src" && timeout 20 "$APSIM" "$R/tar" -cf "$tard/t.tar" . ) 2>/dev/null
+( cd "$tard/out" && timeout 20 "$APSIM" "$R/tar" -xf "$tard/t.tar" ) 2>/dev/null
+if cmp -s "$tard/src/a.txt" "$tard/out/a.txt" && cmp -s "$tard/src/sub/b.txt" "$tard/out/sub/b.txt"
+then echo "ok    tar -cf | tar -xf (byte-exact)"
+else echo "FAIL  tar round-trip"; fail=1; fi
+rm -rf "$tard"
+got=$(printf 'abc' | timeout 20 "$APSIM" "$R/bzip2" -c 2>/dev/null \
+	| timeout 20 "$APSIM" "$R/bunzip2" -c 2>/dev/null)
+if [ "$got" = "abc" ]; then echo "ok    bzip2|bunzip2 round-trip (movc3 overlap)"
+else echo "FAIL  bzip2 round-trip: got [$got]"; fail=1; fi
+
 # pax -w | pax -r round-trip between two guests, byte-exact
 paxd=$(mktemp -d); mkdir -p "$paxd/src/sub" "$paxd/out"
 printf 'archive me\n' > "$paxd/src/f.txt"; printf 'x\n' > "$paxd/src/sub/g.txt"
@@ -113,6 +143,22 @@ check "kill -USR1 across processes" 0 "GOT-USR1" \
 	"$R/sh" -c 'trap "echo GOT-USR1" USR1; ( kill -USR1 $$ ); :'
 check "kill -INFO across processes" 0 "GOT-INFO" \
 	"$R/sh" -c 'trap "echo GOT-INFO" INFO; ( kill -INFO $$ ); :'
+
+# full-screen vi (opt-in: needs a NetBSD terminfo db).  Extract base.tgz's
+# ./usr/share/misc/terminfo.cdb into $NBROOT and this drives nvi through a
+# pty: insert text, :wq, verify the written file -- curses rendering, raw-mode
+# termios, __select50 input timeouts and the recovery-file dance end-to-end.
+if [ -n "$NBROOT" ] && [ -f "$NBROOT/usr/share/misc/terminfo.cdb" ] \
+   && cc -O -o "$here/ptydrive" "$here/ptydrive.c" -lutil 2>/dev/null; then
+	mkdir -p "$NBROOT/tmp" "$NBROOT/var/tmp/vi.recover" "$NBROOT/work"
+	rm -f "$NBROOT/tmp"/vi.* "$NBROOT/work/vitest.txt"
+	APSIM_ROOT="$NBROOT" APSIM_ENV="TERM=vt100|HOME=/" timeout 40 \
+		"$here/ptydrive" '@9ihello from nvi\e@3:wq\n@5' \
+		"$APSIM" "$R/vi" /work/vitest.txt >/dev/null 2>&1
+	if [ "$(cat "$NBROOT/work/vitest.txt" 2>/dev/null)" = "hello from nvi" ]
+	then echo "ok    vi: insert + :wq through a pty (curses/select50)"
+	else echo "FAIL  vi edit: got [$(cat "$NBROOT/work/vitest.txt" 2>/dev/null)]"; fail=1; fi
+fi
 
 # real network fetch (opt-in: sockets give the guest host network access):
 # NetBSD ftp pulls a file over loopback HTTP -- sockets with NetBSD sa_len

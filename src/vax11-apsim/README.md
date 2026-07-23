@@ -269,7 +269,7 @@ gated: `times` for the old ABI), `setgid`/`setegid`/`seteuid`(181-183),
 user mode** (pops PC+PSL; NetBSD libc uses it in context-restore paths) -- it
 had been misclassified as privileged.
 
-**Working now** (all in `tests/netbsd/rescue.sh`, 22 checks): `sh` and `ksh`
+**Working now** (all in `tests/netbsd/rescue.sh`, 27 checks): `sh` and `ksh`
 with pipelines (fork+pipe+execve+wait), globs, and `$((...))` arithmetic;
 `ls`/`ls -la`/`ls -l` (full fts + getdents; **owner/group names** resolved from
 a real NetBSD `pwd.db` via `pread`+`pathconf` when a root is supplied, numeric
@@ -350,9 +350,39 @@ those four, **the NetBSD `ftp` binary fetches a file over loopback HTTP**
 under opt-in `APSIM_NET` (it arms `__setitimer50` twenty times per transfer),
 and `kill -USR1`/`-INFO` traps fire across guest processes.
 
+**The applet sweep and the movc3 overlap bug.**  Systematically running the
+previously-untested /rescue applets brought the everyday tools up --
+`cp`/`mv`/`rm`/`ln`/`mkdir`/`rmdir`/`pwd`/`chmod`, `tar` (byte-exact
+round-trip), `sleep`, `kill`, `ed`/`ex`/`more`/`less`, `stty -a` (full flag
+decode on a real pty), **full-screen `vi`** (insert + `:wq` through a pty),
+and **`tetris`** (curses + raw mode + `setitimer` fall timer) -- via a batch
+of new syscalls: the `*at` family (`linkat` 457, `renameat`, `mkdirat`,
+`faccessat`, `fchmodat`, `fchownat`, `fstatat`, `utimensat`, `openat`,
+`readlinkat`, `symlinkat`, `unlinkat` -- NetBSD 10 coreutils reach for these,
+and the AT_* flag bits differ from Linux's), `clock_nanosleep`(477, what
+`sleep(1)` uses now), and `__select50`(417, vi's input engine).  `vi` also
+needs assets: base.tgz's `/usr/share/misc/terminfo.cdb` in the guest root and
+a `/var/tmp/vi.recover` directory.
+
+The sweep's big catch was **a CPU bug**: `bzip2 -d` produced corrupt output
+("abc" round-tripped as "aac") while compression was byte-perfect.  The hunt
+-- an `APSIM_BFDBG` log proving every bit-field extract and every bsBuff
+refill correct against the file's actual bits, then a python reference
+decoder pinning the divergence to the move-to-front stage, then an
+instruction-trace diff of the correct vs corrupt symbol -- ended in libc's
+`memmove`, which on NetBSD/vax is nothing but a chunked **`movc3`**: the VAX
+spec guarantees the block-move instructions handle overlapping strings (as
+if the source were fully fetched first), and apsim's naive forward loop
+propagated the first byte whenever dst > src.  Every MTF shuffle that moved
+a symbol up by >= 2 corrupted.  Fixed with a backward copy on forward
+overlap (movc5's moved portion too); `tests/netbsd/movc3o.s` pins the
+semantics and `rescue.sh` round-trips bzip2.
+
 Remaining known gap: nothing on the current surface -- kqueue and the
 cross-process items (ptrace, shmat-as-MAP_SHARED) stay unimplemented until
-something needs them; siginfo bodies carry `si_signo` only.
+something needs them; siginfo bodies carry `si_signo` only; `ps` wants the
+KERN_PROC sysctl and dynamic binaries want `ld.elf_so` (only static ones
+run).
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an

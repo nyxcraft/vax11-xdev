@@ -18,3 +18,13 @@ if [ "$out" = "hi" ] && [ $rc -eq 0 ]; then
 else
 	echo "FAIL: got '$out' exit $rc (expected 'hi' exit 0)"; exit 1
 fi
+
+# CPU probe: movc3/movc5 must handle overlapping strings per the VAX spec
+# (NetBSD memmove is chunked movc3; a forward-only loop corrupted bzip2 -d)
+"$AS" -o "$here/movc3o.aout" "$here/movc3o.s"
+out=$("$APSIM" "$here/movc3o.aout"); rc=$?
+if [ "$out" = "ok" ] && [ $rc -eq 0 ]; then
+	echo "PASS: movc3/movc5 overlap semantics (memmove guarantee)"
+else
+	echo "FAIL: movc3 overlap probe: '$out' exit $rc"; exit 1
+fi

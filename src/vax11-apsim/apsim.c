@@ -1319,22 +1319,26 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 64:	/* getpagesize -> NBPG*CLSIZE = 1024 on VAX */
 		rv=1024; break;
 	case 89:	/* getdtablesize */ rv=20; break;
-	case 93: {	/* select(nfds, rfds, wfds, efds, timeout) -- guest fd == host
-			 * fd.  rogue's nap() uses select(0,0,0,0,&tv) purely to
+	case 93: case 417: {	/* select(nfds, rfds, wfds, efds, timeout) -- guest fd ==
+			 * host fd.  rogue's nap() uses select(0,0,0,0,&tv) purely to
 			 * sleep, so the common path is timeout-only; the fd masks
-			 * are handled generally too (32-bit guest fd_set words). */
+			 * are handled generally too (32-bit guest fd_set words).
+			 * 417 is NetBSD __select50 (timeval = {sec64, usec}); vi's
+			 * input engine lives on it for escape-sequence timeouts. */
 		uint32_t nfds=sysarg(argbase,0);
 		uint32_t rp=sysarg(argbase,1), wp=sysarg(argbase,2), ep=sysarg(argbase,3);
 		uint32_t tp=sysarg(argbase,4);
 		fd_set rset, wset, eset, *rpp=0, *wpp=0, *epp=0;
 		struct timeval tv, *tvp=0;
 		uint32_t nw; int i, b, fd;
+		if(code==417 && !Knetbsd){ e=EINVAL; break; }
 		if(nfds>256) nfds=256;
 		FD_ZERO(&rset); FD_ZERO(&wset); FD_ZERO(&eset);
 		if(rp){ for(i=0;i<(int)nfds;i++) if(r32(rp+(i/32)*4)&(1u<<(i%32))) FD_SET(i,&rset); rpp=&rset; }
 		if(wp){ for(i=0;i<(int)nfds;i++) if(r32(wp+(i/32)*4)&(1u<<(i%32))) FD_SET(i,&wset); wpp=&wset; }
 		if(ep){ for(i=0;i<(int)nfds;i++) if(r32(ep+(i/32)*4)&(1u<<(i%32))) FD_SET(i,&eset); epp=&eset; }
-		if(tp){ tv.tv_sec=(int32_t)r32(tp+0); tv.tv_usec=(int32_t)r32(tp+4); tvp=&tv; }
+		if(tp){ tv.tv_sec=(int32_t)r32(tp+0);
+			tv.tv_usec=(int32_t)r32(tp + (code==417?8:4)); tvp=&tv; }
 		rv=select((int)nfds, rpp, wpp, epp, tvp);	/* EINTR: the generic
 				 * ERESTART filter below decides -- retrying here would
 				 * starve a pending guest handler of its delivery */
@@ -2017,6 +2021,126 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		clock_gettime(clk==3?CLOCK_MONOTONIC:CLOCK_REALTIME,&ts);
 		if(tsp){ w32(tsp+0,(uint32_t)ts.tv_sec); w32(tsp+4,(uint32_t)((uint64_t)ts.tv_sec>>32)); w32(tsp+8,ts.tv_nsec); }
 		rv=0; break; }
+	/* ---- the *at family (NetBSD 10 coreutils reach for these; ln was the
+	 * first to hit linkat).  dirfd passes through (AT_FDCWD is -100 on both
+	 * sides); absolute paths still take the guest-root mapping, which host
+	 * *at calls ignore the dirfd for, so both cases compose.  The AT_* flag
+	 * bits differ: NetBSD EACCESS/NOFOLLOW/FOLLOW/REMOVEDIR =
+	 * 0x100/0x200/0x400/0x800 vs Linux 0x200/0x100/0x400/0x200. ---- */
+#define AT_G2H(f) ( ((f)&0x100?AT_EACCESS:0) | ((f)&0x200?AT_SYMLINK_NOFOLLOW:0) \
+		  | ((f)&0x400?AT_SYMLINK_FOLLOW:0) | ((f)&0x800?AT_REMOVEDIR:0) )
+	case 457: {	/* linkat(fd1, name1, fd2, name2, flags) */
+		int f1=(int32_t)sysarg(argbase,0), f2=(int32_t)sysarg(argbase,2);
+		char *n1, *n2;
+		if(!Knetbsd){ e=EINVAL; break; }
+		n1=strdup(hostpath(sysarg(argbase,1))); n2=strdup(hostpath(sysarg(argbase,3)));
+		rv=linkat(f1==-100?AT_FDCWD:f1, n1, f2==-100?AT_FDCWD:f2, n2,
+			  AT_G2H(sysarg(argbase,4)) & AT_SYMLINK_FOLLOW);
+		if(rv<0)e=errno; free(n1); free(n2); break; }
+	case 458: {	/* renameat(fromfd, from, tofd, to) */
+		int f1=(int32_t)sysarg(argbase,0), f2=(int32_t)sysarg(argbase,2);
+		char *n1, *n2;
+		if(!Knetbsd){ e=EINVAL; break; }
+		n1=strdup(hostpath(sysarg(argbase,1))); n2=strdup(hostpath(sysarg(argbase,3)));
+		rv=renameat(f1==-100?AT_FDCWD:f1, n1, f2==-100?AT_FDCWD:f2, n2);
+		if(rv<0)e=errno; free(n1); free(n2); break; }
+	case 461: {	/* mkdirat(fd, path, mode) */
+		int fd=(int32_t)sysarg(argbase,0);
+		if(!Knetbsd){ e=EINVAL; break; }
+		rv=mkdirat(fd==-100?AT_FDCWD:fd, hostpath(sysarg(argbase,1)), sysarg(argbase,2)&07777);
+		if(rv<0)e=errno; break; }
+	case 462: {	/* faccessat(fd, path, mode, flag) */
+		int fd=(int32_t)sysarg(argbase,0);
+		if(!Knetbsd){ e=EINVAL; break; }
+		rv=faccessat(fd==-100?AT_FDCWD:fd, hostpath(sysarg(argbase,1)),
+			     sysarg(argbase,2), AT_G2H(sysarg(argbase,3)));
+		if(rv<0)e=errno; break; }
+	case 463: {	/* fchmodat(fd, path, mode, flag) */
+		int fd=(int32_t)sysarg(argbase,0); uint32_t fl=sysarg(argbase,3);
+		if(!Knetbsd){ e=EINVAL; break; }
+		if(fl&0x200){ rv=0; break; }	/* NOFOLLOW = lchmod: symlink modes are a no-op */
+		rv=fchmodat(fd==-100?AT_FDCWD:fd, hostpath(sysarg(argbase,1)), sysarg(argbase,2)&07777, 0);
+		if(rv<0)e=errno; break; }
+	case 464: {	/* fchownat(fd, path, uid, gid, flag) */
+		int fd=(int32_t)sysarg(argbase,0);
+		if(!Knetbsd){ e=EINVAL; break; }
+		rv=fchownat(fd==-100?AT_FDCWD:fd, hostpath(sysarg(argbase,1)),
+			    (uid_t)sysarg(argbase,2), (gid_t)sysarg(argbase,3),
+			    AT_G2H(sysarg(argbase,4)) & AT_SYMLINK_NOFOLLOW);
+		if(rv<0)e=errno; break; }
+	case 466: {	/* fstatat(fd, path, buf, flag) */
+		int fd=(int32_t)sysarg(argbase,0); struct stat st;
+		if(!Knetbsd){ e=EINVAL; break; }
+		if(fstatat(fd==-100?AT_FDCWD:fd, hostpath(sysarg(argbase,1)), &st,
+			   AT_G2H(sysarg(argbase,3)) & AT_SYMLINK_NOFOLLOW)<0) e=errno;
+		else put_guest_stat_nb(sysarg(argbase,2),&st); break; }
+	case 467: {	/* utimensat(fd, path, ts[2], flag) -- timespec {sec64, nsec}
+			 * = 12 bytes each; UTIME_NOW/OMIT values match Linux */
+		int fd=(int32_t)sysarg(argbase,0); uint32_t tp=sysarg(argbase,2);
+		struct timespec ts[2];
+		if(!Knetbsd){ e=EINVAL; break; }
+		if(tp){ ts[0].tv_sec=(int32_t)r32(tp+0);  ts[0].tv_nsec=(int32_t)r32(tp+8);
+			ts[1].tv_sec=(int32_t)r32(tp+12); ts[1].tv_nsec=(int32_t)r32(tp+20); }
+		rv=utimensat(fd==-100?AT_FDCWD:fd, hostpath(sysarg(argbase,1)), tp?ts:0,
+			     AT_G2H(sysarg(argbase,3)) & AT_SYMLINK_NOFOLLOW);
+		if(rv<0)e=errno; break; }
+	case 468: {	/* openat(fd, path, flags, mode) -- same flag bits as open(5) */
+		int fd=(int32_t)sysarg(argbase,0), fl=sysarg(argbase,2);
+		int hf = (fl&3)==0?O_RDONLY:(fl&3)==1?O_WRONLY:O_RDWR;
+		char *p;
+		if(!Knetbsd){ e=EINVAL; break; }
+		p=hostpath(sysarg(argbase,1));
+		if(fl&0x000004) hf|=O_NONBLOCK;
+		if(fl&0x000008) hf|=O_APPEND;
+		if(fl&0x000200) hf|=O_CREAT;
+		if(fl&0x000400) hf|=O_TRUNC;
+		if(fl&0x000800) hf|=O_EXCL;
+		if(fl&0x000100) hf|=O_NOFOLLOW;
+		if(fl&0x200000) hf|=O_DIRECTORY;
+		if(fl&0x400000) hf|=O_CLOEXEC;
+		rv=openat(fd==-100?AT_FDCWD:fd, p, hf, sysarg(argbase,3)&07777);
+		if(rv<0)e=errno;
+		else { struct stat st;			/* snapshot directories for read() */
+			if(fstat(rv,&st)==0 && S_ISDIR(st.st_mode)) dir_open((int)rv,p); }
+		break; }
+	case 469: {	/* readlinkat(fd, path, buf, bufsiz) */
+		int fd=(int32_t)sysarg(argbase,0); char hb[1024]; long n;
+		uint32_t gb=sysarg(argbase,2), gl=sysarg(argbase,3);
+		if(!Knetbsd){ e=EINVAL; break; }
+		if(gl>sizeof hb) gl=sizeof hb;
+		n=readlinkat(fd==-100?AT_FDCWD:fd, hostpath(sysarg(argbase,1)), hb, gl);
+		if(n<0){ e=errno; break; }
+		guest_write(gb,hb,n); rv=n; break; }
+	case 470: {	/* symlinkat(target, fd, linkpath) */
+		int fd=(int32_t)sysarg(argbase,1);
+		char *t, *l;
+		if(!Knetbsd){ e=EINVAL; break; }
+		t=strdup(gstr(sysarg(argbase,0)));	/* target is NOT root-mapped */
+		l=strdup(hostpath(sysarg(argbase,2)));
+		rv=symlinkat(t, fd==-100?AT_FDCWD:fd, l);
+		if(rv<0)e=errno; free(t); free(l); break; }
+	case 471: {	/* unlinkat(fd, path, flag) */
+		int fd=(int32_t)sysarg(argbase,0);
+		if(!Knetbsd){ e=EINVAL; break; }
+		rv=unlinkat(fd==-100?AT_FDCWD:fd, hostpath(sysarg(argbase,1)),
+			    AT_G2H(sysarg(argbase,2)) & AT_REMOVEDIR);
+		if(rv<0)e=errno; break; }
+	case 477: {	/* clock_nanosleep(clock, flags, rqtp, rmtp) -- sleep(1) uses
+			 * this now; timespec is the 64-bit-time_t {sec64, nsec} */
+		int clk=(int)sysarg(argbase,0), fl=(int)sysarg(argbase,1), err;
+		uint32_t rq=sysarg(argbase,2), rm=sysarg(argbase,3);
+		struct timespec req, rem;
+		if(!Knetbsd){ e=EINVAL; break; }
+		req.tv_sec=(int32_t)r32(rq+0); req.tv_nsec=(int32_t)r32(rq+8);
+		memset(&rem,0,sizeof rem);
+		err=clock_nanosleep(clk==3?CLOCK_MONOTONIC:CLOCK_REALTIME,
+				    (fl&1)?TIMER_ABSTIME:0, &req, &rem);
+		if(err){ e=err;
+			if(err==EINTR && rm && !(fl&1)){
+				w32(rm+0,(uint32_t)rem.tv_sec); w32(rm+4,0);
+				w32(rm+8,(uint32_t)rem.tv_nsec); } }
+		else rv=0;
+		break; }
 	case 439: {	/* __stat50(path, buf) */
 		struct stat st; if(!Knetbsd){ e=EINVAL; break; }
 		if(stat(hostpath(sysarg(argbase,0)),&st)<0) e=errno; else put_guest_stat_nb(sysarg(argbase,1),&st); break; }
@@ -2309,7 +2433,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	 * re-enters the wait -- exactly POSIX's "stops do not wake it". */
 	if(e==EINTR){
 		int s, handler=0, interrupts=0;
-		int never = (code==93 || code==209 || code==29 || code==111 || code==294);
+		int never = (code==93 || code==417 || code==209 || code==29 || code==111 || code==294);
 		for(s=1;s<32;s++){
 			if(!Pending[s] || (Gsigmask & sigbit(s))) continue;
 			if(Gsig[s]>1){ handler=1; if(!(Gsig_flags[s]&2)) interrupts=1; }

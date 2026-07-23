@@ -428,17 +428,31 @@ static void exec(void)
 			/* completion regs (VAX spec, relied on by doprnt which
 			 * comments "movcx gobbles registers"): r0=0, r1=src+len,
 			 * r2=0, r3=dst+len, r4=0, r5=0.  Getting r1/r3/r5 wrong here
-			 * fed doprnt's %f layout a garbage dest pointer. */
+			 * fed doprnt's %f layout a garbage dest pointer.
+			 * The spec also guarantees OVERLAP is handled (the result is
+			 * as if the source were read in full first) -- NetBSD's libc
+			 * memmove is just chunked movc3 on that guarantee.  A naive
+			 * forward loop propagated the first byte when dst>src, which
+			 * corrupted bzip2's move-to-front list: every decompression
+			 * whose MTF stream moved a symbol up by >=2 produced wrong
+			 * bytes ("abc" round-tripped as "aac"). */
 			uint32_t len=ops[0].val&0xffff, src=ops[1].addr, dst=ops[2].addr, k;
-			for(k=0;k<len;k++) wb(dst+k, rb(src+k));
+			if(dst>src && dst<src+len)
+				for(k=len;k-- > 0;) wb(dst+k, rb(src+k));
+			else
+				for(k=0;k<len;k++) wb(dst+k, rb(src+k));
 			R[0]=0; R[1]=src+len; R[2]=0; R[3]=dst+len; R[4]=0; R[5]=0;
 			CC_N=0;CC_Z=1;CC_V=0;CC_C=0; break; }
 		case 0x2c: {	/* movc5  len.rw,src.ab,fill.rb,dstlen.rw,dst.ab */
 			/* completion: r0=MAX(slen-dlen,0), r1=src+MIN(slen,dlen),
-			 * r2=0, r3=dst+dlen, r4=0, r5=0 */
+			 * r2=0, r3=dst+dlen, r4=0, r5=0.  Same overlap guarantee as
+			 * movc3 for the moved portion. */
 			uint32_t slen=ops[0].val&0xffff, src=ops[1].addr, fill=ops[2].val&0xff,
 				dlen=ops[3].val&0xffff, dst=ops[4].addr, k;
-			for(k=0;k<dlen;k++) wb(dst+k, k<slen?rb(src+k):fill);
+			if(dst>src && dst<src+slen)
+				for(k=dlen;k-- > 0;) wb(dst+k, k<slen?rb(src+k):fill);
+			else
+				for(k=0;k<dlen;k++) wb(dst+k, k<slen?rb(src+k):fill);
 			R[0]=slen>dlen?slen-dlen:0; R[1]=src+(slen<dlen?slen:dlen);
 			R[2]=0; R[3]=dst+dlen; R[4]=0; R[5]=0;
 			CC_N=0;CC_Z=(slen==dlen);CC_V=0;CC_C=(slen<dlen); break; }
@@ -513,6 +527,15 @@ static void exec(void)
 			int32_t pos=(int32_t)ops[0].val; int size=ops[1].val&0xff; if(size>32) size=32;
 			uint32_t v=size?field_extract(&ops[2],pos,size):0;
 			if(op==0xee && size && size<32 && (v&(1u<<(size-1)))) v |= ~((1u<<size)-1); /* sign-extend extv */
+			{ static int bfdbg=-1;	/* APSIM_BFDBG: log every extract -- this is how
+						 * the bzip2 movc3 bug was cornered (proving the
+						 * bit reader innocent byte by byte) */
+			  if(bfdbg<0) bfdbg=!!getenv("APSIM_BFDBG");
+			  if(bfdbg)
+				fprintf(stderr,"[extzv pc=%08x pos=%d size=%d %s%x base=%08x -> %08x]\n",
+					opc_pc, pos, size, ops[2].isreg?"r":"m",
+					ops[2].isreg?(uint32_t)ops[2].reg:ops[2].addr,
+					ops[2].isreg?R[ops[2].reg]:r32(ops[2].addr), v); }
 			store_opnd(&ops[3],TYPL,v); setNZ((int32_t)v); CC_V=0;CC_C=0; break; }
 		case 0xf0: {	/* insv  src.rl,pos.rl,size.rb,base.vb */
 			int32_t pos=(int32_t)ops[1].val; int size=ops[2].val&0xff; if(size>32) size=32;
