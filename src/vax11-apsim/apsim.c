@@ -652,7 +652,33 @@ static int raise_fault(int s)
 }
 
 /* map a guest path to a host path under Root (static rotating buffers) */
-static char *hostpath(uint32_t gva)
+/* Re-root absolute symlinks: a guest tree extracted from a real distribution
+ * is full of links like /usr/libexec/ld.elf_so -> /libexec/ld.elf_so, whose
+ * targets must resolve under APSIM_ROOT (as chroot would), not on the host.
+ * The host kernel handles relative links naturally; only an absolute target
+ * needs rewriting.  Iterate for chains; give up (leave the path as-is) after
+ * a few hops or on any non-link. */
+static void reroot_links(char *b, size_t bsz)
+{
+	char t[1024]; ssize_t n; int hops;
+	if(!Root) return;
+	if(!strncmp(b,"/dev/",5)) return;	/* host devices stay host devices --
+						 * /dev/stdin itself is an absolute
+						 * symlink (/proc/self/fd/0) that
+						 * must resolve on the host */
+	for(hops=0;hops<8;hops++){
+		n=readlink(b,t,sizeof t - 1);
+		if(n<=0 || t[0]!='/') return;
+		t[n]=0;
+		snprintf(b,bsz,"%s%s",Root,t);
+	}
+}
+
+/* hostpath_nf: root-map WITHOUT resolving a final absolute symlink -- for the
+ * l-family and link-manipulating syscalls (lstat/readlink/unlink/rename/...),
+ * which must operate on the link itself; rerooting there would, e.g., make a
+ * guest unlink() of a symlink delete its target. */
+static char *hostpath_nf(uint32_t gva)
 {
 	static char bufs[4][2048]; static int bi;
 	char *b = bufs[bi=(bi+1)&3];
@@ -664,6 +690,23 @@ static char *hostpath(uint32_t gva)
 	 * curses/rogue open /dev/tty for their raw-mode terminal I/O */
 	if(!strncmp(g,"/dev/",5)) snprintf(b,2048,"%s",g);
 	else if(Root && g[0]=='/') snprintf(b,2048,"%s%s",Root,g);
+	else snprintf(b,2048,"%s",g);
+	return b;
+}
+static char *hostpath(uint32_t gva)
+{
+	char *b = hostpath_nf(gva);
+	reroot_links(b,2048);
+	return b;
+}
+
+/* map a host-side C string through the same guest-root rule (loader paths
+ * like a PT_INTERP's /libexec/ld.elf_so, which never sat in guest memory) */
+static char *hostpath_s(const char *g)
+{
+	static char b[2048];
+	if(!strncmp(g,"/dev/",5)) snprintf(b,2048,"%s",g);
+	else if(Root && g[0]=='/'){ snprintf(b,2048,"%s%s",Root,g); reroot_links(b,2048); }
 	else snprintf(b,2048,"%s",g);
 	return b;
 }
@@ -1384,7 +1427,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		struct stat st;
 		if(fstat(sysarg(argbase,0),&st)<0) e=errno; else put_guest_stat(sysarg(argbase,1),&st); break; }
 	case 10:	/* unlink(path) */
-		if(unlink(hostpath(sysarg(argbase,0)))<0) e=errno; break;
+		if(unlink(hostpath_nf(sysarg(argbase,0)))<0) e=errno; break;
 	case 12:	/* chdir(path) */
 		if(chdir(hostpath(sysarg(argbase,0)))<0) e=errno; break;
 	case 33:	/* access(path, mode) */
@@ -1392,9 +1435,9 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 15:	/* chmod(path, mode) */
 		if(chmod(hostpath(sysarg(argbase,0)), sysarg(argbase,1)&07777)<0) e=errno; break;
 	case 9:	/* link(name1, name2) */
-		if(link(hostpath(sysarg(argbase,0)), hostpath(sysarg(argbase,1)))<0) e=errno; break;
+		if(link(hostpath(sysarg(argbase,0)), hostpath_nf(sysarg(argbase,1)))<0) e=errno; break;
 	case 128:	/* rename(from, to) */
-		if(rename(hostpath(sysarg(argbase,0)), hostpath(sysarg(argbase,1)))<0) e=errno; break;
+		if(rename(hostpath_nf(sysarg(argbase,0)), hostpath_nf(sysarg(argbase,1)))<0) e=errno; break;
 	case 41: {	/* dup(oldfd) or dup2 when the 0100 bit is set on oldfd */
 		uint32_t of=sysarg(argbase,0);
 		if(of & 0100) rv=dup2(of & ~0100, sysarg(argbase,1));	/* dup2(old,new) */
@@ -1567,7 +1610,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		struct stat st; char *p=hostpath(sysarg(argbase,0));
 		if(stat(p,&st)<0) e=errno; else put_guest_stat42(sysarg(argbase,1),&st); break; }
 	case 40: {	/* lstat(path, buf) */
-		struct stat st; char *p=hostpath(sysarg(argbase,0));
+		struct stat st; char *p=hostpath_nf(sysarg(argbase,0));
 		if(lstat(p,&st)<0) e=errno; else put_guest_stat42(sysarg(argbase,1),&st); break; }
 	case 62: {	/* fstat(fd,buf) [BSD]  /  fcntl(fd,cmd,arg) [System III] */
 		struct stat st;
@@ -1806,10 +1849,10 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 				guest_write(cb,u,sizeof u); rv=0; }
 			else e=EINVAL;
 			break; }
-		if(symlink(gstr(sysarg(argbase,0)), hostpath(sysarg(argbase,1)))<0) e=errno; break;
+		if(symlink(gstr(sysarg(argbase,0)), hostpath_nf(sysarg(argbase,1)))<0) e=errno; break;
 	case 58: {	/* readlink(path, buf, bufsiz) -> byte count */
 		char tmp[1024]; uint32_t bs=sysarg(argbase,2);
-		int n=readlink(hostpath(sysarg(argbase,0)), tmp, sizeof tmp);
+		int n=readlink(hostpath_nf(sysarg(argbase,0)), tmp, sizeof tmp);
 		if(n<0){ e=errno; break; }
 		if((uint32_t)n>bs) n=bs;
 		guest_write(sysarg(argbase,1), tmp, n); rv=n; break; }
@@ -1912,16 +1955,29 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			NB_mmap_next=(NB_mmap_next+align-1)&~(align-1);
 			if(Dbg) fprintf(stderr,"{mmap MAP_ALIGNED(%u) -> 0x%08x}\n",alog,NB_mmap_next);
 		}
-		if(flags&0x10) rv=addr;				/* MAP_FIXED: honor request */
-		else if(flags&0x1000){ rv=NB_mmap_next; NB_mmap_next+=len; }  /* MAP_ANON */
-		else if(fd>=0){					/* file-backed: read it in */
-			uint32_t base=NB_mmap_next, i; off_t pos;
-			unsigned char *tmp; long got;
-			NB_mmap_next+=len;
+		/* Address selection and content population are independent:
+		 * MAP_FIXED picks the caller's address but the file (or the
+		 * zero-fill for MAP_ANON) must still land there -- ld.elf_so
+		 * maps every library's data segment MAP_FIXED inside the range
+		 * it reserved, and the old "honor the address, load nothing"
+		 * handed rtld an image whose data segment read as zeros. */
+		if(flags&0x10) rv=addr;				/* MAP_FIXED */
+		else { rv=NB_mmap_next; NB_mmap_next+=len; }
+		if(flags&0x1000){				/* MAP_ANON: zero-fill.
+				 * Fresh pages are calloc'd, but a re-mapped range
+				 * (rtld's bss overlay on the tail of a file map)
+				 * holds stale bytes that MUST vanish. */
+			static char zpg[4096]; uint32_t o, n;
+			for(o=0;o<len;o+=n){ n=len-o>4096?4096:len-o; guest_write(rv+o,zpg,n); }
+		} else if(fd>=0){				/* file-backed: read it in */
+			off_t pos; unsigned char *tmp; long got;
+			static char zpg[4096]; uint32_t o, n;
 			pos=(off_t)sysarg(argbase,6) | ((off_t)sysarg(argbase,7)<<32);
 			tmp=malloc(len); got=pread(fd,tmp,len,pos);
-			for(i=0;got>0 && i<(uint32_t)got;i++) wb(base+i,tmp[i]);
-			free(tmp); rv=base;
+			if(got<0){ e=errno; free(tmp); break; }
+			if(got>0) guest_write(rv,(char*)tmp,got);
+			for(o=got;o<len;o+=n){ n=len-o>4096?4096:len-o; guest_write(rv+o,zpg,n); }
+			free(tmp);
 		} else e=EINVAL;
 		break; }
 	case 73:	/* munmap -- accept (sparse VA is not reclaimed) */
@@ -2041,7 +2097,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		int f1=(int32_t)sysarg(argbase,0), f2=(int32_t)sysarg(argbase,2);
 		char *n1, *n2;
 		if(!Knetbsd){ e=EINVAL; break; }
-		n1=strdup(hostpath(sysarg(argbase,1))); n2=strdup(hostpath(sysarg(argbase,3)));
+		n1=strdup(hostpath_nf(sysarg(argbase,1))); n2=strdup(hostpath_nf(sysarg(argbase,3)));
 		rv=renameat(f1==-100?AT_FDCWD:f1, n1, f2==-100?AT_FDCWD:f2, n2);
 		if(rv<0)e=errno; free(n1); free(n2); break; }
 	case 461: {	/* mkdirat(fd, path, mode) */
@@ -2108,7 +2164,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		uint32_t gb=sysarg(argbase,2), gl=sysarg(argbase,3);
 		if(!Knetbsd){ e=EINVAL; break; }
 		if(gl>sizeof hb) gl=sizeof hb;
-		n=readlinkat(fd==-100?AT_FDCWD:fd, hostpath(sysarg(argbase,1)), hb, gl);
+		n=readlinkat(fd==-100?AT_FDCWD:fd, hostpath_nf(sysarg(argbase,1)), hb, gl);
 		if(n<0){ e=errno; break; }
 		guest_write(gb,hb,n); rv=n; break; }
 	case 470: {	/* symlinkat(target, fd, linkpath) */
@@ -2116,13 +2172,13 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		char *t, *l;
 		if(!Knetbsd){ e=EINVAL; break; }
 		t=strdup(gstr(sysarg(argbase,0)));	/* target is NOT root-mapped */
-		l=strdup(hostpath(sysarg(argbase,2)));
+		l=strdup(hostpath_nf(sysarg(argbase,2)));
 		rv=symlinkat(t, fd==-100?AT_FDCWD:fd, l);
 		if(rv<0)e=errno; free(t); free(l); break; }
 	case 471: {	/* unlinkat(fd, path, flag) */
 		int fd=(int32_t)sysarg(argbase,0);
 		if(!Knetbsd){ e=EINVAL; break; }
-		rv=unlinkat(fd==-100?AT_FDCWD:fd, hostpath(sysarg(argbase,1)),
+		rv=unlinkat(fd==-100?AT_FDCWD:fd, hostpath_nf(sysarg(argbase,1)),
 			    AT_G2H(sysarg(argbase,2)) & AT_REMOVEDIR);
 		if(rv<0)e=errno; break; }
 	case 477: {	/* clock_nanosleep(clock, flags, rqtp, rmtp) -- sleep(1) uses
@@ -2149,7 +2205,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		if(fstat(sysarg(argbase,0),&st)<0) e=errno; else put_guest_stat_nb(sysarg(argbase,1),&st); break; }
 	case 441: {	/* __lstat50(path, buf) */
 		struct stat st; if(!Knetbsd){ e=EINVAL; break; }
-		if(lstat(hostpath(sysarg(argbase,0)),&st)<0) e=errno; else put_guest_stat_nb(sysarg(argbase,1),&st); break; }
+		if(lstat(hostpath_nf(sysarg(argbase,0)),&st)<0) e=errno; else put_guest_stat_nb(sysarg(argbase,1),&st); break; }
 	case 390: {	/* __getdents30(fd, buf, count) -- modern NetBSD dirent:
 			 * d_fileno u64 @0, d_reclen u16 @8, d_namlen u16 @10,
 			 * d_type u8 @12, name @13; reclen = (13+len+1+7)&~7 */
@@ -2321,13 +2377,13 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		rv=(uint32_t)r; rv2=(uint32_t)((uint64_t)r>>32); break; }
 	case 274:	/* lchmod(path, mode) -- Linux has no lchmod; chmod unless symlink */
 		if(!Knetbsd){ e=EINVAL; break; }
-		{ struct stat lst; char *p=hostpath(sysarg(argbase,0));
+		{ struct stat lst; char *p=hostpath_nf(sysarg(argbase,0));
 		  if(lstat(p,&lst)==0 && S_ISLNK(lst.st_mode)) { rv=0; break; }	/* modes on symlinks: no-op */
 		  if(chmod(p,sysarg(argbase,1)&07777)<0) e=errno; }
 		break;
 	case 275:	/* lchown(path, uid, gid) */
 		if(!Knetbsd){ e=EINVAL; break; }
-		if(lchown(hostpath(sysarg(argbase,0)),(uid_t)sysarg(argbase,1),(gid_t)sysarg(argbase,2))<0) e=errno;
+		if(lchown(hostpath_nf(sysarg(argbase,0)),(uid_t)sysarg(argbase,1),(gid_t)sysarg(argbase,2))<0) e=errno;
 		break;
 	case 423:	/* __futimes50(fd, tv[2]) -- timeval50 {time_t64, usec32} = 12 bytes */
 	case 424: {	/* __lutimes50(path, tv[2]) */
@@ -2336,7 +2392,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		if(tp){ tv[0].tv_sec=(int32_t)r32(tp+0);  tv[0].tv_usec=(int32_t)r32(tp+8);
 			tv[1].tv_sec=(int32_t)r32(tp+12); tv[1].tv_usec=(int32_t)r32(tp+20); tvp=tv; }
 		if(code==423){ if(futimes((int)sysarg(argbase,0),tvp)<0) e=errno; }
-		else { if(lutimes(hostpath(sysarg(argbase,0)),tvp)<0) e=errno; }
+		else { if(lutimes(hostpath_nf(sysarg(argbase,0)),tvp)<0) e=errno; }
 		break; }
 	case 420: {	/* __utimes50(path, tv[2]) */
 		uint32_t tp=sysarg(argbase,1); struct timeval tv[2], *tvp=0;
@@ -3032,7 +3088,13 @@ static uint32_t NB_lwp_private;			/* _lwp_setprivate TCB pointer (TLS) */
 static uint32_t rd32le(const unsigned char *p){ return p[0]|p[1]<<8|p[2]<<16|(uint32_t)p[3]<<24; }
 static uint32_t rd16le(const unsigned char *p){ return p[0]|p[1]<<8; }
 
-static uint32_t load_elf(const char *path)
+/* Load one ELF image's PT_LOADs at p_vaddr+base (base nonzero only for the
+ * ET_DYN interpreter).  Fills *interp with a PT_INTERP path if present.
+ * Returns e_entry (+base); *ptop = highest mapped VA (for the brk). */
+#define RTLD_BASE 0x70000000u		/* where ld.elf_so itself is placed */
+static uint32_t NB_interp_base;		/* 0 = static; else AT_BASE for rtld */
+static uint32_t load_elf_obj(const char *path, uint32_t base, char *interp,
+			     uint32_t *ptop, int is_main)
 {
 	FILE *f=fopen(path,"rb");
 	unsigned char eh[52], ph[32];
@@ -3045,17 +3107,24 @@ static uint32_t load_elf(const char *path)
 	phoff     = rd32le(eh+28);
 	phentsize = rd16le(eh+42);
 	phnum     = rd16le(eh+44);
-	NB_entry = entry; NB_phent = phentsize; NB_phnum = phnum; NB_phdr_va = 0;
+	if(is_main){ NB_entry = entry; NB_phent = phentsize; NB_phnum = phnum; NB_phdr_va = 0; }
 	for(i=0;i<phnum;i++){
 		uint32_t ptype, poff, pvaddr, pfilesz, pmemsz;
 		fseek(f, phoff+i*phentsize, SEEK_SET);
 		if(fread(ph,1,32,f)!=32) die("%s: short program header", path);
 		ptype = rd32le(ph+0);
-		if(ptype!=1) continue;			/* PT_LOAD only */
 		poff    = rd32le(ph+4);
-		pvaddr  = rd32le(ph+8);
+		pvaddr  = rd32le(ph+8) + base;
 		pfilesz = rd32le(ph+16);
 		pmemsz  = rd32le(ph+20);
+		if(ptype==3 && interp){			/* PT_INTERP */
+			uint32_t n=pfilesz; if(n>255) n=255;
+			fseek(f, poff, SEEK_SET);
+			if(fread(interp,1,n,f)!=n) die("%s: short PT_INTERP", path);
+			interp[n]=0;
+			continue;
+		}
+		if(ptype!=1) continue;			/* PT_LOAD only */
 		if(pfilesz){
 			unsigned char *seg=malloc(pfilesz);
 			fseek(f, poff, SEEK_SET);
@@ -3063,15 +3132,40 @@ static uint32_t load_elf(const char *path)
 			guest_write(pvaddr, seg, pfilesz);
 			free(seg);
 		}
-		if(poff<=phoff && phoff<poff+pfilesz)	/* segment holding the phdrs */
+		if(is_main && poff<=phoff && phoff<poff+pfilesz)	/* segment holding the phdrs */
 			NB_phdr_va = pvaddr + (phoff - poff);
 		if(pvaddr+pmemsz>top) top=pvaddr+pmemsz;	/* bss reads as 0 (calloc'd pages) */
 	}
 	fclose(f);
+	if(ptop) *ptop=top;
+	return entry+base;
+}
+
+static uint32_t load_elf(const char *path)
+{
+	char interp[256]; uint32_t top=0, entry, start;
+	interp[0]=0;
+	entry = load_elf_obj(path, 0, interp, &top, 1);
 	Brk = (top + PGMASK) & ~PGMASK;
+	NB_interp_base = 0;
+	start = entry;
+	if(interp[0]){
+		/* Dynamic: the kernel maps the interpreter too and starts THERE;
+		 * ld.elf_so relocates itself, loads the DT_NEEDED libraries via
+		 * open+mmap, and jumps to the main program's entry (from AT_ENTRY).
+		 * The interp path is a guest path -- map it under APSIM_ROOT. */
+		NB_interp_base = RTLD_BASE;
+		start = load_elf_obj(hostpath_s(interp), RTLD_BASE, 0, 0, 0);
+		if(Dbg||Trace) fprintf(stderr,"apsim: interp %s at 0x%08x\n", interp, RTLD_BASE);
+	}
 	Knetbsd=1; KernAuto=0;				/* ELF VAX == NetBSD personality */
-	if(Dbg||Trace) fprintf(stderr,"apsim: loaded ELF32-VAX, entry=0x%08x brk=0x%08x\n", entry, Brk);
-	return entry;
+	if(Dbg||Trace) fprintf(stderr,"apsim: loaded ELF32-VAX, entry=0x%08x brk=0x%08x\n", start, Brk);
+	/* NetBSD/vax setregs starts a process at e_entry + 2: the entry symbol
+	 * begins with a 2-byte procedure register-save mask.  Static crt0 pads
+	 * the slot with `nop;nop` (why entering at +0 used to work) but
+	 * ld.elf_so's _rtld_start has a real `.word 0` there -- 0x00 opcodes,
+	 * i.e. halt -- so honoring the convention is mandatory. */
+	return start+2;
 }
 
 /* Dispatch on the file's magic: ELF -> load_elf (entry is real code); a.out ->
@@ -3201,7 +3295,7 @@ static uint32_t setup_stack_nb(int argc, char **argv, char **envp)
 	aux[na++]=NB_AT_PHENT;  aux[na++]=NB_phent;
 	aux[na++]=NB_AT_PHNUM;  aux[na++]=NB_phnum;
 	aux[na++]=NB_AT_PAGESZ; aux[na++]=PGSZ;
-	aux[na++]=NB_AT_BASE;   aux[na++]=0;
+	aux[na++]=NB_AT_BASE;   aux[na++]=NB_interp_base;	/* 0 = static */
 	aux[na++]=NB_AT_FLAGS;  aux[na++]=0;
 	aux[na++]=NB_AT_ENTRY;  aux[na++]=NB_entry;
 	aux[na++]=NB_AT_STACKBASE; aux[na++]=USRSTACK;

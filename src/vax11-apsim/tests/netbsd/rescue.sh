@@ -140,9 +140,25 @@ fi
 # map back -- USR1 (guest 30 = Linux SIGPWR!) and INFO (no Linux twin at all,
 # bridged via SIGSTKFLT) are the treacherous ones
 check "kill -USR1 across processes" 0 "GOT-USR1" \
-	"$R/sh" -c 'trap "echo GOT-USR1" USR1; ( kill -USR1 $$ ); :'
+	"$R/sh" -c 'trap "g=1" USR1; ( kill -USR1 $$ ); while [ -z "$g" ]; do :; done; echo GOT-USR1'
 check "kill -INFO across processes" 0 "GOT-INFO" \
-	"$R/sh" -c 'trap "echo GOT-INFO" INFO; ( kill -INFO $$ ); :'
+	"$R/sh" -c 'trap "g=1" INFO; ( kill -INFO $$ ); while [ -z "$g" ]; do :; done; echo GOT-INFO'
+
+# DYNAMIC binaries (opt-in: needs ld.elf_so + shared libs from base.tgz in
+# NBROOT -- ./libexec/ld.elf_so ./lib ./usr/lib plus some ./bin tools).
+# PT_INTERP loading, rtld self-relocation, shared libc, and a fork+exec
+# pipeline of dynamically-linked processes.
+if [ -n "$NBROOT" ] && [ -x "$NBROOT/libexec/ld.elf_so" ] && [ -x "$NBROOT/bin/echo" ]; then
+	got=$(APSIM_ROOT="$NBROOT" timeout 20 "$APSIM" "$NBROOT/bin/echo" dyn hello 2>/dev/null)
+	if [ "$got" = "dyn hello" ]; then echo "ok    dynamic echo (ld.elf_so + libc.so)"
+	else echo "FAIL  dynamic echo: got [$got]"; fail=1; fi
+	if [ -x "$NBROOT/bin/sh" ]; then
+		got=$(APSIM_ROOT="$NBROOT" APSIM_ENV="PATH=/bin|HOME=/" timeout 30 "$APSIM" \
+			"$NBROOT/bin/sh" -c 'echo -e "apple\nbanana" | sh -c "cat" | sh -c "cat"' 2>/dev/null | tail -1)
+		if [ "$got" = "banana" ]; then echo "ok    dynamic sh pipeline (fork+exec of PT_INTERP binaries)"
+		else echo "FAIL  dynamic pipeline: got [$got]"; fail=1; fi
+	fi
+fi
 
 # full-screen vi (opt-in: needs a NetBSD terminfo db).  Extract base.tgz's
 # ./usr/share/misc/terminfo.cdb into $NBROOT and this drives nvi through a

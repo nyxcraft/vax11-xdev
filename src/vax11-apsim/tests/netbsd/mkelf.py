@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # Wrap the .text of a vax11-as a.out into a minimal static ELF32-VAX EXEC,
 # mimicking a NetBSD/vax binary: one R+E PT_LOAD covering [ELF headers | text]
-# mapped at BASE, e_entry pointing straight at the code (no a.out entry mask,
+# mapped at BASE, e_entry at the code minus the 2-byte entry-mask slot the
+# kernel skips (start = e_entry + 2, like NetBSD setregs; nb1.s pads with nops;
 # since our test program has none).  The program must be position-independent
 # (our nb1.s builds its string on the stack), so no relocation is needed.
 import struct, sys

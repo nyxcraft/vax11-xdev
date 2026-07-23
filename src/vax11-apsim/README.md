@@ -269,7 +269,7 @@ gated: `times` for the old ABI), `setgid`/`setegid`/`seteuid`(181-183),
 user mode** (pops PC+PSL; NetBSD libc uses it in context-restore paths) -- it
 had been misclassified as privileged.
 
-**Working now** (all in `tests/netbsd/rescue.sh`, 27 checks): `sh` and `ksh`
+**Working now** (all in `tests/netbsd/rescue.sh`, 29 checks): `sh` and `ksh`
 with pipelines (fork+pipe+execve+wait), globs, and `$((...))` arithmetic;
 `ls`/`ls -la`/`ls -l` (full fts + getdents; **owner/group names** resolved from
 a real NetBSD `pwd.db` via `pread`+`pathconf` when a root is supplied, numeric
@@ -378,11 +378,42 @@ a symbol up by >= 2 corrupted.  Fixed with a backward copy on forward
 overlap (movc5's moved portion too); `tests/netbsd/movc3o.s` pins the
 semantics and `rescue.sh` round-trips bzip2.
 
-Remaining known gap: nothing on the current surface -- kqueue and the
-cross-process items (ptrace, shmat-as-MAP_SHARED) stay unimplemented until
-something needs them; siginfo bodies carry `si_signo` only; `ps` wants the
-KERN_PROC sysctl and dynamic binaries want `ld.elf_so` (only static ones
-run).
+**Dynamic ELF -- the whole base system runs.**  `PT_INTERP` support: the
+loader maps the main executable, then maps `ld.elf_so` (ET_DYN, at
+0x70000000) and starts *there* with `AT_BASE` set; rtld relocates itself,
+mmaps the `DT_NEEDED` shared libraries, and jumps to the program's entry
+from `AT_ENTRY`.  Three things had to be true for that to work:
+
+- *Start at `e_entry + 2`* -- NetBSD/vax `setregs` skips the entry symbol's
+  2-byte register-save mask.  Static crt0 pads the slot with `nop;nop`
+  (which is why entering at +0 had worked), but `_rtld_start` has a real
+  `.word 0` there: two 0x00 opcodes, i.e. `halt`.
+- *mmap correctness*: `MAP_FIXED` must still load the file (rtld places
+  every library's data segment with `MAP_FIXED` inside a reserved range;
+  "honor the address, load nothing" handed it zeros), and `MAP_ANON` must
+  zero-fill explicitly (fresh pages are calloc'd, but rtld overlays bss on
+  the tail of a file mapping, where stale file bytes lurk).
+- *Absolute symlinks re-rooted*: a real distribution tree is full of links
+  like `/usr/libexec/ld.elf_so -> /libexec/ld.elf_so`, whose targets must
+  resolve under `APSIM_ROOT` (as chroot would), not on the host.
+  `hostpath` now iteratively rewrites absolute link targets -- except for
+  the l-family/link-manipulating syscalls (`lstat`, `readlink`, `unlink`,
+  `rename`, ...), which operate on the link itself (a re-rooted guest
+  `unlink` of a symlink would have deleted its *target*), and `/dev/*`,
+  which stays host-side (`/dev/stdin` is itself an absolute symlink).
+
+With base.tgz extracted as the guest root, the dynamically-linked userland
+just works: `sh`/`ksh`/`csh`, `awk`, `sed`, `sort`, `wc`, `bc`, `dc`, `m4`,
+`tr`, `cut`, `diff`, `find`, `du`, `env`, `grep`, `cksum`, `date`, `id`
+(name resolution via the shared nsswitch/db stack), `uname`, and
+full-screen dynamic `nvi` with shared libcurses -- plus interactive dynamic
+`ksh` with the complete job-control loop (`^Z`/`jobs`/`fg`).  rtld runs the
+same syscall surface the static world already used (open/mmap/munmap/
+mprotect/`__fstat50`/`issetugid`/`_lwp_setprivate`).
+
+Remaining known gap: kqueue and the cross-process items (ptrace,
+shmat-as-MAP_SHARED) stay unimplemented until something needs them; siginfo
+bodies carry `si_signo` only; `ps` wants the KERN_PROC sysctl.
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an
