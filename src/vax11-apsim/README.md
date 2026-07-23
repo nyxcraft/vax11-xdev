@@ -269,7 +269,7 @@ gated: `times` for the old ABI), `setgid`/`setegid`/`seteuid`(181-183),
 user mode** (pops PC+PSL; NetBSD libc uses it in context-restore paths) -- it
 had been misclassified as privileged.
 
-**Working now** (all in `tests/netbsd/rescue.sh`, 19 checks): `sh` and `ksh`
+**Working now** (all in `tests/netbsd/rescue.sh`, 22 checks): `sh` and `ksh`
 with pipelines (fork+pipe+execve+wait), globs, and `$((...))` arithmetic;
 `ls`/`ls -la`/`ls -l` (full fts + getdents; **owner/group names** resolved from
 a real NetBSD `pwd.db` via `pread`+`pathconf` when a root is supplied, numeric
@@ -332,9 +332,27 @@ prompt -- **works in `ksh`**.  Closing it took three more kernel behaviours:
   nesting slot (`tests/netbsd/intrjmp.c` regression-guards 20 of them).
   a.out personalities keep the classic 4.2-style frame.
 
+**Complete signal numbering and real networking.**  The guest<->host signal
+maps now cover the whole NetBSD 1-31 range: SIGXCPU/XFSZ/VTALRM/PROF/USR1/USR2
+translate to their (differently numbered) Linux twins -- guest `kill -USR1`
+between guest processes crosses the host as Linux SIGUSR1(10), where the raw
+number 30 would have been Linux SIGPWR -- and SIGINFO (`^T`), which has no
+Linux equivalent, is bridged through the otherwise-unused SIGSTKFLT so it
+round-trips too.  `__setitimer50`/`__getitimer50`(425/426) provide NetBSD's
+`alarm(3)` and interval timers.  Host errnos are translated to BSD numbering
+at the single syscall-return point (`errno_h2g`): the first 34 are shared v7
+inheritance, but above that Linux and BSD diverge completely -- EAGAIN and
+EDEADLK are literally swapped, and the whole socket range (Linux 88-115) sits
+at BSD 36-61, so NetBSD's perror decoded Linux ECONNREFUSED(111) as "Previous
+owner died".  Guest sockaddrs are read/written in the 4.3-Reno `{sa_len,
+sa_family}` form under NetBSD (the 4.2 `{u16 family}` form otherwise).  With
+those four, **the NetBSD `ftp` binary fetches a file over loopback HTTP**
+under opt-in `APSIM_NET` (it arms `__setitimer50` twenty times per transfer),
+and `kill -USR1`/`-INFO` traps fire across guest processes.
+
 Remaining known gap: nothing on the current surface -- kqueue and the
 cross-process items (ptrace, shmat-as-MAP_SHARED) stay unimplemented until
-something needs them.
+something needs them; siginfo bodies carry `si_signo` only.
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an

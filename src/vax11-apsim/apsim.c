@@ -385,6 +385,12 @@ static int sig_g2h(int g)	/* guest (BSD) signal -> Linux host (0=none) */
 	case 16: return SIGURG;  case 17: return SIGSTOP; case 18: return SIGTSTP;
 	case 19: return SIGCONT; case 20: return SIGCHLD; case 21: return SIGTTIN;
 	case 22: return SIGTTOU; case 23: return SIGIO;   case 28: return SIGWINCH;
+	case 24: return SIGXCPU; case 25: return SIGXFSZ;
+	case 26: return SIGVTALRM; case 27: return SIGPROF;
+	case 29: return SIGSTKFLT;	/* SIGINFO (^T) has no Linux twin; bridge it
+					 * through the otherwise-unused SIGSTKFLT so
+					 * guest-to-guest kill -INFO round-trips */
+	case 30: return SIGUSR1; case 31: return SIGUSR2;
 	default: return 0;
 	}
 }
@@ -398,6 +404,10 @@ static int sig_h2g(int h)	/* Linux host signal -> guest (BSD) (0=not forwarded) 
 	if(h==SIGURG)return 16;  if(h==SIGSTOP)return 17; if(h==SIGTSTP)return 18;
 	if(h==SIGCONT)return 19; if(h==SIGCHLD)return 20; if(h==SIGTTIN)return 21;
 	if(h==SIGTTOU)return 22; if(h==SIGIO)return 23;   if(h==SIGWINCH)return 28;
+	if(h==SIGXCPU)return 24; if(h==SIGXFSZ)return 25;
+	if(h==SIGVTALRM)return 26; if(h==SIGPROF)return 27;
+	if(h==SIGSTKFLT)return 29;	/* the SIGINFO bridge */
+	if(h==SIGUSR1)return 30; if(h==SIGUSR2)return 31;
 	return 0;
 }
 static void on_host_signal(int hs){ int g=sig_h2g(hs); if(g){ Pending[g]=1; SigRaised=1; } }
@@ -406,7 +416,8 @@ static void on_host_signal(int hs){ int g=sig_h2g(hs); if(g){ Pending[g]=1; SigR
 static int sig_dfl_action(int s)
 {
 	switch(s){
-	case 16: case 19: case 20: case 23: case 28: return 1;	/* URG CONT CHLD IO WINCH */
+	case 16: case 19: case 20: case 23: case 28:
+	case 29: return 1;	/* URG CONT CHLD IO WINCH INFO */
 	case 17: case 18: case 21: case 22: return 2;		/* STOP TSTP TTIN TTOU */
 	default: return 0;
 	}
@@ -429,7 +440,9 @@ static int wait_status_42(int st)
 static void install_signal_handlers(void)
 {
 	int hs[] = { SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGALRM, SIGPIPE,
-		     SIGCHLD, SIGCONT, SIGTSTP, SIGTTIN, SIGTTOU, SIGWINCH };
+		     SIGCHLD, SIGCONT, SIGTSTP, SIGTTIN, SIGTTOU, SIGWINCH,
+		     SIGURG, SIGIO, SIGUSR1, SIGUSR2, SIGVTALRM, SIGPROF,
+		     SIGXCPU, SIGXFSZ, SIGSTKFLT };
 		     /* SIGTTIN/SIGTTOU caught so the *guest's* disposition decides:
 		      * a job-control shell sets them SIG_IGN while it hands the
 		      * terminal around; if the host kept its default (stop), the
@@ -745,10 +758,66 @@ static void dir_close(int fd)
 	if(s){ free(s->buf); s->buf=0; s->fd=-1; s->len=s->off=0; }
 }
 
+static int errno_h2g(int e);
 static void syscall_ret(uint32_t v1, uint32_t v2, int err)
 {
-	if(err){ CC_C=1; R[0]=err; }
+	if(err){ CC_C=1; R[0]=(uint32_t)errno_h2g(err); }
 	else { CC_C=0; R[0]=v1; R[1]=v2; }
+}
+
+/* Host (Linux) errno -> guest (BSD) errno.  The first 34 are the shared v7
+ * inheritance and pass through; above that Linux and BSD diverge completely
+ * -- EAGAIN and EDEADLK are literally swapped, and the whole socket range
+ * (Linux 88-115) sits at BSD 36-61 -- so a passthrough had NetBSD's perror
+ * decoding Linux ECONNREFUSED(111) as "Previous owner died".  BSD numbering
+ * here is common to 4.2/4.3/NetBSD (v7/sys3 guests never saw errno > 34, so
+ * the mapping is harmless for them). */
+static int errno_h2g(int e)
+{
+	switch(e){
+	case EAGAIN:	return 35;	/* EWOULDBLOCK/EAGAIN */
+	case EDEADLK:	return 11;
+	case ENAMETOOLONG: return 63;
+	case ENOLCK:	return 77;
+	case ENOSYS:	return 78;
+	case ENOTEMPTY:	return 66;
+	case ELOOP:	return 62;
+	case ENOMSG:	return 83;
+	case EIDRM:	return 82;
+	case EOVERFLOW:	return 84;
+	case EILSEQ:	return 85;
+	case ENOTSOCK:	return 38;
+	case EDESTADDRREQ: return 39;
+	case EMSGSIZE:	return 40;
+	case EPROTOTYPE: return 41;
+	case ENOPROTOOPT: return 42;
+	case EPROTONOSUPPORT: return 43;
+	case ESOCKTNOSUPPORT: return 44;
+	case EOPNOTSUPP: return 45;
+	case EPFNOSUPPORT: return 46;
+	case EAFNOSUPPORT: return 47;
+	case EADDRINUSE: return 48;
+	case EADDRNOTAVAIL: return 49;
+	case ENETDOWN:	return 50;
+	case ENETUNREACH: return 51;
+	case ENETRESET:	return 52;
+	case ECONNABORTED: return 53;
+	case ECONNRESET: return 54;
+	case ENOBUFS:	return 55;
+	case EISCONN:	return 56;
+	case ENOTCONN:	return 57;
+	case ESHUTDOWN:	return 58;
+	case ETOOMANYREFS: return 59;
+	case ETIMEDOUT:	return 60;
+	case ECONNREFUSED: return 61;
+	case EHOSTDOWN:	return 64;
+	case EHOSTUNREACH: return 65;
+	case EALREADY:	return 37;
+	case EINPROGRESS: return 36;
+	case ESTALE:	return 70;
+	case EDQUOT:	return 69;
+	default:	return e;	/* 1-34 shared; anything else verbatim */
+	}
 }
 
 /* fetch syscall arg i (0-based) from the calls frame: ap+4 + 4*i */
@@ -763,10 +832,13 @@ static uint32_t sysarg(uint32_t argbase, int i){ return r32(argbase+4*i); }
 static int Gnet;			/* APSIM_NET: sockets enabled */
 
 /* guest sockaddr at gaddr -> host *ss; returns host addrlen, or -1 if the
- * address family is unsupported. */
+ * address family is unsupported.  4.2BSD lays out {u16 family, ...}; the
+ * 4.3-Reno/NetBSD form is {u8 len, u8 family, ...} -- reading a 16-bit
+ * family under NetBSD yielded len|family<<8 and every connect() failed
+ * "address family not supported". */
 static int sockaddr_g2h(uint32_t gaddr, struct sockaddr_storage *ss)
 {
-	int fam = r16(gaddr);
+	int fam = Knetbsd ? rb(gaddr+1) : r16(gaddr);
 	memset(ss, 0, sizeof *ss);
 	if(fam==AF_INET){			/* 16-byte sockaddr_in, fields verbatim */
 		struct sockaddr_in *si=(struct sockaddr_in*)ss;
@@ -791,7 +863,8 @@ static void sockaddr_h2g(struct sockaddr *sa, uint32_t gaddr, uint32_t glenp)
 	unsigned char b[16];
 	if(gaddr){
 		memset(b,0,sizeof b);
-		b[0]=sa->sa_family & 0xff;			/* u_short family, little-endian */
+		if(Knetbsd){ b[0]=16; b[1]=sa->sa_family & 0xff; }	/* sa_len, sa_family */
+		else b[0]=sa->sa_family & 0xff;		/* u_short family, little-endian */
 		if(sa->sa_family==AF_INET){
 			struct sockaddr_in *si=(struct sockaddr_in*)sa;
 			memcpy(b+2,&si->sin_port,2); memcpy(b+4,&si->sin_addr,4);
@@ -1906,6 +1979,38 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		if(nanosleep(&req,&rem)<0){ e=errno;		/* EINTR: report remaining */
 			if(rm){ w32(rm+0,(uint32_t)rem.tv_sec); w32(rm+4,0); w32(rm+8,rem.tv_nsec); } }
 		break; }
+	case 425: case 426: {	/* __setitimer50(which,new,old) / __getitimer50(which,val)
+			 * NetBSD alarm(3) is setitimer(ITIMER_REAL) in libc, so every
+			 * timeout user (ftp, ping, ...) lands here.  itimerval is a
+			 * pair of 64-bit-time_t timevals: {sec64@0, usec@8} = 12 each,
+			 * interval@0 value@12.  VIRTUAL/PROF tick on host CPU time,
+			 * which runs hot relative to emulated instructions -- fine for
+			 * their profiling role. */
+		int which=(int)sysarg(argbase,0), hw;
+		uint32_t np, op; struct itimerval nv, ov;
+		if(!Knetbsd){ e=EINVAL; break; }
+		hw = which==0?ITIMER_REAL : which==1?ITIMER_VIRTUAL :
+		     which==2?ITIMER_PROF : -1;
+		if(hw<0){ e=EINVAL; break; }
+		memset(&ov,0,sizeof ov);
+		if(code==426){
+			op=sysarg(argbase,1);
+			if(getitimer(hw,&ov)<0){ e=errno; break; }
+		} else {
+			np=sysarg(argbase,1); op=sysarg(argbase,2);
+			if(!np){ e=EFAULT; break; }
+			memset(&nv,0,sizeof nv);
+			nv.it_interval.tv_sec=(int32_t)r32(np+0);  nv.it_interval.tv_usec=(int32_t)r32(np+8);
+			nv.it_value.tv_sec=(int32_t)r32(np+12);    nv.it_value.tv_usec=(int32_t)r32(np+20);
+			if(setitimer(hw,&nv,&ov)<0){ e=errno; break; }
+		}
+		if(op){
+			w32(op+0,(uint32_t)ov.it_interval.tv_sec);  w32(op+4,0);
+			w32(op+8,(uint32_t)ov.it_interval.tv_usec);
+			w32(op+12,(uint32_t)ov.it_value.tv_sec);    w32(op+16,0);
+			w32(op+20,(uint32_t)ov.it_value.tv_usec);
+		}
+		rv=0; break; }
 	case 427: {	/* __clock_gettime50(clk, ts) -- 64-bit time_t */
 		int clk=(int)sysarg(argbase,0); uint32_t tsp=sysarg(argbase,1); struct timespec ts;
 		if(!Knetbsd){ e=EINVAL; break; }

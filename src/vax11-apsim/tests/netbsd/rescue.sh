@@ -105,4 +105,29 @@ if cc -O -o "$here/intrjmp" "$here/intrjmp.c" -lutil 2>/dev/null; then
 	else echo "FAIL  ^C-longjmp survival"; fail=1; fi
 fi
 
+# cross-process signal numbering: the subshell (a separate host process) kills
+# the parent shell, so the signal crosses the host as its Linux number and must
+# map back -- USR1 (guest 30 = Linux SIGPWR!) and INFO (no Linux twin at all,
+# bridged via SIGSTKFLT) are the treacherous ones
+check "kill -USR1 across processes" 0 "GOT-USR1" \
+	"$R/sh" -c 'trap "echo GOT-USR1" USR1; ( kill -USR1 $$ ); :'
+check "kill -INFO across processes" 0 "GOT-INFO" \
+	"$R/sh" -c 'trap "echo GOT-INFO" INFO; ( kill -INFO $$ ); :'
+
+# real network fetch (opt-in: sockets give the guest host network access):
+# NetBSD ftp pulls a file over loopback HTTP -- sockets with NetBSD sa_len
+# sockaddrs, __setitimer50 (ftp arms its transfer timers), BSD errnos
+if [ -n "$APSIM_NET" ] && command -v python3 >/dev/null 2>&1; then
+	nd=$(mktemp -d); echo "fetched through the VAX" > "$nd/hello.txt"
+	( cd "$nd" && exec python3 -m http.server 18099 --bind 127.0.0.1 ) >/dev/null 2>&1 &
+	websrv=$!; sleep 1
+	APSIM_NET=1 timeout 20 "$APSIM" "$R/ftp" -o "$nd/got.txt" \
+		"http://127.0.0.1:18099/hello.txt" >/dev/null 2>&1
+	kill $websrv 2>/dev/null
+	if cmp -s "$nd/hello.txt" "$nd/got.txt"
+	then echo "ok    ftp fetch over loopback (sockets/sa_len/setitimer50)"
+	else echo "FAIL  ftp loopback fetch"; fail=1; fi
+	rm -rf "$nd"
+fi
+
 [ $fail -eq 0 ] && echo "ALL PASS (rescue)" || { echo "SOME FAILED"; exit 1; }
