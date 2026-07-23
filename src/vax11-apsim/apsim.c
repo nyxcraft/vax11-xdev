@@ -32,6 +32,8 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <netinet/in.h>
+#include <sys/file.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <signal.h>
 #include <sys/ioctl.h>
@@ -1078,7 +1080,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		uint32_t old=Gsigmask; Gsigmask = sysarg(argbase,0); rv=old;
 		SigRaised=1;			/* unblocking may make a pending signal deliverable */
 		break; }
-	case 103: {	/* sigreturn(scp): restore the context saved at delivery */
+	case 103: case 139: {	/* sigreturn(scp): 103 in 4.3, 139 in 4.2 (libc trampoline) */
 		uint32_t scp=sysarg(argbase,0);
 		if(SigDepth<=0){ e=EINVAL; break; }
 		do_sigreturn(scp);		/* context fully replaced -- no syscall_ret */
@@ -1272,6 +1274,47 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		if(vp){ w32(vp+0,ov.it_interval.tv_sec); w32(vp+4,ov.it_interval.tv_usec);
 			w32(vp+8,ov.it_value.tv_sec);  w32(vp+12,ov.it_value.tv_usec); }
 		rv=0; break; }
+	/* ---- more 4.2/4.3 user-mode syscalls ---- */
+	case 95:	/* fsync(fd) */
+		if(fsync(sysarg(argbase,0))<0) e=errno; break;
+	case 123:	/* fchown(fd, uid, gid) */
+		if(fchown(sysarg(argbase,0),(uid_t)sysarg(argbase,1),(gid_t)sysarg(argbase,2))<0) e=errno; break;
+	case 124:	/* fchmod(fd, mode) */
+		if(fchmod(sysarg(argbase,0), sysarg(argbase,1)&07777)<0) e=errno; break;
+	case 131:	/* flock(fd, op) -- BSD LOCK_SH/EX/NB/UN match Linux */
+		if(flock(sysarg(argbase,0), sysarg(argbase,1))<0) e=errno; break;
+	case 138: {	/* utimes(file, struct timeval[2]) -- microsecond file times */
+		uint32_t tp=sysarg(argbase,1); char *p=hostpath(sysarg(argbase,0));
+		if(tp){ struct timeval tv[2];
+			tv[0].tv_sec=(int32_t)r32(tp+0); tv[0].tv_usec=(int32_t)r32(tp+4);
+			tv[1].tv_sec=(int32_t)r32(tp+8); tv[1].tv_usec=(int32_t)r32(tp+12);
+			if(utimes(p,tv)<0) e=errno; }
+		else if(utimes(p,0)<0) e=errno; break; }
+	case 146: {	/* killpg(pgrp, sig) */
+		int pg=(int)sysarg(argbase,0), gsig=(int)sysarg(argbase,1);
+		int hs=(gsig>=1 && gsig<32)?sig_g2h(gsig):gsig;
+		if(killpg(pg, hs?hs:gsig)<0) e=errno; break; }
+	case 96:	/* setpriority(which, who, prio) */
+		if(setpriority(sysarg(argbase,0),sysarg(argbase,1),(int)(int32_t)sysarg(argbase,2))<0) e=errno; break;
+	case 100:	/* getpriority(which, who) */
+		errno=0; rv=getpriority(sysarg(argbase,0),sysarg(argbase,1));
+		if(rv==-1 && errno) e=errno; break;
+	case 79: {	/* getgroups(gidsetsize, gidset) -- one group (the guest gid) */
+		uint32_t sz=sysarg(argbase,0), gp=sysarg(argbase,1);
+		if(sz>0 && gp) w32(gp, Ggid);
+		rv=1; break; }
+	case 80:	/* setgroups -- accepted (no-op in the sandbox) */ rv=0; break;
+	case 144: {	/* getrlimit(resource, rlp) -> unlimited */
+		uint32_t rlp=sysarg(argbase,1);
+		if(rlp){ w32(rlp+0,0x7fffffff); w32(rlp+4,0x7fffffff); } rv=0; break; }
+	case 145:	/* setrlimit -- accepted */ rv=0; break;
+	case 87: {	/* gethostname(name, namelen) */
+		uint32_t np=sysarg(argbase,0), nl=sysarg(argbase,1); char h[256]; uint32_t l;
+		if(gethostname(h,sizeof h)<0){ e=errno; break; }
+		h[sizeof h-1]=0; l=strlen(h)+1; if(l>nl) l=nl; if(np) guest_write(np,h,l); rv=0; break; }
+	case 88:	/* sethostname -- accepted (no-op) */ rv=0; break;
+	case 142:	/* gethostid -> 0 */ rv=0; break;
+	case 143:	/* sethostid -- accepted */ rv=0; break;
 	default:
 		fprintf(stderr, "apsim: syscall %u unimplemented -> EINVAL (pc=0x%08x)\n", code, R[PC]);
 		e=EINVAL; break;		/* real kernel fails unused/unknown numbers */

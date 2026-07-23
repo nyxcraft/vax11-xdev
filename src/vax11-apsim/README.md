@@ -49,8 +49,9 @@ decimal (`cvtlp`/`cvtpl`/`movp`/`addp4`/`ashp`/`editpc`).
 convert/`poly`/`emod` ops.
 
 **Syscalls**: files (open/close/read/write/readv/writev/creat/lseek/unlink/
-link/symlink/readlink/access/chmod/chown/utime/stat/lstat/fstat/dup/dup2/chdir/
-umask/truncate/ftruncate/mkdir/rmdir/mknod/rename), **directory reading** (`read()`
+link/symlink/readlink/access/chmod/fchmod/chown/fchown/utime/utimes/stat/lstat/
+fstat/dup/dup2/chdir/umask/truncate/ftruncate/mkdir/rmdir/mknod/rename/fsync/
+flock), **directory reading** (`read()`
 on a directory fd, snapshot at `open()` into the guest's on-disk format --
 V7/4.1 16-byte records by default, 4.2 `struct direct` blocks with
 `APSIM_DIRFMT=4.2`), **process creation via real host
@@ -124,11 +125,20 @@ tape; apsim corrects the stride in its own private copy of the table
   guest->host over `127.0.0.1` and an `AF_UNIX` path, `sendmsg`/`recvmsg`
   including passing an open fd across a socketpair, and `SO_REUSEADDR`/`SO_TYPE`.
 
-Syscall coverage vs 3BSD (`~/bsd/3bsd` sysent): 44 of the 53 real calls are
-implemented.  The 9 not covered are privileged/kernel or obsolete and correctly
-return an error to an unprivileged guest: `mount`/`umount`, `stime`, `ptrace`,
-`acct`, `sysphys`, `syslock`, `mpxchan`, `chroot`.  (The `ptrace` gap means
-`adb` can't trace a child; `APSIM_ROOT` substitutes for `chroot`.)
+Syscall coverage.  vs V7/32V/3BSD (the 64-entry sysent, which base 4.1 and
+4.1.snap also use unchanged): every user-mode call is implemented; the ~9 not
+covered are privileged/kernel or obsolete (`mount`/`umount`, `stime`, `ptrace`,
+`acct`, `sysphys`, `syslock`, `mpxchan`, `chroot`) and correctly fail for an
+unprivileged guest.  vs the 4.1c/4.2 set (145 real calls in `init_sysent`,
+the transitional system that became 4.2): 110 covered; the 35 not covered are
+privileged (`mount`, `reboot`, `swapon`, `settimeofday`, `quota`, `vhangup`,
+`revoke`…), the `mmap`/`munmap`/`mprotect`/`madvise` VM family (needs real
+memory mapping), or dead-end experiments that never reached 4.3 (`sstk`,
+`vread`/`vwrite`, `getdopt`/`setdopt`, `vtrace`, `portal`, `mu_msg`…).  Note
+`sbrk`(69) is unimplemented but harmless: 4.2/4.3 libc allocates via `break`(17),
+which is.  (The `ptrace` gap means `adb` can't trace a child; `APSIM_ROOT`
+substitutes for `chroot`.)  `sigreturn` is handled at both its 4.2 (139) and
+4.3 (103) numbers.
 
 **Kernel era (`APSIM_KERNEL`).**  Most era differences are already disambiguated
 by syscall number (a 4.1 binary calls `stat`=18/`fstat`=28, a 4.2 binary calls
