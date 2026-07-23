@@ -1101,6 +1101,21 @@ static void lwp_tick(void){
 	for(i=0;i<NLWP;i++) if(&Lwp[i]!=Cur && Lwp[i].state==LWP_RUN){ other=1; break; }
 	if(other) lwp_switch();
 }
+/* Cooperative host waitpid: never freeze the other LWPs on a blocking wait.
+ * Returns the waitpid result (>0 pid, 0 with WNOHANG, -1 errno), or -2 =
+ * "yield" (the caller re-issues the wait syscall).  When alone it blocks
+ * normally.  Used only on the non-ptrace wait path (pt_wait yields already). */
+static int coop_waitpid(pid_t pid, int *st, int opts){
+	if(Nlwp<=1) return (int)waitpid(pid,st,opts);
+	for(;;){
+		pid_t r=waitpid(pid,st,opts|WNOHANG);
+		if(r!=0) return (int)r;			/* a child changed state (or error) */
+		if(opts&WNOHANG) return 0;		/* caller wanted non-blocking */
+		if(SigRaised){ errno=EINTR; return -1; }
+		if(lwp_other_runnable()) return -2;	/* another LWP can run: yield */
+		{ struct timespec ts={0,20*1000*1000}; nanosleep(&ts,0); }	/* alone: poll */
+	}
+}
 static void lwp_wake_waiters(int dead_lid){	/* an LWP exited: wake _lwp_wait blockers */
 	int i;
 	for(i=0;i<NLWP;i++){ struct glwp *l=&Lwp[i];
@@ -1989,7 +2004,14 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		exit(sysarg(argbase,0)&0xff);
 	case 4: {	/* write(fd,buf,n) */
 		uint32_t fd=sysarg(argbase,0), buf=sysarg(argbase,1), n=sysarg(argbase,2);
-		char *tmp=malloc(n?n:1); guest_read(buf,tmp,n);
+		char *tmp;
+		if(Nlwp>1 && lwp_other_runnable()){	/* cooperative: a write to a full pipe/
+				 * socket would block -- yield rather than freeze the other
+				 * LWPs; the write re-issues when this LWP is rescheduled */
+			struct pollfd p; p.fd=(int)fd; p.events=POLLOUT; p.revents=0;
+			if(poll(&p,1,0)==0){ R[PC]=ChmkPC; lwp_switch(); return; }
+		}
+		tmp=malloc(n?n:1); guest_read(buf,tmp,n);
 		rv=write(fd,tmp,n); if(rv<0)e=errno; free(tmp); break; }
 	case 3: {	/* read(fd,buf,n) */
 		uint32_t fd=sysarg(argbase,0), buf=sysarg(argbase,1), n=sysarg(argbase,2);
@@ -2264,7 +2286,8 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			if(rc==-3){ R[PC]=ChmkPC; lwp_switch(); return; }
 			if(rc==-1){ e=EINTR; break; } if(rc==-2){ e=ECHILD; break; }
 			if(rc==1){ R[0]=rp; R[1]=wait_status_42(st); CC_C=0; return; } }
-		pid=waitpid(-1,&st,0);
+		pid=coop_waitpid(-1,&st,0);
+		if(pid==-2){ R[PC]=ChmkPC; lwp_switch(); return; }	/* yield to another LWP */
 		if(pid<0){ e=errno; break; }
 		R[0]=pid; R[1]=wait_status_42(st); CC_C=0;
 		if(TraceSys) fprintf(stderr," -> pid %d st %x\n", pid, R[1]);
@@ -2279,7 +2302,8 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			if(rc==-1){ e=EINTR; break; } if(rc==-2){ e=ECHILD; break; }
 			if(rc==1){ if(rup){ char z[72]; memset(z,0,sizeof z); guest_write(rup,z,sizeof z); }
 				R[0]=rp; R[1]=(rp==0)?0:wait_status_42(st); CC_C=0; return; } }
-		pid=waitpid(-1,&st,opts);
+		pid=coop_waitpid(-1,&st,opts);
+		if(pid==-2){ R[PC]=ChmkPC; lwp_switch(); return; }	/* yield to another LWP */
 		if(pid<0){ e=errno; break; }
 		if(rup){ char z[72]; memset(z,0,sizeof z); guest_write(rup,z,sizeof z); }	/* rusage: zeroed */
 		R[0]=pid; R[1]=(pid==0)?0:wait_status_42(st); CC_C=0;	/* WNOHANG: pid 0 = none ready */
@@ -3315,7 +3339,8 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			if(rc==1){ if(stp) w32(stp, rp? wait_status_42(st):0);
 				if(rup){ char z[80]; memset(z,0,sizeof z); guest_write(rup,z,sizeof z); }
 				rv=rp; break; } }
-		r=waitpid(pid,&st,opts);
+		r=coop_waitpid(pid,&st,opts);
+		if(r==-2){ R[PC]=ChmkPC; lwp_switch(); return; }	/* yield to another LWP */
 		if(r<0){ e=errno; break; }
 		if(stp) w32(stp, r? wait_status_42(st):0);
 		if(rup){ char z[80]; memset(z,0,sizeof z); guest_write(rup,z,sizeof z); }  /* rusage50: 2 tv + 14 longs */
