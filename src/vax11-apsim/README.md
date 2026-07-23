@@ -21,7 +21,8 @@ itself uses.
 
     APSIM_ROOT   guest-root directory (guest absolute paths resolve under it)
     APSIM_ENV    guest environment, '|'-separated (default TERM/HOME/PATH)
-    APSIM_DIRFMT directory read() format: V7/4.1 16-byte (default) or 4.2 (=4.2)
+    APSIM_KERNEL emulated-kernel era: auto (default) | v7 | 3bsd | 4.1 | 4.2 | 4.3
+    APSIM_DIRFMT directory read() format override: 16-byte (V7/4.1) or 4.2 (FFS)
     APSIM_NET    set to enable BSD sockets (AF_UNIX + AF_INET); off by default
 
 ## Status
@@ -127,9 +128,20 @@ Syscall coverage vs 3BSD (`~/bsd/3bsd` sysent): 44 of the 53 real calls are
 implemented.  The 9 not covered are privileged/kernel or obsolete and correctly
 return an error to an unprivileged guest: `mount`/`umount`, `stime`, `ptrace`,
 `acct`, `sysphys`, `syslock`, `mpxchan`, `chroot`.  (The `ptrace` gap means
-`adb` can't trace a child; `APSIM_ROOT` substitutes for `chroot`.)  Note that a
-few syscall numbers were reused after 3BSD -- apsim follows the 4.x meaning
-(e.g. 62 is `fstat`, not 3BSD's `vmindir`).
+`adb` can't trace a child; `APSIM_ROOT` substitutes for `chroot`.)
+
+**Kernel era (`APSIM_KERNEL`).**  Most era differences are already disambiguated
+by syscall number (a 4.1 binary calls `stat`=18/`fstat`=28, a 4.2 binary calls
+38/62, and they coexist), so a handful of reused numbers and the *directory
+format* are the only genuine forks.  `APSIM_KERNEL` selects the era's defaults
+(currently the directory format; the hook for future era-specific behavior).
+The default is **auto**: at each image load apsim scans the text for a 4.2-only
+syscall (`chmk $N` with N>=64, or the 4.2 `stat`/`lstat` numbers 38/40) and
+picks 16-byte vs FFS directories accordingly -- verified to classify the real
+4.1 and 4.2 `/bin/ls` correctly and to leave every 4.1 tape binary as <=4.1.
+Note: v7/3bsd/4.1 share one ABI and are *not* distinguishable in a static
+binary (there is no era stamp); the detectable split is <=4.1 vs >=4.2.
+`APSIM_DIRFMT` still overrides the format explicitly.
 
 Still to do: interactive `csh` `^Z`/bg/fg end-to-end (the job-control primitives
 are in place but unverified without a controlling-tty harness).  Socket options

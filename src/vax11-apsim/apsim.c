@@ -532,6 +532,11 @@ static char *gstr(uint32_t gva)
  *     entries never crossing a block (last entry's d_reclen fills to the end). */
 #define DIRBLKSIZ 512
 static int Dir42;			/* 0 = V7/4.1 16-byte, 1 = 4.2 struct direct */
+/* Emulated-kernel era (APSIM_KERNEL): selects the few ABI defaults that aren't
+ * already disambiguated by syscall number -- currently the directory format.
+ * v7/3bsd/4.1 share one ABI (indistinguishable in a static binary); the real
+ * split is <=4.1 vs >=4.2.  "auto" scans the text for 4.2-only syscalls. */
+static int Kern=41, KernAuto, DirfmtExplicit;
 static struct dirsnap { int fd; unsigned char *buf; long len, off; } Dirs[64];
 
 static struct dirsnap *dir_find(int fd)
@@ -1824,6 +1829,25 @@ static int fp_dispatch(int op, struct opnd *ops, int type)
 #define NMAGIC 0410
 #define ZMAGIC 0413
 
+/* Best-effort era detection: does the text invoke a 4.2-only syscall?  Every
+ * V7/3BSD/4.1 syscall number is <=63; 4.2 added the higher numbers and reused
+ * 38/40 (which 3BSD left unused) for stat/lstat.  Scans for `chmk $N` (opcode
+ * 0xbc + short-literal or word-immediate operand). */
+static int text_uses_42_syscall(const unsigned char *b, uint32_t n)
+{
+	uint32_t i;
+	for(i=0;i+1<n;i++){
+		if(b[i]!=0xbc) continue;			/* chmk */
+		{ int c=b[i+1], num;
+		  if(c<0x40) num=c;				/* short literal */
+		  else if(c==0x8f && i+3<n) num=b[i+2]|(b[i+3]<<8);	/* word immediate */
+		  else continue;
+		  if(num>=64 || num==38 || num==40) return 1;	/* 4.2-only */
+		}
+	}
+	return 0;
+}
+
 static uint32_t load_aout(const char *path)
 {
 	FILE *f=fopen(path,"rb");
@@ -1850,6 +1874,12 @@ static uint32_t load_aout(const char *path)
 	buf=malloc(text+data);
 	if(fread(buf,1,text+data,f)!=text+data) die("%s: short read", path);
 	fclose(f);
+	if(KernAuto){				/* re-detect the era for each loaded image */
+		Kern = text_uses_42_syscall(buf, text) ? 42 : 41;
+		if(!DirfmtExplicit) Dir42 = (Kern>=42);
+		if(Dbg||Trace) fprintf(stderr,"apsim: kernel auto-detected %s (%s dirs)\n",
+			Kern>=42?"4.2+":"<=4.1", Dir42?"FFS":"16-byte");
+	}
 	/* text at VA 0; data follows (NMAGIC/ZMAGIC page-align data start) */
 	va=0;
 	for(i=0;i<text;i++) wb(va+i, buf[i]);
@@ -1924,8 +1954,16 @@ int main(int argc, char **argv)
 	{ char *w=getenv("APSIM_WATCH"); if(w) g_watch=(uint32_t)strtoul(w,0,0); }
 	{ char *u=getenv("APSIM_UID"), *g=getenv("APSIM_GID");
 	  if(u) Guid=atoi(u); if(g) Ggid=atoi(g); }
-	{ char *df=getenv("APSIM_DIRFMT");	/* directory read format for read(dir) */
-	  Dir42 = df && (strstr(df,"4.2")||strstr(df,"4.3")||strchr(df,'n')); }
+	{ char *k=getenv("APSIM_KERNEL");	/* emulated-kernel era -> ABI defaults */
+	  if(!k || strstr(k,"auto")) KernAuto=1;	/* default: auto-detect per image */
+	  else if(strstr(k,"4.3")||strstr(k,"43")) Kern=43;
+	  else if(strstr(k,"4.2")||strstr(k,"42")) Kern=42;
+	  else if(strstr(k,"4.1")||strstr(k,"41")) Kern=41;
+	  else if(strchr(k,'3')) Kern=30;		/* 3bsd */
+	  else if(strstr(k,"v7")||strstr(k,"V7")) Kern=7; }
+	{ char *df=getenv("APSIM_DIRFMT");	/* explicit directory format overrides the era */
+	  if(df){ DirfmtExplicit=1; Dir42 = (strstr(df,"4.2")||strstr(df,"4.3")||strchr(df,'n')); }
+	  else Dir42 = (Kern>=42); }		/* era default; "auto" refines it at load */
 	Gnet = getenv("APSIM_NET") != 0;	/* opt-in: enable BSD sockets */
 	Progname = argv[ai];
 	initoptab();
