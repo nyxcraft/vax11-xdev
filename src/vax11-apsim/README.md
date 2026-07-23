@@ -525,10 +525,46 @@ dynamic binary** initialize and run.  `xz` -- which links `libpthread` and,
 unlike `gdb`, tolerates the `_lwp_create` `EAGAIN` by running single-threaded
 -- now round-trips a file between two guests (in `rescue.sh`).
 
-Remaining ptrace work (phase 3+): the `PT_LWPINFO`/`PT_LWPSTATUS` enumeration
-and `PT_ATTACH`/`DETACH` of a running process become meaningful once
-green-thread LWPs exist to let the real `gdb` drive; `adb`'s u-area register
-reads on demand.
+**Phase 3 -- green-thread LWPs, and `gdb` runs.**  The single-`R[]`-per-process
+wall came down.  A guest LWP is a saved execution context (`R[]`, CC bits,
+signal-delivery state) sharing the ONE guest page table with every other LWP
+-- so **threads share memory for free**, the part that's murderous in a real
+kernel and a no-op here (the same theme as `shmat` and `ps`).  apsim runs one
+LWP at a time and switches BETWEEN instructions, where the only live state is
+that context (the per-instruction decode is rebuilt each time), so a switch is
+a struct copy -- no host coroutine stacks.  A blocking `_lwp_park` *defers* its
+return: it marks the LWP parked, the scheduler runs others, and at wake the
+LWP's saved `R[0]`/carry are set so it resumes past the `chmk`.  Switch points
+are cooperative (`park`/`exit`/`wait`, plus a preemption tick so a CPU-bound
+LWP still yields); single-LWP processes never enter any of it (the tick counter
+stays astronomically large, so the hot path is one predictable branch).
+`_lwp_create` builds a new context from the start ucontext's gregs (honoring
+`_UC_TLSBASE`); `_lwp_exit`/`_lwp_wait` reap; `_lwp_park`/`_lwp_unpark`/
+`_lwp_unpark_all` are the real rendezvous.  `APSIM_KERNEL=netbsd` forces the
+NetBSD ABI for an a.out so the probes can exercise it: `tests/lwp.s` (a worker
+writes shared memory, exits, main reaps -- proving the shared address space)
+and `tests/lwppark.s` (a five-round park/unpark ping-pong -- both the token
+path and waking a genuinely-parked LWP).
+
+With real LWPs, **the actual multithreaded C++ `gdb` 11 from the comp set
+runs** -- it creates its worker thread, completes startup, and prints its
+banner.  It even begins driving the ptrace channel: `run` forks the target,
+gets the exec-stop, and `PT_GET_SIGINFO`/`PT_GETREGS` read the stopped state
+(PC landed in the rtld base, as it should).  It then hits an assertion in
+gdb's OWN thread bookkeeping (`switch_to_thread: thr != NULL`) right after the
+first stop -- and this binary warns at startup that "a handler for the OS ABI
+NetBSD is not built into this configuration," i.e. it lacks the NetBSD LWP/
+thread support, so its ptid model can't match the stop.  That is a limit of
+the shipped `gdb` build, not of apsim's LWP scheduler or ptrace surface
+(`PT_LWPNEXT`/`PT_LWPSTATUS`/`PT_GET_SIGINFO`/`PT_GET_PROCESS_STATE` are all
+implemented).
+
+Remaining phase-3 work: cooperative scheduling blocks the whole process during
+a genuinely-blocking host syscall (one LWP waiting on I/O while another
+computes) -- the fix is a non-blocking-yield wrapper on `read`/`write`/`poll`/
+`wait`, added per-syscall when a consumer needs it; per-LWP signal *routing*
+(delivery currently targets the running LWP); and a NetBSD-ABI `gdb` (or a
+thread-free debugger) to drive a target end to end.
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an

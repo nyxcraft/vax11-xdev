@@ -43,6 +43,8 @@ static void exec(void)
 {
 	struct opnd ops[6];
 	for(;;){
+		if(--PreemptCtr<=0) lwp_tick();			/* cooperative yield among LWPs
+					 * (counter stays astronomically large single-LWP) */
 		if(R[PC]==SIG_RET_MAGIC)			/* handler returned (sentinel) */
 			do_sigreturn(SigDepth>0 ? SigSave[SigDepth-1].scp : 0);
 		if(SigRaised) deliver_signals();		/* sendsig() between instructions */
