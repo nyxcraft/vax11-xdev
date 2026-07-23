@@ -132,9 +132,13 @@ covered are privileged/kernel or obsolete (`mount`/`umount`, `stime`, `ptrace`,
 unprivileged guest.  vs the 4.1c/4.2 set (145 real calls in `init_sysent`,
 the transitional system that became 4.2): 110 covered; the 35 not covered are
 privileged (`mount`, `reboot`, `swapon`, `settimeofday`, `quota`, `vhangup`,
-`revoke`…), the `mmap`/`munmap`/`mprotect`/`madvise` VM family (needs real
-memory mapping), or dead-end experiments that never reached 4.3 (`sstk`,
-`vread`/`vwrite`, `getdopt`/`setdopt`, `vtrace`, `portal`, `mu_msg`…).  Note
+`revoke`…), the `mmap`/`munmap`/`mprotect`/`madvise` VM family, or dead-end
+experiments that never reached 4.3 (`sstk`, `vread`/`vwrite`, `getdopt`/
+`setdopt`, `vtrace`, `portal`, `mu_msg`…).  (Checked directly against the 4.2
+`syscall.h`: 91 of its 113 user-callable calls are covered, the other 22 being
+exactly these classes.  The VM family is not a real gap -- 4.2's own `smmap()`
+is `#ifdef notdef`, i.e. mmap did not work in 4.2; it only became functional in
+4.3+/SunOS and could then only map character devices, not files.)  Note
 `sbrk`(69) is unimplemented but harmless: 4.2/4.3 libc allocates via `break`(17),
 which is.  (The `ptrace` gap means `adb` can't trace a child; `APSIM_ROOT`
 substitutes for `chroot`.)  `sigreturn` is handled at both its 4.2 (139) and
