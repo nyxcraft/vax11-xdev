@@ -645,10 +645,15 @@ One fidelity note: because a guest stop is realized as a host `SIGSTOP`
 guest signal can't cross the real-`fork` boundary in the wait status.  Programs
 that only test *that* a child stopped (the common case) are unaffected.
 
-Still to do: drive the *genuine* `csh` binary interactively (the primitives are
-now verified, but a real shell session needs an interactive input harness).
-Socket options beyond `SOL_SOCKET`/TCP/IP are best-effort; `SO_ERROR` returns
-the host errno value.
+The *genuine* `csh` binary now runs interactively through a pty
+(`rescue.sh`): the REPL prompt, command execution, variable expansion, and
+background job control (`sleep &`, `jobs` -> `[n] pid` / `Running`) all work.
+One csh-specific gap remains -- a foreground `^Z` does not suspend the job
+(while `ksh`'s does, and csh's *background* jobs are fine), so csh's
+`SIGTSTP`/foreground-`tcsetpgrp` path needs its own look; it is not the
+generic job-control primitives, which the probes verify.  Socket options
+beyond `SOL_SOCKET`/TCP/IP are best-effort; `SO_ERROR` returns the host errno
+value.
 
 ## Provenance / license
 

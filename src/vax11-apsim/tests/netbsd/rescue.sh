@@ -215,6 +215,20 @@ if [ -n "$NBROOT" ] && [ -f "$NBROOT/usr/share/misc/terminfo.cdb" ] \
 	else echo "FAIL  vi edit: got [$(cat "$NBROOT/work/vitest.txt" 2>/dev/null)]"; fail=1; fi
 fi
 
+# the genuine csh driven interactively through a pty: the REPL prompt,
+# command execution, variable expansion, and background job control
+# ([n] pid / jobs) -- the interactive input harness the primitives probes
+# (jcpgrp/jcstop/jcshell) couldn't exercise on a real shell binary
+if cc -O -o "$here/ptydrive" "$here/ptydrive.c" -lutil 2>/dev/null; then
+	cout=$(APSIM_ENV="PATH=$R|HOME=/|TERM=vt100" timeout 25 \
+		"$here/ptydrive" 'echo CSHMARK\n@2set y = 7\n@2echo v$y\n@2sleep 20 &\n@2jobs\n@2exit\n@3' \
+		"$APSIM" "$R/csh" 2>/dev/null)
+	if echo "$cout" | grep -q CSHMARK && echo "$cout" | grep -q 'v7' \
+	   && echo "$cout" | grep -q 'Running.*sleep'
+	then echo "ok    csh interactive (REPL, \$var, background jobs) through a pty"
+	else echo "FAIL  csh interactive: [$(echo "$cout"|tr -d '\r'|tr '\n' ';'|cut -c1-70)]"; fail=1; fi
+fi
+
 # real network fetch (opt-in: sockets give the guest host network access):
 # NetBSD ftp pulls a file over loopback HTTP -- sockets with NetBSD sa_len
 # sockaddrs, __setitimer50 (ftp arms its transfer timers), BSD errnos

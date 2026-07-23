@@ -22,6 +22,8 @@ int main(int c,char**v){
     char ch=*s;
     if(ch=='\\'&&s[1]=='n'){ch='\n';s++;}
     else if(ch=='\\'&&s[1]=='e'){ch=033;s++;}
+    else if(ch=='\\'&&s[1]>='0'&&s[1]<='7'){		/* \NNN octal control byte */
+      int v=0,k=0; s++; while(k<3&&*s>='0'&&*s<='7'){v=v*8+(*s-'0');s++;k++;} s--; ch=(char)v;}
     if(write(m,&ch,1)!=1)break; usleep(60000);
   }
   drain(1500);
