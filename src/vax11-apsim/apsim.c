@@ -43,6 +43,7 @@
 #include <sys/sem.h>
 #include <poll.h>		/* NetBSD personality: poll passthrough */
 #include <sys/syscall.h>	/* NetBSD personality: host getdents64 for __getdents30 */
+#include <sys/statvfs.h>	/* NetBSD personality: statvfs/getvfsstat */
 
 /* glibc no longer defines union semun; declare it for semctl(). */
 union semun_h { int val; struct semid_ds *buf; unsigned short *array; };
@@ -831,6 +832,36 @@ static void put_guest_stat_nb(uint32_t d, struct stat *st)
 	w32(d+108,0); w32(d+112,0); w32(d+116,0); w32(d+120,0);	/* flags,gen,spare[2] */
 }
 
+/* NetBSD struct statvfs, the modern layout the "...90" syscalls (483-486)
+ * serve -- the 90 versions the *interface*; the pre-9.99 small struct lives at
+ * the compat_90_* numbers.  VAX packing: flag@0 bsize@4 frsize@8 iosize@12
+ * (u32); blocks/bfree/bavail/bresvd@16 and files/ffree/favail/fresvd@48 (u64);
+ * r/w stats@80; fsidx@112 fsid@120 namemax@124 owner@128; f_spare = u64[4]
+ * @132; fstypename@164[32] mntonname@196[1024] mntfromname@1220[1024]
+ * mntfromlabel@2244[1024] = 3268 bytes.  Filled from the host filesystem
+ * holding `hpath` (or fd), presented as a single ffs root. */
+#define NB_STATVFS_SZ 3268
+static void w64(uint32_t va, uint64_t v){ w32(va,(uint32_t)v); w32(va+4,(uint32_t)(v>>32)); }
+static int put_guest_statvfs(uint32_t g, const char *hpath, int fd)
+{
+	struct statvfs sv; uint32_t i;
+	if(fd>=0 ? fstatvfs(fd,&sv) : statvfs(hpath?hpath:"/", &sv)) return errno;
+	for(i=0;i<NB_STATVFS_SZ;i+=4) w32(g+i,0);
+	w32(g+4,  sv.f_bsize?  (uint32_t)sv.f_bsize :512);	/* f_bsize  */
+	w32(g+8,  sv.f_frsize? (uint32_t)sv.f_frsize:512);	/* f_frsize */
+	w32(g+12, sv.f_bsize?  (uint32_t)sv.f_bsize :8192);	/* f_iosize */
+	w64(g+16, sv.f_blocks); w64(g+24, sv.f_bfree);
+	w64(g+32, sv.f_bavail);					/* f_bresvd stays 0 */
+	w64(g+48, sv.f_files);  w64(g+56, sv.f_ffree);
+	w64(g+64, sv.f_favail);
+	w32(g+124, sv.f_namemax? (uint32_t)sv.f_namemax:255);	/* f_namemax */
+	w32(g+128, Guid);					/* f_owner */
+	guest_write(g+164, "ffs", 4);				/* f_fstypename */
+	guest_write(g+196, "/", 2);				/* f_mntonname */
+	guest_write(g+1220, "/dev/ra0a", 10);			/* f_mntfromname */
+	return 0;
+}
+
 static uint32_t load_aout(const char *path);
 static uint32_t load_image(const char *path);
 static uint32_t setup_stack(int argc, char **argv, char **envp);
@@ -1577,6 +1608,22 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			if(oldlenp) w32(oldlenp,want); rv=0; break; }
 		if(top==6 && sub==7){		/* CTL_HW.HW_PAGESIZE */
 			if(oldp && want>=4) w32(oldp,PGSZ); if(oldlenp) w32(oldlenp,4); rv=0; break; }
+		if(top==6 && sub==3){		/* CTL_HW.HW_NCPU */
+			if(oldp && want>=4) w32(oldp,1); if(oldlenp) w32(oldlenp,4); rv=0; break; }
+		{			/* string nodes: hostname + the uname family */
+			const char *s=0; char hn[256];
+			if(top==1 && sub==10){		/* KERN_HOSTNAME */
+				if(gethostname(hn,sizeof hn)) strcpy(hn,"apsim");
+				hn[sizeof hn-1]=0; s=hn; }
+			else if(top==1 && sub==1)  s="NetBSD";		/* KERN_OSTYPE */
+			else if(top==1 && sub==2)  s="10.0";		/* KERN_OSRELEASE */
+			else if(top==1 && sub==4)  s="NetBSD 10.0 (APSIM)";	/* KERN_VERSION */
+			else if(top==6 && sub==1)  s="vax";		/* HW_MACHINE */
+			else if(top==6 && sub==2)  s="VAX 11/780 (apsim)";	/* HW_MODEL */
+			else if(top==6 && sub==12) s="vax";		/* HW_MACHINE_ARCH */
+			if(s){ uint32_t l=strlen(s)+1;
+				if(oldp){ uint32_t n=want<l?want:l; guest_write(oldp,s,n); }
+				if(oldlenp) w32(oldlenp,l); rv=0; break; } }
 		if(oldlenp) w32(oldlenp,0); rv=0; break; }	/* unknown: empty result, succeed */
 	case 305:	/* issetugid -> 0 (not set-id) */
 		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
@@ -1708,22 +1755,24 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 195:	/* setrlimit -- accept */
 		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
 	case 485: {	/* __fstatvfs190(fd, buf, flags) -- opendir() gates on this
-			 * (MNT_UNION / NFS detection); a plain-ffs answer suffices.
-			 * struct statvfs90: flag@0 bsize@4 frsize@8 iosize@12,
-			 * 8 x u64 counts@16, 4 x u64 rw-stats@80, fsidx@112, fsid@120,
-			 * namemax@124, owner@128, spare@132, fstypename@148[32],
-			 * mntonname@180[90], mntfromname@270[90] = 360 bytes */
-		uint32_t bp=sysarg(argbase,1); char z[360];
+			 * (MNT_UNION / NFS detection); real host data, presented as ffs */
+		uint32_t bp=sysarg(argbase,1);
 		if(!Knetbsd){ e=EINVAL; break; }
-		memset(z,0,sizeof z);
-		z[4]=0x00; z[5]=0x02;			/* f_bsize = 512 */
-		z[8]=0x00; z[9]=0x02;			/* f_frsize = 512 */
-		z[12]=0x00; z[13]=0x20;			/* f_iosize = 8192 */
-		z[124]=255;				/* f_namemax */
-		memcpy(z+148,"ffs",3);			/* f_fstypename */
-		z[180]='/';				/* f_mntonname */
-		if(bp) guest_write(bp,z,sizeof z);
-		rv=0; break; }
+		if(bp) e=put_guest_statvfs(bp, 0, (int)sysarg(argbase,0));
+		break; }
+	case 484: {	/* __statvfs190(path, buf, flags) */
+		uint32_t bp=sysarg(argbase,1);
+		if(!Knetbsd){ e=EINVAL; break; }
+		if(bp) e=put_guest_statvfs(bp, hostpath(sysarg(argbase,0)), -1);
+		break; }
+	case 483: {	/* __getvfsstat90(buf, bufsize, flags) -> number of mounts.
+			 * The guest sees exactly one mounted filesystem: its root. */
+		uint32_t bp=sysarg(argbase,0), bs=sysarg(argbase,1);
+		if(!Knetbsd){ e=EINVAL; break; }
+		if(!bp){ rv=1; break; }			/* NULL: just the count */
+		if(bs<NB_STATVFS_SZ){ rv=0; break; }	/* no room for any entry */
+		e=put_guest_statvfs(bp, Root?Root:"/", -1);
+		if(!e) rv=1; break; }
 	case 199: {	/* lseek(fd, pad, off_t offset, whence) -- NetBSD 64-bit off_t;
 			 * returns the new offset in r0(lo)/r1(hi) */
 		int fd, wh; int64_t off; off_t r;
@@ -1734,6 +1783,11 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		r=lseek(fd,(off_t)off,wh);
 		if(r<0){ e=errno; break; }
 		rv=(uint32_t)r; rv2=(uint32_t)((uint64_t)r>>32); break; }
+	case 343:	/* rasctl(addr, len, op) -- restartable atomic sequences.
+			 * libc registers RAS windows to build atomic ops on CPUs
+			 * without them; with one LWP per guest process, registration
+			 * as a no-op preserves the semantics. */
+		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
 	case 394:	/* __socket30(domain, type, protocol) */
 		if(!Knetbsd){ e=EINVAL; break; }
 		if(!Gnet){ e=EAFNOSUPPORT; break; }

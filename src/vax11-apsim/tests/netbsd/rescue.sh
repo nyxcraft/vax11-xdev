@@ -33,6 +33,13 @@ check "test -d /"      0 ""             "$R/test" -d /
 check "expr 6 * 7"     0 "42"           "$R/expr" 6 "*" 7
 check "expr 100 + 23"  0 "123"          "$R/expr" 100 + 23
 check "sh arithmetic"  0 "42"           "$R/sh" -c 'echo $((6*7))'
+check "ksh arithmetic" 0 "42"           "$R/ksh" -c 'echo $((6*7))'
+check "hostname"       0 "$(hostname)"  "$R/hostname"
+
+# df: header + one /dev/ra0a line mounted on /
+got=$(timeout 15 "$APSIM" "$R/df" 2>/dev/null | awk 'NR==2{print $1, $NF}')
+if [ "$got" = "/dev/ra0a /" ]; then echo "ok    df (getvfsstat90)"
+else echo "FAIL  df: got [$got]"; fail=1; fi
 
 # cat a real host file: must exit 0 and reproduce it byte-for-byte
 if [ -r /etc/shells ]; then

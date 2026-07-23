@@ -269,13 +269,19 @@ gated: `times` for the old ABI), `setgid`/`setegid`/`seteuid`(181-183),
 user mode** (pops PC+PSL; NetBSD libc uses it in context-restore paths) -- it
 had been misclassified as privileged.
 
-**Working now** (all in `tests/netbsd/rescue.sh`): `sh` with pipelines
-(fork+pipe+execve+wait), globs, and `$((...))` arithmetic; `ls`/`ls -la` (full
-fts + getdents + passwd fallback); `expr`; `date`; `dd`; `grep`; `ed`; `cat`;
-`echo`; `test`; and a `gzip -c | gunzip -c` round-trip between two guests.
-Remaining known gaps, all shallow: `df` (getvfsstat), `hostname` (sysctl
-KERN_HOSTNAME string), `ksh` startup, passwd-db lookups (`lpathconf` 499), and
-the NetBSD-native signal trampoline ABI (handlers currently run on apsim's
+**Working now** (all in `tests/netbsd/rescue.sh`): `sh` and `ksh` with
+pipelines (fork+pipe+execve+wait), globs, and `$((...))` arithmetic; `ls`/`ls
+-la` (full fts + getdents + passwd fallback); `expr`; `date`; `dd`; `grep`;
+`ed`; `cat`; `echo`; `test`; `hostname` (sysctl `KERN_HOSTNAME`, plus the
+`KERN_OSTYPE`/`OSRELEASE`/`VERSION` and `HW_MACHINE`/`MODEL`/`MACHINE_ARCH`/
+`NCPU` uname family); `df`/`df -h` (`__getvfsstat90`/`__statvfs190`/
+`__fstatvfs190` fill the modern 3268-byte `struct statvfs` -- note the `...90`
+suffix versions the *interface*, the pre-9.99 small struct lives at the
+`compat_90_*` numbers -- from host `statvfs`, presented as a single ffs root
+`/dev/ra0a` on `/`); `rasctl`(343) accepted (single-LWP no-op); and a
+`gzip -c | gunzip -c` round-trip between two guests.  Remaining known gaps:
+passwd-db lookups (`lpathconf` 499, `ls -l` falls back to numeric uid) and the
+NetBSD-native signal trampoline ABI (handlers currently run on apsim's
 4.2-style frame).
 
 A debugging postscript: before the real causes surfaced, the symptom was
