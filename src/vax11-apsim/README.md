@@ -109,18 +109,23 @@ tape; apsim corrects the stride in its own private copy of the table
   memory is a uniform sparse space that never faults (unmapped reads are 0,
   writes allocate).
 
-- **Sockets** (prototype, opt-in via `APSIM_NET`): the 4.2BSD socket API is the
-  direct ancestor of Linux's, so `socket`/`socketpair`/`bind`/`connect`/`listen`/
-  `accept`/`send`/`recv`/`sendto`/`recvfrom`/`shutdown`/`getsockname`/`getpeername`
-  pass through to host sockets.  `AF_INET` sockaddrs copy verbatim (network-order
-  port/addr); `AF_UNIX` paths map under `APSIM_ROOT`.  Off by default (`AF_INET`
-  is real host network access).  Verified: `socketpair` round-trip, and a guest
-  connecting to a host listener over both `127.0.0.1` and an `AF_UNIX` path.
+- **Sockets** (opt-in via `APSIM_NET`): the 4.2BSD socket API is the direct
+  ancestor of Linux's, so the full set passes through to host sockets --
+  `socket`/`socketpair`/`bind`/`connect`/`listen`/`accept`/`send`/`recv`/
+  `sendto`/`recvfrom`/`sendmsg`/`recvmsg`/`shutdown`/`getsockname`/`getpeername`/
+  `get`+`setsockopt`.  `AF_INET` sockaddrs copy verbatim (network-order
+  port/addr); `AF_UNIX` paths map under `APSIM_ROOT`.  `sendmsg`/`recvmsg`
+  gather/scatter the iovec and carry access rights -- `msg_accrights` fd passing
+  maps to host `SCM_RIGHTS`.  `set`/`getsockopt` translate the BSD `SOL_SOCKET`
+  option numbers (which differ from Linux) to the host's.  Off by default
+  (`AF_INET` is real host network access).  Verified: `socketpair` round-trip,
+  guest->host over `127.0.0.1` and an `AF_UNIX` path, `sendmsg`/`recvmsg`
+  including passing an open fd across a socketpair, and `SO_REUSEADDR`/`SO_TYPE`.
 
-Still to do: `sendmsg`/`recvmsg` (struct msghdr / SCM_RIGHTS) and real
-`get/setsockopt` (option numbers differ from Linux; currently no-ops) on the
-socket side; and interactive `csh` `^Z`/bg/fg end-to-end (the job-control
-primitives are in place but unverified without a controlling-tty harness).
+Still to do: interactive `csh` `^Z`/bg/fg end-to-end (the job-control primitives
+are in place but unverified without a controlling-tty harness).  Socket options
+beyond `SOL_SOCKET`/TCP/IP are best-effort; `SO_ERROR` returns the host errno
+value.
 
 ## Provenance / license
 

@@ -649,6 +649,43 @@ static void sockaddr_h2g(struct sockaddr *sa, uint32_t gaddr, uint32_t glenp)
 	if(glenp) w32(glenp, 16);
 }
 
+/* translate a guest (level, optname) to host; -1 if unmapped.  Only SOL_SOCKET
+ * option numbers differ; IPPROTO_IP/TCP options align with Linux. */
+static int sockopt_g2h(int lvl, int opt, int *hl, int *ho)
+{
+	if(lvl==0xffff){			/* guest SOL_SOCKET */
+		*hl=SOL_SOCKET;
+		switch(opt){
+		case 0x0001: *ho=SO_DEBUG;     return 0;  case 0x0004: *ho=SO_REUSEADDR; return 0;
+		case 0x0008: *ho=SO_KEEPALIVE; return 0;  case 0x0010: *ho=SO_DONTROUTE; return 0;
+		case 0x0020: *ho=SO_BROADCAST; return 0;  case 0x0080: *ho=SO_LINGER;    return 0;
+		case 0x0100: *ho=SO_OOBINLINE; return 0;  case 0x1001: *ho=SO_SNDBUF;    return 0;
+		case 0x1002: *ho=SO_RCVBUF;    return 0;  case 0x1007: *ho=SO_ERROR;     return 0;
+		case 0x1008: *ho=SO_TYPE;      return 0;
+		default: return -1;
+		}
+	}
+	*hl=lvl; *ho=opt; return 0;
+}
+/* gather guest iov[iovc] into a fresh host buffer (*ptotal = byte count) */
+static char *iov_gather(uint32_t iovp, uint32_t iovc, long *ptotal)
+{
+	long total=0, off=0; uint32_t i; char *b;
+	for(i=0;i<iovc;i++) total += (int32_t)r32(iovp+i*8+4);
+	if(total<0) total=0;
+	b=malloc(total?total:1);
+	for(i=0;i<iovc;i++){ uint32_t base=r32(iovp+i*8), len=r32(iovp+i*8+4);
+		guest_read(base, b+off, len); off+=len; }
+	*ptotal=total; return b;
+}
+/* scatter n bytes from b into guest iov[iovc] */
+static void iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long n)
+{
+	long off=0; uint32_t i;
+	for(i=0;i<iovc && off<n;i++){ uint32_t base=r32(iovp+i*8), len=r32(iovp+i*8+4);
+		long c=len; if(c>n-off) c=n-off; guest_write(base, b+off, c); off+=c; }
+}
+
 /* ---- terminal (gtty/stty/ioctl on 4.1 sgttyb) -------------------------- *
  * 4.1 uses old-style ioctl codes (('t'<<8)|n) and the 6-byte sgttyb:
  * char ispeed,ospeed,erase,kill; short flags.  We reflect the flags onto
@@ -1109,12 +1146,57 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		struct sockaddr_storage ss; socklen_t sl=sizeof ss;
 		if(getpeername(sysarg(argbase,0),(struct sockaddr*)&ss,&sl)<0){ e=errno; break; }
 		sockaddr_h2g((struct sockaddr*)&ss, sysarg(argbase,1), sysarg(argbase,2)); break; }
-	case 105:	/* setsockopt -- accepted as a no-op (option numbers differ; prototype) */
-		rv=0; break;
-	case 118: {	/* getsockopt -- return a zeroed value (prototype) */
-		uint32_t vp=sysarg(argbase,3), lp=sysarg(argbase,4);
-		if(vp && lp){ uint32_t l=r32(lp); char z[4]={0,0,0,0}; guest_write(vp,z,l>4?4:l); }
-		rv=0; break; }
+	case 105: {	/* setsockopt(fd, level, optname, optval, optlen) */
+		int hl,ho; uint32_t fd=sysarg(argbase,0), val=sysarg(argbase,3), len=sysarg(argbase,4);
+		char buf[64];
+		if(sockopt_g2h((int)sysarg(argbase,1),(int)sysarg(argbase,2),&hl,&ho)<0){ rv=0; break; }
+		if(len>sizeof buf) len=sizeof buf;
+		guest_read(val,buf,len);
+		if(setsockopt(fd,hl,ho,buf,len)<0) e=errno; break; }
+	case 118: {	/* getsockopt(fd, level, optname, optval, optlenp) */
+		int hl,ho; uint32_t fd=sysarg(argbase,0), val=sysarg(argbase,3), lp=sysarg(argbase,4);
+		socklen_t sl; char buf[64];
+		if(sockopt_g2h((int)sysarg(argbase,1),(int)sysarg(argbase,2),&hl,&ho)<0){
+			if(val&&lp){ uint32_t l=r32(lp); char z[4]={0,0,0,0}; guest_write(val,z,l>4?4:l); } rv=0; break; }
+		sl=lp?r32(lp):0; if(sl>sizeof buf) sl=sizeof buf;
+		if(getsockopt(fd,hl,ho,buf,&sl)<0){ e=errno; break; }
+		if(val) guest_write(val,buf,sl); if(lp) w32(lp,sl); break; }
+	case 114: {	/* sendmsg(fd, msghdr, flags) -- iov gathered; msg_name + msg_accrights (SCM_RIGHTS) */
+		uint32_t fd=sysarg(argbase,0), mp=sysarg(argbase,1), fl=sysarg(argbase,2);
+		uint32_t np=r32(mp+0), iovp=r32(mp+8), iovc=r32(mp+12), arp=r32(mp+16), arl=r32(mp+20);
+		struct msghdr mh; struct iovec iv; struct sockaddr_storage ss;
+		char *gb; long total; int hl; char cbuf[CMSG_SPACE(16*sizeof(int))];
+		memset(&mh,0,sizeof mh);
+		gb=iov_gather(iovp,iovc,&total); iv.iov_base=gb; iv.iov_len=total; mh.msg_iov=&iv; mh.msg_iovlen=1;
+		if(np){ hl=sockaddr_g2h(np,&ss); if(hl>=0){ mh.msg_name=&ss; mh.msg_namelen=hl; } }
+		if(arp && arl>0){ int nfds=arl/4, k; struct cmsghdr *c=(struct cmsghdr*)cbuf; int *fds;
+			if(nfds>16) nfds=16;
+			mh.msg_control=cbuf; mh.msg_controllen=CMSG_SPACE(nfds*sizeof(int));
+			c->cmsg_level=SOL_SOCKET; c->cmsg_type=SCM_RIGHTS; c->cmsg_len=CMSG_LEN(nfds*sizeof(int));
+			fds=(int*)CMSG_DATA(c); for(k=0;k<nfds;k++) fds[k]=(int)r32(arp+k*4); }	/* guest fd == host fd */
+		rv=sendmsg(fd,&mh,fl); if(rv<0)e=errno; free(gb); break; }
+	case 113: {	/* recvmsg(fd, msghdr, flags) */
+		uint32_t fd=sysarg(argbase,0), mp=sysarg(argbase,1), fl=sysarg(argbase,2);
+		uint32_t np=r32(mp+0), iovp=r32(mp+8), iovc=r32(mp+12), arp=r32(mp+16), arl=r32(mp+20);
+		struct msghdr mh; struct iovec iv; struct sockaddr_storage ss;
+		char *rb; long total=0; uint32_t i; char cbuf[CMSG_SPACE(16*sizeof(int))];
+		memset(&mh,0,sizeof mh);
+		for(i=0;i<iovc;i++) total += (int32_t)r32(iovp+i*8+4);
+		if(total<0) total=0; rb=malloc(total?total:1);
+		iv.iov_base=rb; iv.iov_len=total; mh.msg_iov=&iv; mh.msg_iovlen=1;
+		if(np){ mh.msg_name=&ss; mh.msg_namelen=sizeof ss; }
+		if(arp && arl>0){ mh.msg_control=cbuf; mh.msg_controllen=sizeof cbuf; }
+		rv=recvmsg(fd,&mh,fl);
+		if(rv<0){ e=errno; free(rb); break; }
+		iov_scatter(iovp,iovc,rb,rv); free(rb);
+		if(np) sockaddr_h2g((struct sockaddr*)&ss, np, mp+4);	/* addr + msg_namelen */
+		if(arp){ int got=0; struct cmsghdr *c;			/* received fds -> msg_accrights */
+			for(c=CMSG_FIRSTHDR(&mh); c; c=CMSG_NXTHDR(&mh,c))
+				if(c->cmsg_level==SOL_SOCKET && c->cmsg_type==SCM_RIGHTS){
+					int n=(int)((c->cmsg_len-CMSG_LEN(0))/sizeof(int)), k; int *fds=(int*)CMSG_DATA(c);
+					for(k=0;k<n && (uint32_t)(got*4)<arl;k++){ w32(arp+got*4, fds[k]); got++; } }
+			w32(mp+20, got*4); }
+		break; }
 	/* ---- 4.2BSD filesystem / process syscalls (host passthrough) ---- */
 	case 14:	/* mknod(path, mode, dev) */
 		if(mknod(hostpath(sysarg(argbase,0)), sysarg(argbase,1), sysarg(argbase,2))<0) e=errno; break;
