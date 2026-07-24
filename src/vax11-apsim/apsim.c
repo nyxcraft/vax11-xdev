@@ -110,6 +110,10 @@ main(int argc, char **argv)
 	Gnet = getenv("APSIM_NET") != 0;       /* opt-in: enable BSD sockets */
 	Gptrace = getenv("APSIM_PTRACE") != 0; /* opt-in: enable ptrace debug channel */
 	LwpDbg = getenv("APSIM_LWPDBG") != 0;  /* opt-in: trace LWP/fork lifecycle */
+	OpcovPath = getenv("APSIM_OPCOV");     /* opt-in: append opcode coverage at exit */
+
+	if (OpcovPath)
+		atexit(opcov_dump);
 	pt_init_tracer_state();
 	lwp_main_init(); /* the running context is LWP 1 */
 	Progname = argv[ai];

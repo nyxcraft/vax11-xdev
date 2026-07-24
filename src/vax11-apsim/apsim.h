@@ -441,5 +441,8 @@ _Noreturn void die(const char *fmt, ...);
 void *xmalloc(size_t n);
 void *xcalloc(size_t nmemb, size_t size);
 void *xrealloc(void *old, size_t n);
+void opcov_dump(void);
+extern unsigned char OpcovHit[0x300];
+extern const char *OpcovPath;
 
 #endif /* APSIM_H */

@@ -155,6 +155,30 @@ rb(uint32_t va)
 uint32_t g_watch; /* APSIM_WATCH: report writes into [g_watch,g_watch+4) */
 uint32_t g_pc;	  /* current instruction PC, for watchpoint reporting */
 
+/* APSIM_OPCOV: opcode-execution coverage.  When APSIM_OPCOV names a file, exec
+ * marks each dispatched opcode (0x000-0x0ff base, 0x100-0x1ff ESCD G/H/vector,
+ * 0x200-0x2ff ESCF) and opcov_dump() appends the hit set at exit; tests/opcov.sh
+ * runs the suite this way and reports which of the emulated opcodes are covered.
+ */
+unsigned char OpcovHit[0x300];
+const char *OpcovPath;
+
+void
+opcov_dump(void)
+{
+	FILE *f;
+	int i;
+
+	if (!OpcovPath || !(f = fopen(OpcovPath, "a")))
+		return;
+
+	for (i = 0; i < 0x300; i++)
+		if (OpcovHit[i])
+			fprintf(f, "%03x\n", i);
+
+	fclose(f);
+}
+
 void
 wb(uint32_t va, unsigned char v)
 {
@@ -786,6 +810,9 @@ exec(void)
 		}
 
 		na = od->nargs;
+
+		if (OpcovPath)
+			OpcovHit[op] = 1; /* APSIM_OPCOV: record this opcode executed */
 
 		if (Trace) {
 			fprintf(stderr, "%08x: %-8s %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x sp=%08x\n",
