@@ -585,25 +585,38 @@ a 0 code made gdb skip the re-tag and fail to find the thread.  Reporting the
 real trap codes (`TRAP_EXEC`=3, `TRAP_BRKPT`=1, `TRAP_TRACE`=2) fixed it.
 `trace_stop` also `SIGCHLD`s the tracer, as real ptrace does on every stop.
 
-**Still open -- gdb `starti`/`stepi`, and why it is NOT a thread-model bug.**
-gdb commands that *stop* the target and return to the command loop still hang,
-while `run` works.  A C-level backtrace of the hung `gdb` (via a host `gdb`
-attach) settles what it is: gdb's main thread is parked in a *guest*
-`read(fd, 1)` on its own `serial_event` notification pipe **with the GIL
-dropped**, and its worker thread is parked in a guest `_lwp_park` on its condvar
--- **both threads are in legitimate waits, the GIL is free, and there is no
-deadlock in apsim's code**.  The ptrace-channel lifecycle trace confirms gdb
-*consumes* the exec-stops correctly (`pt_wait` reports each; `APSIM_LWPDBG`
-shows it), then blocks waiting for a byte on its event pipe that its own async
-infrastructure never writes.  That notification is, in gdb's design, produced by
-its `SIGCHLD` async handler -- but this gdb sets `SIGCHLD` to `SIG_DFL` (verified
-in the trace: `sig 20 h=0x0`; it installs handlers only for HUP/INT/QUIT/FPE/
-SEGV/TERM/CONT/WINCH), so the standard wakeup path does not apply here.  The
-remaining work is entirely inside gdb's async event-loop plumbing on the
-emulated NetBSD-ptrace target -- a distinct problem *downstream* of the
-now-working thread model, not the cooperative-scheduling wall that used to block
-it.  (The startup "OS ABI NetBSD not built in" warning -- the vax
-signal-frame/solib *osabi* tdep -- is cosmetic for the working flows.)
+**gdb `starti`/`stepi` -- solved, and the bug was apsim's, not gdb's.**  gdb
+commands that *stop* the target and return to the command loop (`starti`,
+`stepi`) hung, while `run` worked.  The instrumented hunt went through two wrong
+theories (a cooperative-scheduling deadlock; then "gdb-internal async event
+plumbing") before the diagnostic that settled it: **a guest backtrace through
+the VAX frame chain** (fp -> saved pc@+16, saved fp@+12, walked at the blocking
+`read` and symbolized against `nm` of the unstripped gdb binary):
+
+    serial_event_clear <- blocking read(fd=5, 1)
+    invoke_async_signal_handlers
+    gdb_do_one_event
+    wait_sync_command_done
+    execute_command
+
+gdb's event loop *drains* its serial-event pipe with 1-byte reads, relying on
+the pipe being `O_NONBLOCK` -- which ser-event.c sets with `fcntl(F_SETFL)` at
+creation.  apsim passed F_SETFL/F_GETFL flag words **raw** between guest and
+host, and NetBSD `O_NONBLOCK` is `0x4` while Linux's is `0x800` -- so the
+guest's `O_NONBLOCK` silently did nothing, the "non-blocking" pipe stayed
+blocking, and the first drain of an empty pipe hung the event loop forever.
+(4.2BSD `FNDELAY`=04 has the same value, so the historical personalities were
+equally affected.)  The fix is `fl_g2h`/`fl_h2g` translation of
+NONBLOCK/APPEND/ASYNC on both fcntl paths.  With it, **the full debugger loop
+works**: `starti` stops at the rtld entry, `x/4i $pc` disassembles real VAX
+instructions read over the ptrace channel, each `stepi` advances the PC by
+exactly the disassembled instruction's length (2/3/7/8 bytes...), `info
+registers` reads back live state, and `continue` runs the inferior to a clean
+`[Inferior 1 exited normally]`.  The opt-in `NBGDB=<full-root>` check in
+`rescue.sh` regressions the whole loop.  (The startup "OS ABI NetBSD not built
+in" warning -- the vax signal-frame/solib *osabi* tdep -- remains cosmetic.)
+The `APSIM_LWPDBG` small-read backtrace that cracked this is kept as a
+permanent diagnostic.
 
 **Per-LWP signal routing.**  Signals are per-thread as POSIX requires.  Masks
 were already per-LWP (`Gsigmask` is `__thread`); now dispatch is too.  Each glwp

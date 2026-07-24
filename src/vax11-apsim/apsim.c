@@ -2133,6 +2133,24 @@ static void kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz)
 #undef KP2W
 }
 
+/* File-status flags (fcntl F_GETFL/F_SETFL) differ between the guest's BSD
+ * numbering (4.2BSD FNDELAY=04 FAPPEND=010 FASYNC=0100 -- NetBSD keeps the
+ * same values as O_NONBLOCK/O_APPEND/O_ASYNC) and Linux's (0x800/0x400/
+ * 0x2000).  Passing them raw silently dropped O_NONBLOCK: guest 0x4 means
+ * nothing to Linux, so a pipe the guest set non-blocking stayed blocking --
+ * which left gdb's serial_event pipes blocking and hung its event loop's
+ * drain read (serial_event_clear) forever on the first empty poll. */
+static int fl_g2h(int gf){ int hf=0;
+	if(gf&0x04) hf|=O_NONBLOCK;
+	if(gf&0x08) hf|=O_APPEND;
+	if(gf&0x40) hf|=O_ASYNC;
+	return hf; }
+static int fl_h2g(int hf){ int gf=hf&3;			/* access mode matches */
+	if(hf&O_NONBLOCK) gf|=0x04;
+	if(hf&O_APPEND)   gf|=0x08;
+	if(hf&O_ASYNC)    gf|=0x40;
+	return gf; }
+
 static void do_syscall(uint32_t code, uint32_t argbase)
 {
 	/* argbase points at ap+NBPW (first arg word), per kernel trap.c */
@@ -2159,10 +2177,24 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			guest_write(buf, ds->buf+ds->off, n); ds->off+=n; rv=n; break; }
 		if(n>16*1024*1024) n=16*1024*1024;
 		tmp=malloc(n?n:1); if(!tmp){ e=ENOMEM; break; }
+		if(LwpDbg && n<=4){	/* guest backtrace via the VAX frame chain (fp -> saved
+					 * pc@+16, saved fp@+12): small reads are the interesting
+					 * ones (event pipes, single-byte drains).  Symbolize the
+					 * PCs against `nm` of the guest binary -- this is what
+					 * located gdb's serial_event_clear hang. */
+			uint32_t f=R[FP]; int d;
+			LDBG("read enter fd=%u n=%u bt:", fd, n);
+			for(d=0; d<18 && f>0x100 && f<0x80000000u; d++){
+				fprintf(stderr," %08x", r32(f+16));
+				f=r32(f+12);
+			}
+			fprintf(stderr,"\n");
+		}
 		gil_block_enter();			/* a read on a pipe/socket/tty blocks;
 					 * drop the GIL so a sibling can fill it */
 		rv=read(fd,tmp,n); if(rv<0)e=errno;
 		gil_block_leave();
+		if(LwpDbg && n<=4) LDBG("read exit  fd=%u -> %ld\n", fd, rv);
 		if(Dbg) fprintf(stderr,"[read fd=%u n=%u -> %ld]\n",fd,n,rv);
 		if(rv>=0) guest_write(buf,tmp,rv); free(tmp); break; }
 	case 5: {	/* open(path,flags[,mode]) -- v7/4.1 use flags 0/1/2 with a
@@ -2296,8 +2328,8 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			case 0: rv=fcntl(fd,F_DUPFD,arg); break;	/* F_DUPFD */
 			case 1: rv=fcntl(fd,F_GETFD); break;
 			case 2: rv=fcntl(fd,F_SETFD,arg); break;
-			case 3: rv=fcntl(fd,F_GETFL); break;
-			case 4: rv=fcntl(fd,F_SETFL,arg); break;
+			case 3: rv=fcntl(fd,F_GETFL); if(rv>=0) rv=fl_h2g(rv); break;
+			case 4: rv=fcntl(fd,F_SETFL,fl_g2h(arg)); break;
 			case 5: rv=fcntl(fd,F_GETOWN); break;
 			case 6: rv=fcntl(fd,F_SETOWN,arg); break;
 			case 10: {	/* F_CLOSEM: close every fd >= fd */
@@ -2311,7 +2343,10 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			}
 			if(rv<0)e=errno; break;
 		}
-		rv=fcntl(fd, cmd, arg); if(rv<0)e=errno; break; }
+		if(cmd==3){ rv=fcntl(fd,F_GETFL); if(rv>=0) rv=fl_h2g(rv); }	/* 4.2 F_GETFL */
+		else if(cmd==4) rv=fcntl(fd,F_SETFL,fl_g2h(arg));		/* 4.2 F_SETFL (FNDELAY=04) */
+		else rv=fcntl(fd, cmd, arg);
+		if(rv<0)e=errno; break; }
 	case 60:	/* umask(mask) */
 		rv=umask(sysarg(argbase,0)&0777); break;
 	case 36:	/* sync */

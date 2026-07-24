@@ -247,4 +247,24 @@ if [ -n "$APSIM_NET" ] && command -v python3 >/dev/null 2>&1; then
 	rm -rf "$nd"
 fi
 
+# Opt-in: the REAL NetBSD gdb 11 (from base+comp sets) drives the ptrace
+# channel through the full debugger loop -- starti stops at the rtld entry,
+# stepi advances the PC by genuine instruction lengths, continue runs the
+# inferior to a clean exit.  Point NBGDB at a full extracted root (base.tgz +
+# comp.tgz; gdb at usr/bin/gdb).  This is the end-to-end regression for the
+# host-thread LWPs + the fcntl O_NONBLOCK translation (gdb's event-pipe drain
+# hangs forever if F_SETFL O_NONBLOCK is dropped).
+if [ -n "$NBGDB" ] && [ -x "$NBGDB/usr/bin/gdb" ]; then
+	gout=$(cd "$NBGDB" && APSIM_ROOT="$NBGDB" APSIM_PTRACE=1 timeout 90 \
+		"$APSIM" "$NBGDB/usr/bin/gdb" -batch \
+		-ex 'starti' -ex 'stepi' -ex 'stepi' -ex 'continue' \
+		--args /bin/echo GDBRAN 2>/dev/null)
+	npc=$(echo "$gout" | grep -c '^0x')
+	if echo "$gout" | grep -q 'Program stopped' && [ "$npc" -ge 3 ] \
+	   && echo "$gout" | grep -q GDBRAN \
+	   && echo "$gout" | grep -q 'exited normally'
+	then echo "ok    gdb 11: starti + stepi + continue -> inferior exits (full debugger loop)"
+	else echo "FAIL  gdb starti/stepi/continue"; echo "$gout" | sed 's/^/    /'; fail=1; fi
+fi
+
 [ $fail -eq 0 ] && echo "ALL PASS (rescue)" || { echo "SOME FAILED"; exit 1; }
