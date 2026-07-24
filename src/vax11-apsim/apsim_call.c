@@ -3,7 +3,8 @@
 /* ---- calls / callg / ret ---------------------------------------------- *
  * VAX procedure call: push args (calls) or point at arg list (callg), build
  * a call frame [saved PSW+mask+regs+ap+fp+pc], set ap/fp, enter at
- * entry+2 (past the 2-byte register save mask). */
+ * entry+2 (past the 2-byte register save mask).
+ */
 void
 do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount)
 {
@@ -13,7 +14,8 @@ do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount)
 	int spa = sp & 3; /* stack-alignment bytes, recorded in frame */
 	sp &= ~3u;
 	/* push saved registers r11..r0 per mask: r11 highest address, r0 the
-	 * lowest, so a ret restoring r0..r11 from low to high matches */
+	 * lowest, so a ret restoring r0..r11 from low to high matches
+	 */
 
 	for (i = 12; i-- > 0;)
 
@@ -118,7 +120,8 @@ maskby(uint32_t v, int type)
  * A packed decimal string of `len' digits occupies len/2+1 bytes: two
  * digits per byte, most-significant digit in the low nibble of the first
  * byte, and the sign in the low nibble of the last byte (0xC/0xA/0xE/0xF
- * positive, 0xB/0xD negative). */
+ * positive, 0xB/0xD negative).
+ */
 int
 packed_digit(uint32_t addr, int len, int i /*0=MS*/)
 {
@@ -136,7 +139,8 @@ packed_sign_neg(uint32_t addr, int len)
 }
 
 /* read a packed-decimal string as a signed 64-bit integer (values wider than
- * ~18 digits overflow -- rare; the same practical limit as cvtlp above). */
+ * ~18 digits overflow -- rare; the same practical limit as cvtlp above).
+ */
 int64_t
 packed_to_i64(uint32_t addr, int len)
 {
@@ -151,7 +155,8 @@ packed_to_i64(uint32_t addr, int len)
 
 /* val is 64-bit so the intermediate 17-digit packed values the float path
  * builds (e.g. 1.5e16) don't overflow; the real cvtlp instruction still
- * passes a 32-bit longword, which promotes cleanly. */
+ * passes a 32-bit longword, which promotes cleanly.
+ */
 void
 cvtlp(int64_t val, int len, uint32_t dst)
 {

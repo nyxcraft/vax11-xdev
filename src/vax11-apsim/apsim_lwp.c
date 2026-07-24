@@ -14,7 +14,8 @@
  * hand-off (drop so a waiter runs, then re-acquire -- but only once the waiter
  * has actually taken it, via the generation counter, so a CPU-bound LWP can't
  * starve its siblings).  pthread_cond_wait on Gil_mtx is also how a parked LWP
- * blocks (see lwp_park_wait), so all three share one mutex + condvar. */
+ * blocks (see lwp_park_wait), so all three share one mutex + condvar.
+ */
 pthread_mutex_t Gil_mtx = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t Gil_cond = PTHREAD_COND_INITIALIZER;
 int Gil_held = 0;	   /* a thread currently holds the GIL */
@@ -76,7 +77,8 @@ gil_yield(void)
 }
 
 /* Drop the GIL around a host call that may block indefinitely on the guest's
- * behalf, so siblings run meanwhile.  No-op when this is the only LWP. */
+ * behalf, so siblings run meanwhile.  No-op when this is the only LWP.
+ */
 void
 gil_block_enter(void)
 {
@@ -92,7 +94,8 @@ gil_block_leave(void)
 }
 
 /* Blocking waitpid with the GIL dropped: a caught signal interrupts it (EINTR),
- * which the generic ERESTART filter then handles like any other blocking call. */
+ * which the generic ERESTART filter then handles like any other blocking call.
+ */
 int
 blk_waitpid(pid_t pid, int *st, int opts)
 {
@@ -176,7 +179,8 @@ lwp_alloc(void)
 }
 
 /* Is a signal deliverable on THIS LWP right now (pending and not blocked here)?
- * A parked LWP that sees one wakes with EINTR so the exec loop can deliver it. */
+ * A parked LWP that sees one wakes with EINTR so the exec loop can deliver it.
+ */
 int
 sig_deliverable_here(void)
 {
@@ -200,7 +204,8 @@ sig_deliverable_here(void)
  * deliverable here.  Entered holding the GIL; returns holding it.  Result: 0 on
  * unpark/wait-done, else errno (ETIMEDOUT / EINTR).  The GIL is dropped while
  * asleep so siblings run; a 50 ms poll cap re-checks SigRaised (async handlers
- * cannot signal a condvar) so an all-parked process still wakes to deliver. */
+ * cannot signal a condvar) so an all-parked process still wakes to deliver.
+ */
 int
 lwp_park_wait(void)
 {
@@ -258,7 +263,8 @@ lwp_park_wait(void)
 }
 
 /* Wake a specific parked LWP with a result.  Safe to call holding the GIL flag
- * (it takes Gil_mtx, which the sleeper releases inside its timedwait). */
+ * (it takes Gil_mtx, which the sleeper releases inside its timedwait).
+ */
 void
 lwp_wake(struct glwp *t, int err)
 {
@@ -323,7 +329,8 @@ lwp_unpark_lid(int lid)
  * it is parked (condvar-wake it with EINTR), blocked in a host syscall
  * (WAKESIG interrupts it), or waiting for the GIL (it will deliver when it next
  * runs).  Its lwp_park_wait re-checks sig_deliverable_here, so a target that
- * parks right after this still sees the pending signal -- no lost wakeup. */
+ * parks right after this still sees the pending signal -- no lost wakeup.
+ */
 void
 lwp_poke(struct glwp *t)
 {
@@ -344,7 +351,8 @@ lwp_poke(struct glwp *t)
 
 /* Entry point for a freshly _lwp_create'd host thread: load the start context
  * into this thread's TLS, take the GIL, and interpret.  Never returns (the
- * guest's _lwp_exit ends the thread via pthread_exit). */
+ * guest's _lwp_exit ends the thread via pthread_exit).
+ */
 void *
 lwp_thread_main(void *arg)
 {
@@ -372,7 +380,8 @@ lwp_thread_main(void *arg)
  * the child's world as a single LWP (this thread = the sole LWP, keeping its
  * TLS context) with a fresh GIL it already holds.  Safe because every apsim
  * touch of shared state happens under the GIL, so at fork no sibling is inside
- * malloc/guest-memory -- they are only in a kernel block or a condvar wait. */
+ * malloc/guest-memory -- they are only in a kernel block or a condvar wait.
+ */
 void
 lwp_fork_child_reset(void)
 {
@@ -408,7 +417,8 @@ lwp_fork_child_reset(void)
  * to some live LWP (its tpending[]).  Keeps the SigRaised gate hot so a signal
  * left pending here (blocked, or destined for another LWP) still gets delivered:
  * two signals arriving together (a subshell's SIGCHLD racing a kill) used to
- * orphan the second.  Called under the GIL, so reading Lwp[] is safe. */
+ * orphan the second.  Called under the GIL, so reading Lwp[] is safe.
+ */
 int
 sigs_pending_any(void)
 {
@@ -436,7 +446,8 @@ sigs_pending_any(void)
  * directed signals (_lwp_kill / pthread_kill to THIS LWP) take priority over
  * process-directed ones, and each LWP only delivers signals its own mask leaves
  * unblocked -- so a process-directed signal blocked here is picked up by a
- * sibling that leaves it unblocked (POSIX per-thread masks). */
+ * sibling that leaves it unblocked (POSIX per-thread masks).
+ */
 void
 deliver_signals(void)
 {
@@ -503,7 +514,8 @@ deliver_signals(void)
 /* Restore the interrupted context on signal return (sentinel `ret`, or an
  * explicit sigreturn(2)).  r0..r11 come from the saved frame; for the reliable
  * path the CPU/mask state comes from the (possibly handler-edited) sigcontext
- * at scp, so sigreturn honors changes to sc_pc/sc_sp/sc_mask. */
+ * at scp, so sigreturn honors changes to sc_pc/sc_sp/sc_mask.
+ */
 void
 do_sigreturn(uint32_t scp)
 {
@@ -545,14 +557,16 @@ do_sigreturn(uint32_t scp)
  * is installed (and the signal is not blocked) -- the caller aborts the current
  * instruction and the main loop delivers the signal (SIGILL/SIGTRAP/SIGFPE).
  * Returns 0 otherwise, so the caller reports the fault and halts and genuine
- * emulation gaps (unimplemented opcodes) stay visible. */
+ * emulation gaps (unimplemented opcodes) stay visible.
+ */
 int
 raise_fault(int s)
 {
 	if (s > 0 && s < 32 && Traced && !(Gsigmask & sigbit(s))) {
 		/* under a debugger, a CPU fault (planted bpt, SIGILL/SEGV/...) is a
 		 * trace event even with no guest handler: deliver_signals routes it
-		 * to trace_stop.  R[PC] already points past the trapping insn. */
+		 * to trace_stop.  R[PC] already points past the trapping insn.
+		 */
 		GSI[s].addr = R[PC];
 		GSI[s].code = 1;
 		Pending[s] = 1;
@@ -563,7 +577,8 @@ raise_fault(int s)
 	if (s > 0 && s < 32 && Gsig[s] > 1 && !(Gsigmask & sigbit(s))) {
 		GSI[s].code = 1;     /* generic subcode: ILL_ILLOPC / TRAP_BRKPT /
 				      * FPE_INTDIV / BUS_ADRALN / SEGV_MAPERR are
-				      * all 1 -- the plausible default per signal */
+				      * all 1 -- the plausible default per signal
+				      */
 		GSI[s].addr = R[PC]; /* mid-instruction, close enough for si_addr */
 		GSI[s].pid = 0;
 		GSI[s].uid = 0;
@@ -582,7 +597,8 @@ raise_fault(int s)
  * targets must resolve under APSIM_ROOT (as chroot would), not on the host.
  * The host kernel handles relative links naturally; only an absolute target
  * needs rewriting.  Iterate for chains; give up (leave the path as-is) after
- * a few hops or on any non-link. */
+ * a few hops or on any non-link.
+ */
 void
 reroot_links(char *b, size_t bsz)
 {
@@ -597,7 +613,8 @@ reroot_links(char *b, size_t bsz)
 		return; /* host devices stay host devices --
 			 * /dev/stdin itself is an absolute
 			 * symlink (/proc/self/fd/0) that
-			 * must resolve on the host */
+			 * must resolve on the host
+			 */
 
 	for (hops = 0; hops < 8; hops++) {
 		n = readlink(b, t, sizeof t - 1);
@@ -613,7 +630,8 @@ reroot_links(char *b, size_t bsz)
 /* hostpath_nf: root-map WITHOUT resolving a final absolute symlink -- for the
  * l-family and link-manipulating syscalls (lstat/readlink/unlink/rename/...),
  * which must operate on the link itself; rerooting there would, e.g., make a
- * guest unlink() of a symlink delete its target. */
+ * guest unlink() of a symlink delete its target.
+ */
 char *
 hostpath_nf(uint32_t gva)
 {
@@ -635,7 +653,8 @@ hostpath_nf(uint32_t gva)
 	g[i] = 0;
 	/* device files pass through to the host (the controlling terminal,
 	 * /dev/null, etc.) rather than being rewritten under the guest root --
-	 * curses/rogue open /dev/tty for their raw-mode terminal I/O */
+	 * curses/rogue open /dev/tty for their raw-mode terminal I/O
+	 */
 
 	if (!strncmp(g, "/dev/", 5))
 		snprintf(b, 2048, "%s", g);
@@ -657,7 +676,8 @@ hostpath(uint32_t gva)
 }
 
 /* map a host-side C string through the same guest-root rule (loader paths
- * like a PT_INTERP's /libexec/ld.elf_so, which never sat in guest memory) */
+ * like a PT_INTERP's /libexec/ld.elf_so, which never sat in guest memory)
+ */
 char *
 hostpath_s(const char *g)
 {

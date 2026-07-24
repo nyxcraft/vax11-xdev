@@ -8,7 +8,8 @@
 /* Best-effort era detection: does the text invoke a 4.2-only syscall?  Every
  * V7/3BSD/4.1 syscall number is <=63; 4.2 added the higher numbers and reused
  * 38/40 (which 3BSD left unused) for stat/lstat.  Scans for `chmk $N` (opcode
- * 0xbc + short-literal or word-immediate operand). */
+ * 0xbc + short-literal or word-immediate operand).
+ */
 int
 text_uses_42_syscall(const unsigned char *b, uint32_t n)
 {
@@ -40,7 +41,8 @@ text_uses_42_syscall(const unsigned char *b, uint32_t n)
  * container, the syscall numbers, and the struct layouts differ.  Map each
  * PT_LOAD at its p_vaddr (guest pages are calloc'd, so the bss tail past
  * p_filesz reads back as zero for free) and start at e_entry, which already
- * points at real code -- there is no a.out entry-mask word to skip. */
+ * points at real code -- there is no a.out entry-mask word to skip.
+ */
 int Knetbsd; /* NetBSD ELF personality (set when an ELF loads) */
 /* ELF facts stashed for the NetBSD process-start stack (auxv) */
 uint32_t NB_phdr_va, NB_phent, NB_phnum, NB_entry;
@@ -62,7 +64,8 @@ rd16le(const unsigned char *p)
 
 /* Load one ELF image's PT_LOADs at p_vaddr+base (base nonzero only for the
  * ET_DYN interpreter).  Fills *interp with a PT_INTERP path if present.
- * Returns e_entry (+base); *ptop = highest mapped VA (for the brk). */
+ * Returns e_entry (+base); *ptop = highest mapped VA (for the brk).
+ */
 #define RTLD_BASE 0x70000000u /* where ld.elf_so itself is placed */
 uint32_t NB_interp_base;      /* 0 = static; else AT_BASE for rtld */
 
@@ -188,7 +191,8 @@ load_elf(const char *path)
 		/* Dynamic: the kernel maps the interpreter too and starts THERE;
 		 * ld.elf_so relocates itself, loads the DT_NEEDED libraries via
 		 * open+mmap, and jumps to the main program's entry (from AT_ENTRY).
-		 * The interp path is a guest path -- map it under APSIM_ROOT. */
+		 * The interp path is a guest path -- map it under APSIM_ROOT.
+		 */
 		NB_interp_base = RTLD_BASE;
 		start = load_elf_obj(hostpath_s(interp), RTLD_BASE, 0, 0, 0);
 
@@ -206,12 +210,14 @@ load_elf(const char *path)
 	 * begins with a 2-byte procedure register-save mask.  Static crt0 pads
 	 * the slot with `nop;nop` (why entering at +0 used to work) but
 	 * ld.elf_so's _rtld_start has a real `.word 0` there -- 0x00 opcodes,
-	 * i.e. halt -- so honoring the convention is mandatory. */
+	 * i.e. halt -- so honoring the convention is mandatory.
+	 */
 	return start + 2;
 }
 
 /* Dispatch on the file's magic: ELF -> load_elf (entry is real code); a.out ->
- * load_aout (+2 to skip the entry mask word).  Returns the ready-to-run PC. */
+ * load_aout (+2 to skip the entry mask word).  Returns the ready-to-run PC.
+ */
 uint32_t
 load_image(const char *path)
 {
@@ -229,7 +235,8 @@ load_image(const char *path)
 	fclose(f);
 	/* publish the guest program name as this host process's comm: it is
 	 * where KERN_PROC2 (guest ps) reads p_comm back from, and it survives
-	 * in-process guest exec, which the host argv does not reflect */
+	 * in-process guest exec, which the host argv does not reflect
+	 */
 	const char *b = strrchr(path, '/');
 
 	prctl(PR_SET_NAME, b ? b + 1 : path);
@@ -377,7 +384,8 @@ setup_stack(int argc, char **argv, char **envp)
  * the ELF auxv at ps_argvstr[argc+envc+2] -- i.e. a contiguous SVR4 stack:
  *   argc, argv[], NULL, envp[], NULL, {AT_type,AT_val}..., AT_NULL
  * We lay that down, put a struct ps_strings at PS_STRINGS (USRSTACK-16)
- * pointing into it, and return SP (= &argc); the caller sets r9/r7. */
+ * pointing into it, and return SP (= &argc); the caller sets r9/r7.
+ */
 #define NB_AT_NULL 0
 #define NB_AT_PHDR 3
 #define NB_AT_PHENT 4

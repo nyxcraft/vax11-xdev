@@ -8,18 +8,22 @@
  *     a zero d_ino marks a free slot; names <=14, null-padded.
  *   4.2+ (APSIM_DIRFMT=4.2): variable `struct direct` {u_long d_ino; u_short
  *     d_reclen; u_short d_namlen; char d_name[]} in DIRBLKSIZ (512) blocks,
- *     entries never crossing a block (last entry's d_reclen fills to the end). */
+ *     entries never crossing a block (last entry's d_reclen fills to the end).
+ */
 #define DIRBLKSIZ 512
 int Dir42; /* 0 = V7/4.1 16-byte, 1 = 4.2 struct direct */
 /* Emulated-kernel era (APSIM_KERNEL): selects the few ABI defaults that aren't
  * already disambiguated by syscall number -- currently the directory format.
  * v7/3bsd/4.1 share one ABI (indistinguishable in a static binary); the real
- * split is <=4.1 vs >=4.2.  "auto" scans the text for 4.2-only syscalls. */
+ * split is <=4.1 vs >=4.2.  "auto" scans the text for 4.2-only syscalls.
+ */
 int Kern = 41, KernAuto, DirfmtExplicit;
 int Ksys3; /* System III (AT&T/USG) personality: 57=utssys,
-	    * 62=fcntl, 63=ulimit instead of the BSD meanings */
+	    * 62=fcntl, 63=ulimit instead of the BSD meanings
+	    */
 int Ksvr2; /* System V R2: sys3 core + SysV IPC (msgsys 49,
-	    * shmsys 52, semsys 53) and lock/plock 45 */
+	    * shmsys 52, semsys 53) and lock/plock 45
+	    */
 struct dirsnap Dirs[64];
 
 struct dirsnap *
@@ -196,7 +200,8 @@ syscall_ret(uint32_t v1, uint32_t v2, int err)
  * (Linux 88-115) sits at BSD 36-61 -- so a passthrough had NetBSD's perror
  * decoding Linux ECONNREFUSED(111) as "Previous owner died".  BSD numbering
  * here is common to 4.2/4.3/NetBSD (v7/sys3 guests never saw errno > 34, so
- * the mapping is harmless for them). */
+ * the mapping is harmless for them).
+ */
 int
 errno_h2g(int e)
 {
@@ -300,14 +305,16 @@ sysarg(uint32_t argbase, int i)
  * AF_INET=2, SOCK_STREAM=1, and struct sockaddr{_in} are byte-compatible, so
  * calls pass through to host sockets.  AF_INET addresses (network-order port
  * and address) copy verbatim; AF_UNIX paths are mapped under APSIM_ROOT.
- * AF_INET means the guest gets real host network access, hence the opt-in. */
+ * AF_INET means the guest gets real host network access, hence the opt-in.
+ */
 int Gnet; /* APSIM_NET: sockets enabled */
 
 /* guest sockaddr at gaddr -> host *ss; returns host addrlen, or -1 if the
  * address family is unsupported.  4.2BSD lays out {u16 family, ...}; the
  * 4.3-Reno/NetBSD form is {u8 len, u8 family, ...} -- reading a 16-bit
  * family under NetBSD yielded len|family<<8 and every connect() failed
- * "address family not supported". */
+ * "address family not supported".
+ */
 int
 sockaddr_g2h(uint32_t gaddr, struct sockaddr_storage *ss)
 {
@@ -337,7 +344,8 @@ sockaddr_g2h(uint32_t gaddr, struct sockaddr_storage *ss)
 }
 
 /* host sockaddr -> guest (family LE, INET port/addr verbatim); writes the
- * 16-byte generic form and, if glenp, the length. */
+ * 16-byte generic form and, if glenp, the length.
+ */
 void
 sockaddr_h2g(struct sockaddr *sa, uint32_t gaddr, uint32_t glenp)
 {
@@ -368,7 +376,8 @@ sockaddr_h2g(struct sockaddr *sa, uint32_t gaddr, uint32_t glenp)
 }
 
 /* translate a guest (level, optname) to host; -1 if unmapped.  Only SOL_SOCKET
- * option numbers differ; IPPROTO_IP/TCP options align with Linux. */
+ * option numbers differ; IPPROTO_IP/TCP options align with Linux.
+ */
 int
 sockopt_g2h(int lvl, int opt, int *hl, int *ho)
 {
@@ -423,7 +432,8 @@ sockopt_g2h(int lvl, int opt, int *hl, int *ho)
 /* Upper bound on any single guest-driven host allocation (read/write/iov/...).
  * A guest that asks for more gets a short transfer, which is always legal; the
  * point is that a bogus or extreme length can neither overflow a size nor make
- * the host allocate gigabytes.  16 MiB comfortably covers real guest I/O. */
+ * the host allocate gigabytes.  16 MiB comfortably covers real guest I/O.
+ */
 #define GIOMAX (16u * 1024 * 1024)
 
 char *
@@ -500,7 +510,8 @@ iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long n)
 /* ---- terminal (gtty/stty/ioctl on 4.1 sgttyb) -------------------------- *
  * 4.1 uses old-style ioctl codes (('t'<<8)|n) and the 6-byte sgttyb:
  * char ispeed,ospeed,erase,kill; short flags.  We reflect the flags onto
- * host termios (raw/cbreak/echo) so interactive/curses guests behave. */
+ * host termios (raw/cbreak/echo) so interactive/curses guests behave.
+ */
 #define SG_XTABS 0x0400
 #define SG_RAW 0x0020
 #define SG_CRMOD 0x0010
@@ -577,7 +588,8 @@ apply_guest_flags(int fd, int fl)
 /* NetBSD <-> host termios.  Both the flag-bit values and the c_cc[] indices
  * differ, so translate the ones that matter for interactive/job-control use.
  * NetBSD struct termios: c_iflag@0 c_oflag@4 c_cflag@8 c_lflag@12
- * c_cc[20]@16 c_ispeed@36 c_ospeed@40 (44 bytes). */
+ * c_cc[20]@16 c_ispeed@36 c_ospeed@40 (44 bytes).
+ */
 #define NBT_ISIG 0x80u
 #define NBT_ICANON 0x100u
 #define NBT_ECHO 0x8u
@@ -684,7 +696,8 @@ termios_h2g(uint32_t g, const struct termios *t)
 }
 
 /* overlay the guest's translatable flags onto the CURRENT host termios (so the
- * cflag/speed the host chose for the pty are preserved) */
+ * cflag/speed the host chose for the pty are preserved)
+ */
 void
 termios_g2h(uint32_t g, struct termios *t)
 {
@@ -873,7 +886,8 @@ put_guest_stat(uint32_t dst, struct stat *st)
 /* 4.2BSD grew struct stat: 4-byte ino, spare-padded times, and st_blksize/
  * st_blocks -- a 64-byte layout on VAX (pcc aligns long to 4).  stat/lstat/
  * fstat got new syscall numbers (38/40/62) for it; the old 18/28 stay for
- * 4.1 compat.  Fields as/ld/cc actually read: dev, ino, mode, size, times. */
+ * 4.1 compat.  Fields as/ld/cc actually read: dev, ino, mode, size, times.
+ */
 void
 put_guest_stat42(uint32_t d, struct stat *st)
 {
@@ -899,7 +913,8 @@ put_guest_stat42(uint32_t d, struct stat *st)
 
 /* NetBSD "50" struct stat (64-bit dev/ino/off/time, 64-bit-time_t timespecs).
  * VAX BIGGEST_ALIGNMENT is 32 bits, so every field packs at 4-byte alignment;
- * total size 124.  Only the time seconds' low 32 bits are filled (dates fit). */
+ * total size 124.  Only the time seconds' low 32 bits are filled (dates fit).
+ */
 void
 put_guest_stat_nb(uint32_t d, struct stat *st)
 {
@@ -946,7 +961,8 @@ put_guest_stat_nb(uint32_t d, struct stat *st)
  * r/w stats@80; fsidx@112 fsid@120 namemax@124 owner@128; f_spare = u64[4]
  * @132; fstypename@164[32] mntonname@196[1024] mntfromname@1220[1024]
  * mntfromlabel@2244[1024] = 3268 bytes.  Filled from the host filesystem
- * holding `hpath` (or fd), presented as a single ffs root. */
+ * holding `hpath` (or fd), presented as a single ffs root.
+ */
 #define NB_STATVFS_SZ 3268
 
 void
@@ -997,7 +1013,8 @@ uint32_t NB_mmap_next;	/* anonymous-mmap bump allocator */
  * the new binary, and rebuild the stack -- then the exec() loop resumes at
  * the new entry.  Runs in the same host process (usually a forked child),
  * so this simply reinitializes the emulated state.  Returns 0 on success
- * (no syscall return -- new image), or an errno. */
+ * (no syscall return -- new image), or an errno.
+ */
 int
 do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 {
@@ -1084,7 +1101,8 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 
 	envp[envc] = 0;
 	/* exec signal semantics: caught handlers reset to SIG_DFL (their addresses
-	 * belong to the old image); ignored stay ignored; the mask is preserved. */
+	 * belong to the old image); ignored stay ignored; the mask is preserved.
+	 */
 
 	for (i = 1; i < 32; i++) {
 		if (Gsig[i] > 1)
@@ -1139,7 +1157,8 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 	   * (si_code TRAP_EXEC) before the first
 	   * instruction of the new image; the code
 	   * matters -- nbsd gdb re-tags the stopped
-	   * thread's ptid only for code > SI_USER */
+	   * thread's ptid only for code > SI_USER
+	   */
 	return 0;
 }
 
@@ -1154,7 +1173,8 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
  * segments directly into the guest page table (see the shmatt machinery by
  * mem_reset), so attached pages are genuinely shared across guest processes.
  *
- * Guest ipc_perm: uid@0 gid@2 cuid@4 cgid@6 mode@8 seq@10 (ushort) key@12(long) = 16B */
+ * Guest ipc_perm: uid@0 gid@2 cuid@4 cgid@6 mode@8 seq@10 (ushort) key@12(long) = 16B
+ */
 void
 ipcperm_h2g(uint32_t g, const struct ipc_perm *p)
 {
@@ -1184,7 +1204,8 @@ clamp16(unsigned long v)
 
 /* guest msqid_ds: perm@0 cbytes@24 qnum@26 qbytes@28 lspid@30 lrpid@32
  * (2-byte pad) stime@36 rtime@40 ctime@44 = 48B.  cbytes/qnum/qbytes are
- * 16-bit on SVR2, so host values (Linux MSGMNB is 65536) are clamped. */
+ * 16-bit on SVR2, so host values (Linux MSGMNB is 65536) are clamped.
+ */
 void
 msqid_h2g(uint32_t g, const struct msqid_ds *m)
 {
@@ -1218,7 +1239,8 @@ semid_h2g(uint32_t g, const struct semid_ds *s)
 
 /* Guest SVR2 shmid_ds: perm@0(16) segsz@16 reg_rw@20 reg_ro@24 lpid@28
  * cpid@30 nattch@32 cnattch@34 atime@36 dtime@40 ctime@44 = 48 bytes
- * (the region pointers are kernel-internal; presented as 0) */
+ * (the region pointers are kernel-internal; presented as 0)
+ */
 void
 shmid_h2g(uint32_t g, const struct shmid_ds *s)
 {
@@ -1274,7 +1296,8 @@ semcmd_g2h(int c)
  * A 100ms re-check approximates event delivery well enough for the real
  * consumers (tail -f sleeps in kevent and re-reads on NOTE_WRITE).
  * struct kevent (NetBSD 10, VAX): ident@0 filter@4 flags@8 fflags@12
- * data@16(i64) udata@24 = 28 bytes. */
+ * data@16(i64) udata@24 = 28 bytes.
+ */
 #define KQ_MAX 8
 #define KQEV_MAX 32
 struct kq Kq[KQ_MAX];
@@ -1312,7 +1335,8 @@ now_ms(void)
  * struct kinfo_proc2 (680 bytes; layout verified identical under 4- and
  * 8-byte alignment rules, so the offsets below are safe on any host).  The
  * guest program NAME comes from /proc/N/comm, which load_image publishes
- * via prctl(PR_SET_NAME) at every image load. */
+ * via prctl(PR_SET_NAME) at every image load.
+ */
 int
 hostproc_scan(struct hostproc *hp, int max)
 {
@@ -1413,7 +1437,8 @@ kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz)
 	while (0)
 	KP2W(104, h->tty ? 0x01 : 0);		     /* p_eflag: EPROC_CTTY */
 	KP2W(112, (h->tty ? 0x00000002 : 0) | 0x80); /* p_flag: P_CONTROLT|P_SINTR
-						      * (sleeps show S, not D) */
+						      * (sleeps show S, not D)
+						      */
 	KP2W(116, h->pid);
 	KP2W(120, h->ppid);
 	KP2W(124, h->sess);

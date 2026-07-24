@@ -45,7 +45,8 @@ main(int argc, char **argv)
 	/* Install host catchers for the async signals we forward to the guest
 	 * (4.1 one-shot delivery).  Replaces the old blanket SIGALRM ignore now
 	 * that guest handlers actually run; an armed alarm() with no guest
-	 * handler now terminates the guest cleanly (SIG_DFL), as on real Unix. */
+	 * handler now terminates the guest cleanly (SIG_DFL), as on real Unix.
+	 */
 	install_signal_handlers();
 
 	Root = getenv("APSIM_ROOT");

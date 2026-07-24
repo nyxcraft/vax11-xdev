@@ -6,7 +6,8 @@
  * 0x2000).  Passing them raw silently dropped O_NONBLOCK: guest 0x4 means
  * nothing to Linux, so a pipe the guest set non-blocking stayed blocking --
  * which left gdb's serial_event pipes blocking and hung its event loop's
- * drain read (serial_event_clear) forever on the first empty poll. */
+ * drain read (serial_event_clear) forever on the first empty poll.
+ */
 int
 fl_g2h(int gf)
 {
@@ -75,7 +76,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		guest_read(buf, tmp, n);
 		gil_block_enter(); /* a write to a full pipe/socket blocks;
-				    * drop the GIL so siblings run meanwhile */
+				    * drop the GIL so siblings run meanwhile
+				    */
 		rv = write(fd, tmp, n);
 
 		if (rv < 0)
@@ -120,7 +122,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 					 * pc@+16, saved fp@+12): small reads are the interesting
 					 * ones (event pipes, single-byte drains).  Symbolize the
 					 * PCs against `nm` of the guest binary -- this is what
-					 * located gdb's serial_event_clear hang. */
+					 * located gdb's serial_event_clear hang.
+					 */
 			uint32_t f = R[FP];
 			int d;
 			LDBG("read enter fd=%u n=%u bt:", fd, n);
@@ -133,7 +136,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 			fprintf(stderr, "\n");
 		}
 		gil_block_enter(); /* a read on a pipe/socket/tty blocks;
-				    * drop the GIL so a sibling can fill it */
+				    * drop the GIL so a sibling can fill it
+				    */
 		rv = read(fd, tmp, n);
 
 		if (rv < 0)
@@ -155,7 +159,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 	}
 	case 5: { /* open(path,flags[,mode]) -- v7/4.1 use flags 0/1/2 with a
 		   * separate creat(2); 4.2+ fold O_CREAT/O_TRUNC/... into
-		   * open via the high bits below, which we translate. */
+		   * open via the high bits below, which we translate.
+		   */
 		char *p = hostpath(sysarg(argbase, 0));
 		int fl = sysarg(argbase, 1);
 		int hf = (fl & 3) == 0 ? O_RDONLY : (fl & 3) == 1 ? O_WRONLY
@@ -258,7 +263,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		     * sleep, so the common path is timeout-only; the fd masks
 		     * are handled generally too (32-bit guest fd_set words).
 		     * 417 is NetBSD __select50 (timeval = {sec64, usec}); vi's
-		     * input engine lives on it for escape-sequence timeouts. */
+		     * input engine lives on it for escape-sequence timeouts.
+		     */
 		uint32_t nfds = sysarg(argbase, 0);
 		uint32_t rp = sysarg(argbase, 1), wp = sysarg(argbase, 2), ep = sysarg(argbase, 3);
 		uint32_t tp = sysarg(argbase, 4);
@@ -313,7 +319,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		}
 
 		gil_block_enter(); /* drop the GIL so siblings run while we block;
-				    * EINTR is handled by the generic ERESTART filter below */
+				    * EINTR is handled by the generic ERESTART filter below
+				    */
 		rv = select((int)nfds, rpp, wpp, epp, tvp);
 
 		if (rv < 0)
@@ -415,7 +422,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		break;
 	case 13: { /* time [V7..4.3] / fchdir [NetBSD] -- a genuine number collision:
 		    * fts(3) descends via fchdir and treats nonzero as failure, so
-		    * answering with time() here silently broke every fts consumer. */
+		    * answering with time() here silently broke every fts consumer.
+		    */
 		char *ep;
 
 		if (Knetbsd) {
@@ -518,13 +526,15 @@ do_syscall(uint32_t code, uint32_t argbase)
 		break;
 	case 92: { /* fcntl(fd, cmd, arg) -- cmds 0..4 (F_DUPFD/GETFD/SETFD/
 		    * GETFL/SETFL) share numbers with the host; FD_CLOEXEC==1
-		    * both.  Used by sh/cc for close-on-exec + fd duplication. */
+		    * both.  Used by sh/cc for close-on-exec + fd duplication.
+		    */
 		int fd = sysarg(argbase, 0), cmd = sysarg(argbase, 1), arg = sysarg(argbase, 2);
 
 		if (Knetbsd) { /* NetBSD's higher fcntl cmds diverge from the host's --
 				* notably F_DUPFD_CLOEXEC=12 (Linux F_SETLEASE!), which
 				* ksh uses to stash /dev/tty at a high fd; passing it raw
-				* gave a non-tty fd and broke tcsetpgrp/job control. */
+				* gave a non-tty fd and broke tcsetpgrp/job control.
+				*/
 
 			switch (cmd) {
 			case 0:
@@ -732,7 +742,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 	case 81: /* getpgrp(pid) [BSD] / getpgrp(void) [NetBSD] -> own pgrp.
 		  * NetBSD takes NO argument, so a garbage pid word must not
 		  * reach getpgid() -- doing so returned ESRCH and made ksh
-		  * disable job control ("j_init: getpgrp() failed"). */
+		  * disable job control ("j_init: getpgrp() failed").
+		  */
 		rv = getpgid(Knetbsd ? 0 : (pid_t)sysarg(argbase, 0));
 
 		if (rv < 0)
@@ -770,7 +781,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 	case 2:
 	case 66:
 	case 282: { /* fork / vfork(66) / NetBSD __vfork14(282) --
-		     * real host fork; r1 flags parent(0)/child(1) */
+		     * real host fork; r1 flags parent(0)/child(1)
+		     */
 		int mt = Nlwp > 1;
 		pid_t pid = fork();
 
@@ -794,7 +806,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			if (Gptrace) {	/* a forked child is untraced and is nobody's tracer
 					 * yet: drop inherited channels/table (real ptrace has
-					 * no TRACEFORK here) so it starts clean */
+					 * no TRACEFORK here) so it starts clean
+					 */
 				int fi;
 
 				for (fi = 0; fi < PtFdN; fi++)
@@ -863,7 +876,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 	}
 	case 84: { /* wait(&status) / wait3(&status, options, &rusage).  The 4.2/4.3
 		    * kernel distinguishes wait3 by all condition codes set on entry
-		    * (libc's `bispsw $0xf`): then options are in r0, &rusage in r1. */
+		    * (libc's `bispsw $0xf`): then options are in r0, &rusage in r1.
+		    */
 		int st, opts = 0;
 		uint32_t rup = 0;
 		pid_t pid;
@@ -997,7 +1011,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 			Gsig_reliable[sig] = 1;
 			Gsig_onstack[sig] = (svf & 0x0001);	  /* SV_ONSTACK */
 			Gsig_flags[sig] = (svf & 0x0002) ? 0 : 2; /* SV_INTERRUPT off
-								   * = 4.2 default: restart */
+								   * = 4.2 default: restart
+								   */
 			sync_sigign(sig);
 		}
 
@@ -1039,7 +1054,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 	}
 	case 111: /* sigpause(mask): unblock per mask and wait for a signal.  The
 		   * pre-suspend mask is restored by the woken handler's return
-		   * (susp_restore), not here -- see sig_suspend(). */
+		   * (susp_restore), not here -- see sig_suspend().
+		   */
 		sig_suspend(sysarg(argbase, 0));
 		SigRaised = 1;
 		e = EINTR;
@@ -1198,7 +1214,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 			/* Always attach the HOST side read-write: apsim has no per-page
 			 * protection, and a host-RO page would turn a guest store into a
 			 * host SIGSEGV.  SHM_RDONLY thus reads correctly but does not
-			 * trap guest writes -- same class of fiction as mprotect. */
+			 * trap guest writes -- same class of fiction as mprotect.
+			 */
 			hp = shmat(sid, 0, 0);
 
 			if (hp == (void *)-1) {
@@ -2423,7 +2440,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		uint32_t alog = ((uint32_t)flags >> 24) & 0xff; /* NetBSD MAP_ALIGNED(n): align to 1<<n.
 								 * jemalloc requires chunk-aligned chunks and computes
 								 * every pointer->metadata lookup by masking with the
-								 * chunk alignment -- ignoring this corrupts the heap. */
+								 * chunk alignment -- ignoring this corrupts the heap.
+								 */
 
 		if (!Knetbsd) {
 			e = EINVAL;
@@ -2455,7 +2473,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		 * zero-fill for MAP_ANON) must still land there -- ld.elf_so
 		 * maps every library's data segment MAP_FIXED inside the range
 		 * it reserved, and the old "honor the address, load nothing"
-		 * handed rtld an image whose data segment read as zeros. */
+		 * handed rtld an image whose data segment read as zeros.
+		 */
 
 		if (flags & 0x10)
 			rv = addr; /* MAP_FIXED */
@@ -2467,7 +2486,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		if (flags & 0x1000) { /* MAP_ANON: zero-fill.
 				       * Fresh pages are calloc'd, but a re-mapped range
 				       * (rtld's bss overlay on the tail of a file map)
-				       * holds stale bytes that MUST vanish. */
+				       * holds stale bytes that MUST vanish.
+				       */
 			static char zpg[4096];
 			uint32_t o, n;
 
@@ -2582,7 +2602,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		if (top == 6 && (sub == 3 || sub == 16)) { /* CTL_HW.HW_NCPU / HW_NCPUONLINE:
 							    * exactly one CPU everywhere, so libc's
 							    * hardware_concurrency() is 1 and thread pools
-							    * (gdb's DWARF workers) don't fan out */
+							    * (gdb's DWARF workers) don't fan out
+							    */
 
 			if (oldp && want >= 4)
 				w32(oldp, 1);
@@ -2650,13 +2671,15 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			/* the count limit caps the copy-out only; the
 			 * SIZING call (kvm_getproc2 passes count 0 with
-			 * a null buffer) must still report everything */
+			 * a null buffer) must still report everything
+			 */
 
 			if (oldlenp)
 				w32(oldlenp, (uint32_t)m * esz + (oldp ? 0 : esz));
 
 			/* sizing call: pad by one entry, as the kernel
-			 * does, so ps's buffer absorbs new arrivals */
+			 * does, so ps's buffer absorbs new arrivals
+			 */
 			rv = 0;
 			break;
 		}
@@ -2664,7 +2687,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		if (top == 1 && sub == 64) { /* KERN_LWP: {pid, elemsz, count} -- one LWP
 					      * per process in apsim; ps cross-checks these
 					      * against KERN_PROC2 and rejects a process
-					      * whose LWP list is missing or inconsistent */
+					      * whose LWP list is missing or inconsistent
+					      */
 			int32_t qpid = nlen >= 3 ? (int32_t)r32(namep + 8) : -1;
 			uint32_t esz = nlen >= 4 ? r32(namep + 12) : 128;
 			static struct hostproc hp[128];
@@ -2872,7 +2896,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 	} /* unknown: empty result, succeed */
 	case 26: { /* ptrace(request, pid, addr, data) -- opt-in APSIM_PTRACE.
 		    * syscall 26 = ptrace in both the BSD a.out lineage and NetBSD,
-		    * so this serves every personality (struct reg order matches). */
+		    * so this serves every personality (struct reg order matches).
+		    */
 		int req = (int)sysarg(argbase, 0), pid = (int)sysarg(argbase, 1);
 		uint32_t addr = sysarg(argbase, 2), data = sysarg(argbase, 3);
 		long prv = 0;
@@ -3156,13 +3181,15 @@ do_syscall(uint32_t code, uint32_t argbase)
 	 * park (no timeout) assumes a pending unpark and returns 0; a timed park
 	 * (cond_timedwait) sleeps and returns ETIMEDOUT; unpark/unpark_all have
 	 * nobody to wake and return success.  ___lwp_park60(clockid, flags,
-	 * ts, unpark, hint, unparkhint): ts at arg2 = {sec64, nsec}. */
+	 * ts, unpark, hint, unparkhint): ts at arg2 = {sec64, nsec}.
+	 */
 	case 478:
 	case 320:
 	case 434: { /* _lwp_park: block until unparked/timeout.
 		     * ___lwp_park60(clockid, flags, ts, unpark, hint, unparkhint);
 		     * compat forms put ts@arg0, unpark-lid@arg1.  A park can also
-		     * unpark another LWP in the same call (the `unpark` arg). */
+		     * unpark another LWP in the same call (the `unpark` arg).
+		     */
 		uint32_t tsp, uarg;
 		int64_t ms = -1;
 
@@ -3208,7 +3235,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = 0;
 
 /* blocks this thread; EINTR
-		   * flows through the ERESTART filter (re-park or deliver) */
+		   * flows through the ERESTART filter (re-park or deliver)
+		   */
 		break;
 	}
 	case 321: { /* _lwp_unpark(lwp, hint) */
@@ -3372,7 +3400,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		break;
 	case 325: { /* _lwp_ctl(features, &addr) -- per-LWP fast-info area.
 		     * struct lwpctl { volatile int lc_curcpu, lc_pctr; }; hand back
-		     * a small guest region with lc_curcpu = 0 (cpu 0, not NONE). */
+		     * a small guest region with lc_curcpu = 0 (cpu 0, not NONE).
+		     */
 		uint32_t ap2 = sysarg(argbase, 1);
 
 		if (!Knetbsd) {
@@ -3402,7 +3431,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		rv = 0;
 		break;
 	case 416: /* __posix_fadvise50(fd, PAD, off64, len64, advice) -- advisory
-		   * I/O hint (xz issues it); nothing to model, accept */
+		   * I/O hint (xz issues it); nothing to model, accept
+		   */
 
 		if (!Knetbsd) {
 			e = EINVAL;
@@ -3415,7 +3445,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		     * sharing the guest address space.  The start context's machine
 		     * state (gregs at ucp+36: r0-r11, ap, fp, sp, pc, psl) becomes the
 		     * new LWP's registers; _UC_TLSBASE means the TLS pointer sits at
-		     * [sp] (pop it, as cpu_setmcontext does). */
+		     * [sp] (pop it, as cpu_setmcontext does).
+		     */
 		uint32_t ucp = sysarg(argbase, 0), flags = sysarg(argbase, 1), nlp = sysarg(argbase, 2), fl, psl;
 		struct glwp *l;
 		int i;
@@ -3528,7 +3559,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		     * pair of 64-bit-time_t timevals: {sec64@0, usec@8} = 12 each,
 		     * interval@0 value@12.  VIRTUAL/PROF tick on host CPU time,
 		     * which runs hot relative to emulated instructions -- fine for
-		     * their profiling role. */
+		     * their profiling role.
+		     */
 		int which = (int)sysarg(argbase, 0), hw;
 		uint32_t np, op;
 		struct itimerval nv, ov;
@@ -3616,7 +3648,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 	 * sides); absolute paths still take the guest-root mapping, which host
 	 * *at calls ignore the dirfd for, so both cases compose.  The AT_* flag
 	 * bits differ: NetBSD EACCESS/NOFOLLOW/FOLLOW/REMOVEDIR =
-	 * 0x100/0x200/0x400/0x800 vs Linux 0x200/0x100/0x400/0x200. ---- */
+	 * 0x100/0x200/0x400/0x800 vs Linux 0x200/0x100/0x400/0x200. ----
+	 */
 #define AT_G2H(f) (((f) & 0x100 ? AT_EACCESS : 0) | ((f) & 0x200 ? AT_SYMLINK_NOFOLLOW : 0) | ((f) & 0x400 ? AT_SYMLINK_FOLLOW : 0) | ((f) & 0x800 ? AT_REMOVEDIR : 0))
 	case 457: { /* linkat(fd1, name1, fd2, name2, flags) */
 		int f1 = (int32_t)sysarg(argbase, 0), f2 = (int32_t)sysarg(argbase, 2);
@@ -3746,7 +3779,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		break;
 	}
 	case 467: { /* utimensat(fd, path, ts[2], flag) -- timespec {sec64, nsec}
-		     * = 12 bytes each; UTIME_NOW/OMIT values match Linux */
+		     * = 12 bytes each; UTIME_NOW/OMIT values match Linux
+		     */
 		int fd = (int32_t)sysarg(argbase, 0);
 		uint32_t tp = sysarg(argbase, 2);
 		struct timespec ts[2];
@@ -3884,7 +3918,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		break;
 	}
 	case 477: { /* clock_nanosleep(clock, flags, rqtp, rmtp) -- sleep(1) uses
-		     * this now; timespec is the 64-bit-time_t {sec64, nsec} */
+		     * this now; timespec is the 64-bit-time_t {sec64, nsec}
+		     */
 		int clk = (int)sysarg(argbase, 0), fl = (int)sysarg(argbase, 1), err;
 		uint32_t rq = sysarg(argbase, 2), rm = sysarg(argbase, 3);
 		struct timespec req, rem;
@@ -3961,7 +3996,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 	}
 	case 390: { /* __getdents30(fd, buf, count) -- modern NetBSD dirent:
 		     * d_fileno u64 @0, d_reclen u16 @8, d_namlen u16 @10,
-		     * d_type u8 @12, name @13; reclen = (13+len+1+7)&~7 */
+		     * d_type u8 @12, name @13; reclen = (13+len+1+7)&~7
+		     */
 		int fd = (int)sysarg(argbase, 0);
 		uint32_t gbuf = sysarg(argbase, 1), cnt = sysarg(argbase, 2);
 		char hb[4096];
@@ -4149,7 +4185,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		     * struct sigaction: handler@0, sigset_t mask@4 (16 bytes), flags@20.
 		     * A vers-3 trampoline (libc __sigtramp_siginfo_3, the only vers
 		     * NetBSD 10/vax libc registers) switches delivery to the NATIVE
-		     * siginfo/ucontext frame; otherwise the synthetic path serves. */
+		     * siginfo/ucontext frame; otherwise the synthetic path serves.
+		     */
 		int s;
 		uint32_t nsa, osa, tramp, vers;
 
@@ -4197,7 +4234,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 	}
 	case 308: { /* setcontext(ucp) -- the return half of native delivery: the
 		     * trampoline re-enters the kernel here after the handler, and
-		     * the whole CPU/mask/sigstack state comes from guest memory. */
+		     * the whole CPU/mask/sigstack state comes from guest memory.
+		     */
 		uint32_t ucp = sysarg(argbase, 0), fl;
 		int k;
 
@@ -4241,7 +4279,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		return;
 	} /* context fully replaced -- no syscall_ret */
 	case 307: { /* getcontext(ucp) -- resuming the stored context re-returns
-		     * from getcontext with r0=0 (stored, not live) */
+		     * from getcontext with r0=0 (stored, not live)
+		     */
 		uint32_t ucp = sysarg(argbase, 0);
 		int k;
 
@@ -4361,7 +4400,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		     * Resource-specific for the ones libc/libpthread actually read:
 		     * RLIMIT_STACK(3) must be a sane FINITE size or libpthread's
 		     * main-thread stack sizing rejects it ("Stacksize limit too
-		     * low"); RLIMIT_NOFILE(8) bounds fd scans.  Others: infinity. */
+		     * low"); RLIMIT_NOFILE(8) bounds fd scans.  Others: infinity.
+		     */
 		int res = (int)sysarg(argbase, 0);
 		uint32_t rlp = sysarg(argbase, 1);
 		uint32_t cl = 0xffffffff, ch = 0x7fffffff, ml = 0xffffffff, mh = 0x7fffffff;
@@ -4403,7 +4443,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		rv = 0;
 		break;
 	case 485: { /* __fstatvfs190(fd, buf, flags) -- opendir() gates on this
-		     * (MNT_UNION / NFS detection); real host data, presented as ffs */
+		     * (MNT_UNION / NFS detection); real host data, presented as ffs
+		     */
 		uint32_t bp = sysarg(argbase, 1);
 
 		if (!Knetbsd) {
@@ -4430,7 +4471,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		break;
 	}
 	case 483: { /* __getvfsstat90(buf, bufsize, flags) -> number of mounts.
-		     * The guest sees exactly one mounted filesystem: its root. */
+		     * The guest sees exactly one mounted filesystem: its root.
+		     */
 		uint32_t bp = sysarg(argbase, 0), bs = sysarg(argbase, 1);
 
 		if (!Knetbsd) {
@@ -4456,7 +4498,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		break;
 	}
 	case 199: { /* lseek(fd, pad, off_t offset, whence) -- NetBSD 64-bit off_t;
-		     * returns the new offset in r0(lo)/r1(hi) */
+		     * returns the new offset in r0(lo)/r1(hi)
+		     */
 		int fd, wh;
 		int64_t off;
 		off_t r;
@@ -4672,7 +4715,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		break;
 	}
 	case 445: { /* __getrusage50(who, rusage) -- zero-filled: 2 x timeval50
-		     * {time_t64, suseconds32} + 14 longs = 80 bytes */
+		     * {time_t64, suseconds32} + 14 longs = 80 bytes
+		     */
 		uint32_t rp = sysarg(argbase, 1);
 		char z[80];
 
@@ -4690,7 +4734,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		break;
 	}
 	case 281: { /* __sigaltstack14(ss, oss) -- struct {sp, size, flags};
-		     * maps onto the sigstack(2) alternate-stack pointer */
+		     * maps onto the sigstack(2) alternate-stack pointer
+		     */
 		uint32_t ss = sysarg(argbase, 0), oss = sysarg(argbase, 1);
 
 		if (!Knetbsd) {
@@ -4719,7 +4764,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 	case 343: /* rasctl(addr, len, op) -- restartable atomic sequences.
 		   * libc registers RAS windows to build atomic ops on CPUs
 		   * without them; with one LWP per guest process, registration
-		   * as a no-op preserves the semantics. */
+		   * as a no-op preserves the semantics.
+		   */
 
 		if (!Knetbsd) {
 			e = EINVAL;
@@ -4795,7 +4841,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 	 * select/poll/pause/sigsuspend are never restarted (any handler => EINTR),
 	 * per the historical BSD behaviour Linux still documents in signal(7);
 	 * for stop/ignore they restart too, which for pause/sigsuspend just
-	 * re-enters the wait -- exactly POSIX's "stops do not wake it". */
+	 * re-enters the wait -- exactly POSIX's "stops do not wake it".
+	 */
 
 	if (e == EINTR) {
 		int s, handler = 0, interrupts = 0;

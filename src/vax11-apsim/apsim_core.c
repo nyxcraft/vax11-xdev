@@ -52,7 +52,8 @@ void fault(uint32_t va, const char *what);
  * same id reads and writes the same physical bytes -- and a real host
  * fork() inherits the attachment SHARED, exactly as SVR2 fork does, while
  * ordinary (calloc'd) guest memory stays private.  The bookkeeping exists
- * so these foreign pointers are never free()d and exec detaches. */
+ * so these foreign pointers are never free()d and exec detaches.
+ */
 #define SHMATT_MAX 16
 struct shmatt Shmatt[SHMATT_MAX];
 uint32_t Shm_next = 0x50000000u; /* kernel-chosen attach addresses */
@@ -73,7 +74,8 @@ shm_att_of(uint32_t va) /* attachment covering va, or -1 */
 /* point va's page-table slot at an arbitrary host page (shm attach), or,
  * with p==0, forget the slot WITHOUT freeing (detach: the memory belongs
  * to the host segment, not malloc).  Installing over a previously touched
- * private page frees that page. */
+ * private page frees that page.
+ */
 void
 set_page(uint32_t va, unsigned char *p)
 {
@@ -134,7 +136,8 @@ rb(uint32_t va)
 
 	/* an unmapped page reads as zero: bss and fresh stack are
 	 * zero-filled memory in a real address space, and the guest never
-	 * sees a fault for touching them.  (Writes allocate on demand.) */
+	 * sees a fault for touching them.  (Writes allocate on demand.)
+	 */
 
 	if (!p)
 		return 0;
@@ -206,7 +209,8 @@ guest_write(uint32_t va, const void *src, size_t n)
 /* ---- CPU state --------------------------------------------------------- *
  * Per-LWP execution context is thread-local: one host thread runs each guest
  * LWP (see the GIL section below), so R[]/CC and the signal-delivery state
- * live in __thread storage instead of being swapped through a save area. */
+ * live in __thread storage instead of being swapped through a save area.
+ */
 __thread uint32_t R[16]; /* r0..r11, ap=12, fp=13, sp=14, pc=15 */
 #define AP 12
 #define FP 13
@@ -217,7 +221,8 @@ __thread int CC_N, CC_Z, CC_V, CC_C; /* condition codes */
 int Trace, TraceSys, Dbg;
 
 /* APSIM_TRACEDIR: redirect the -s/-t trace to <dir>/trace.<pid> so a forked
- * guest tree yields one file per process instead of interleaving on stderr. */
+ * guest tree yields one file per process instead of interleaving on stderr.
+ */
 void
 trace_reopen(void)
 {
@@ -234,7 +239,8 @@ trace_reopen(void)
 const char *Progname;
 
 /* operand-signature model (constants, Optab, initoptab w/ the mnegw fix,
- * tybytes) is the shared generic VAX-11 layer -- see vaxisa/vaxisa.h. */
+ * tybytes) is the shared generic VAX-11 layer -- see vaxisa/vaxisa.h.
+ */
 #include "vaxisa.h"
 #include "vaxfp.h" /* bit-exact VAX F/D softfloat (the arithmetic core below) */
 
@@ -288,7 +294,8 @@ fault(uint32_t va, const char *what)
  * or a memory address.  For read/modify operands the value is loaded now;
  * for write/modify we keep where to store; for address/branch we keep the
  * effective address / target.  Auto-increment/decrement side effects are
- * applied as the specifier is decoded, exactly as the CPU does. */
+ * applied as the specifier is decoded, exactly as the CPU does.
+ */
 struct opnd {
 	int isreg; /* value/target is a register (regnum), else memory (addr) */
 	int reg;
@@ -591,7 +598,8 @@ cc_logical(uint32_t r, int type)
  * it is in memory at the operand's address.  These instructions were the
  * first non-obvious emulation bug: "bbc $1,r2" tests a bit INSIDE r2, but a
  * naive memory-only reading dereferenced a garbage address and never
- * terminated stdio's buffer-drain loop. */
+ * terminated stdio's buffer-drain loop.
+ */
 int
 field_bit(struct opnd *o, uint32_t pos)
 {
@@ -639,7 +647,8 @@ exec(void)
 					  * to a waiting sibling LWP so CPU-bound threads share.
 					  * Always a small slice so a freshly created 2nd LWP starts
 					  * getting turns within one slice; gil_yield is a no-op when
-					  * nobody is waiting, so single-LWP pays only the counter. */
+					  * nobody is waiting, so single-LWP pays only the counter.
+					  */
 			PreemptCtr = PREEMPT_SLICE;
 
 			if (Nlwp > 1)
@@ -730,7 +739,8 @@ exec(void)
 			die("bugcheck (reserved instruction fault) 0x%03x (pc=0x%08x)", op, opc_pc);
 		case 0x03: /* bpt -- breakpoint trap; deliver SIGTRAP to a guest handler
 			    * (adb/sdb breakpoints), else stop.  Trap semantics: R[PC]
-			    * already points past the bpt, so resume there. */
+			    * already points past the bpt, so resume there.
+			    */
 
 			if (raise_fault(5))
 				break; /* -> SIGTRAP */
@@ -740,7 +750,8 @@ exec(void)
 			      * mode: pops new PC and PSL from the stack (the CPU checks the
 			      * new PSL cannot raise privilege).  NetBSD/vax libc uses it in
 			      * its context-restore paths, so model the user-visible effect:
-			      * take the PC and the condition codes from the popped PSL. */
+			      * take the PC and the condition codes from the popped PSL.
+			      */
 			uint32_t npc = r32(R[SP]), npsl = r32(R[SP] + 4);
 			R[SP] += 8;
 			R[PC] = npc;
@@ -755,7 +766,8 @@ exec(void)
 		 * models these take a fault (reserved-to-privileged, or they need
 		 * PSL/PCB/SCB/MMU state a user-mode simulator does not maintain) and
 		 * never appear in a user program.  Recognized here only so the
-		 * diagnostic names the instruction rather than "unimplemented opcode". */
+		 * diagnostic names the instruction rather than "unimplemented opcode".
+		 */
 		case 0x06: /* ldpctx -- load process context (PCB) */
 		case 0x07: /* svpctx -- save process context (PCB) */
 		case 0x0c: /* prober -- probe read accessibility */
@@ -980,7 +992,8 @@ exec(void)
 		 * longword byte-displacements relative to the link's own address
 		 * (target = self + disp, mod 2^32; empty header.fwd == 0).  The
 		 * secondary interlock (header.fwd bit 0) is always free on this
-		 * uniprocessor user-mode sim, so C (insert) is always 0. */
+		 * uniprocessor user-mode sim, so C (insert) is always 0.
+		 */
 		case 0x5c: { /* insqhi entry,header -- insert at head */
 			uint32_t E = ops[0].addr, H = ops[1].addr, fwd = r32(H), first = H + fwd;
 
@@ -1154,7 +1167,8 @@ exec(void)
 
 			if (b == -1 && a == (int32_t)0x80000000) { /* INT_MIN/-1: quotient
 								    * unrepresentable -- would trap (SIGFPE) on the host, so guard
-								    * it and set overflow the way the VAX does */
+								    * it and set overflow the way the VAX does
+								    */
 				store_opnd(&ops[1], type, (uint32_t)a);
 				setNZ(a);
 				CC_V = 1;
@@ -1375,7 +1389,8 @@ exec(void)
 			int32_t r;
 
 			/* left shift through unsigned (shifting a negative signed value is UB);
-			 * negative count is an arithmetic right shift, which signed >> already is */
+			 * negative count is an arithmetic right shift, which signed >> already is
+			 */
 
 			if (cnt >= 0)
 				r = (cnt >= 32) ? 0 : (int32_t)((uint32_t)s << cnt);
@@ -1652,7 +1667,8 @@ exec(void)
 			 * forward loop propagated the first byte when dst>src, which
 			 * corrupted bzip2's move-to-front list: every decompression
 			 * whose MTF stream moved a symbol up by >=2 produced wrong
-			 * bytes ("abc" round-tripped as "aac"). */
+			 * bytes ("abc" round-tripped as "aac").
+			 */
 			uint32_t len = ops[0].val & 0xffff, src = ops[1].addr, dst = ops[2].addr, k;
 
 			if (dst > src && dst < src + len)
@@ -1679,7 +1695,8 @@ exec(void)
 		case 0x2c: { /* movc5  len.rw,src.ab,fill.rb,dstlen.rw,dst.ab */
 			/* completion: r0=MAX(slen-dlen,0), r1=src+MIN(slen,dlen),
 			 * r2=0, r3=dst+dlen, r4=0, r5=0.  Same overlap guarantee as
-			 * movc3 for the moved portion. */
+			 * movc3 for the moved portion.
+			 */
 			uint32_t slen = ops[0].val & 0xffff, src = ops[1].addr, fill = ops[2].val & 0xff,
 				 dlen = ops[3].val & 0xffff, dst = ops[4].addr, k;
 
@@ -1730,7 +1747,8 @@ exec(void)
 		case 0x2e: { /* movtc  srclen.rw,src.ab,fill.rb,tbl.ab,dstlen.rw,dst.ab */
 			/* translate each source byte through the 256-entry table, move to
 			 * dst; if dst longer, pad with fill; if shorter, truncate. Like
-			 * movc5 but table-translated; same completion-register spec. */
+			 * movc5 but table-translated; same completion-register spec.
+			 */
 			uint32_t slen = ops[0].val & 0xffff, src = ops[1].addr, fill = ops[2].val & 0xff,
 				 tbl = ops[3].addr, dlen = ops[4].val & 0xffff, dst = ops[5].addr, k;
 
@@ -1752,7 +1770,8 @@ exec(void)
 		case 0x2f: { /* movtuc srclen.rw,src.ab,esc.rb,tbl.ab,dstlen.rw,dst.ab */
 			/* translate source through the table to dst, stopping when the
 			 * source or dest is exhausted OR a translated byte equals esc
-			 * (that byte is NOT stored). Used by grep's fast character scan. */
+			 * (that byte is NOT stored). Used by grep's fast character scan.
+			 */
 			uint32_t slen = ops[0].val & 0xffff, src = ops[1].addr, esc = ops[2].val & 0xff,
 				 tbl = ops[3].addr, dlen = ops[4].val & 0xffff, dst = ops[5].addr, i = 0, j = 0;
 			int escaped = 0;
@@ -1901,7 +1920,8 @@ exec(void)
 		 * so every "extract a full 32-bit field" (which pcc emits for a plain
 		 * (unsigned) cast as `extzv $0,$32`) returned 0.  Keep the byte value,
 		 * clamp to 32, and skip sign-extension when size==32 (v already fills
-		 * the longword, and 1u<<32 would be UB). */
+		 * the longword, and 1u<<32 would be UB).
+		 */
 		case 0xee:
 		case 0xef: { /* extv/extzv  pos.rl,size.rb,base.vb,dst.wl */
 			int32_t pos = (int32_t)ops[0].val;
@@ -1917,7 +1937,8 @@ exec(void)
 
 			static int bfdbg = -1; /* APSIM_BFDBG: log every extract -- this is how
 						* the bzip2 movc3 bug was cornered (proving the
-						* bit reader innocent byte by byte) */
+						* bit reader innocent byte by byte)
+						*/
 
 			if (bfdbg < 0)
 				bfdbg = !!getenv("APSIM_BFDBG");
@@ -2247,7 +2268,8 @@ exec(void)
 		/* ---- misc used by libc ---- */
 		case 0xb8: { /* bispsw src.rw -- OR into the PSW; we model the CC bits
 			      * (0..3); the trap-enable bits (4..7) are accepted but not
-			      * modeled.  libc's wait3 uses `bispsw $0xf` as its marker. */
+			      * modeled.  libc's wait3 uses `bispsw $0xf` as its marker.
+			      */
 			int v = ops[0].val & 0xffff;
 
 			if (v & 1)
@@ -2308,7 +2330,8 @@ exec(void)
 			GSI[5].code = 2;
 		} /* PT_STEP: SIGTRAP, si_code TRAP_TRACE
 
-		   * after exactly one instruction -> trace-stop */
+		   * after exactly one instruction -> trace-stop
+		   */
 	}
 }
 
@@ -2318,16 +2341,19 @@ exec(void)
  * bit has weight 1/2 -- so a stored (sign,exp,frac) denotes
  *   (1 + frac/2^fbits) * 2^(exp-129)
  * (the -129, not -128, is the /2 for the hidden bit being the half place;
- * getting this wrong made every constant read 2x too large). */
+ * getting this wrong made every constant read 2x too large).
+ */
 /* (The former host-`double` VAX-float converters lived here.  All FP is now
  * done bit-exactly in software via cross/vaxfp.h -- no host float/double is
  * used anywhere in the instruction emulation, so results are identical on
- * every host.) */
+ * every host.)
+ */
 /* ---- bit-exact (softfloat) helpers: unpack raw operand, store Vfp, set CC --
  * The host-double path above is 3 mantissa bits short of VAX D and does not
  * reproduce real-VAX results; these use vaxfp.h so add/sub/mul/div/cmp/mov/mneg
  * and F<->D/int converts are bit-for-bit correct (verified: apsim then rebuilds
- * the genuine libnm.a byte-for-byte). */
+ * the genuine libnm.a byte-for-byte).
+ */
 Vfp
 vfp_op(struct opnd *o, int isd)
 {
@@ -2361,7 +2387,8 @@ vfp_store(struct opnd *o, Vfp v, int isd)
 
 /* G_floating (0xFD escape, 8 bytes): reuses Vfp/vaxfp; opcode low byte mirrors
  * the F range (addg2=0x40 like addf2, movg=0x50 like movf).  H_floating uses
- * the 128-bit Hfp path over the 16-byte (val..val4) operand descriptor. */
+ * the 128-bit Hfp path over the 16-byte (val..val4) operand descriptor.
+ */
 Vfp
 vfp_op_g(struct opnd *o)
 {
@@ -2751,7 +2778,8 @@ vec_dispatch(int op, struct opnd *ops)
 	/* ---- processor-register moves + sync (no control word) ----
 	 * MTVP/MFVP regnum codes are an apsim convention (0=VLR,1=VMRLO,2=VMRHI,
 	 * 3=VCR); the real VMS codes live in a manual figure and only matter for
-	 * running genuine VMS vector binaries, which is out of scope. */
+	 * running genuine VMS vector binaries, which is out of scope.
+	 */
 
 	if (byte == 0xa9) { /* mtvp regnum.rw, src.rl */
 		int reg = ops[0].val & 0xffff;
@@ -2897,7 +2925,8 @@ vec_dispatch(int op, struct opnd *ops)
 
 	if (byte == 0xec)
 		return 1; /* vvcvt: convert-function codes are in a manual
-			   * figure (not in the text); recognized, deferred. */
+			   * figure (not in the text); recognized, deferred.
+			   */
 
 	int vs = byte & 1;	  /* odd opcode = vector-scalar */
 	int dt = (byte >> 1) & 3; /* 0=L,1=G,2=F,3=D */
@@ -2908,7 +2937,8 @@ vec_dispatch(int op, struct opnd *ops)
 
 	/* compare: set VMR<i> from the relation (compare fn in cw<3:0>).  Codes
 	 * 1..6 = GTR/EQL/GEQ/LSS/NEQ/LEQ (apsim convention; real codes are in a
-	 * manual figure, immaterial since we encode and decode both sides). */
+	 * manual figure, immaterial since we encode and decode both sides).
+	 */
 
 	if (grp == 0xc0) {
 		int fn = cw & 0xf;
@@ -3221,7 +3251,8 @@ fp_dispatch(int op, struct opnd *ops, int type)
 
 	/* 2-op: dst OP= src (dst=ops[1],src=ops[0]).  3-op: dst = src2 OP src1
 	 * (src1=ops[0],src2=ops[1],dst=ops[2]); non-commutative sub/div follow
-	 * the integer subl3/divl3 convention (ops[1] OP ops[0]). */
+	 * the integer subl3/divl3 convention (ops[1] OP ops[0]).
+	 */
 	case 0x40:
 	case 0x60:
 		return vfp_store(&ops[1], vfp_add(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
@@ -3252,7 +3283,8 @@ fp_dispatch(int op, struct opnd *ops, int type)
 }
 
 /* Called once from main(): build the operand-signature table (initoptab is
- * static to vaxisa.h, which only this unit includes). */
+ * static to vaxisa.h, which only this unit includes).
+ */
 void
 core_init(void)
 {
