@@ -2244,9 +2244,16 @@ do_syscall(uint32_t code, uint32_t argbase)
 						int n = (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int)), k;
 						int *fds = (int *)CMSG_DATA(c);
 
-						for (k = 0; k < n && (uint32_t)(got * 4) < arl; k++) {
-							w32(arp + got * 4, fds[k]);
-							got++;
+						for (k = 0; k < n; k++) {
+							if ((uint32_t)(got * 4) < arl) {
+								w32(arp + got * 4, fds[k]);
+								got++;
+							}
+							else
+								close(fds[k]); /* no room in the guest's
+										* msg_accrights: the kernel already
+										* installed this host fd in our table,
+										* so close it or it leaks */
 						}
 					}
 

@@ -105,6 +105,21 @@ load_elf_obj(const char *path, uint32_t base, char *interp,
 	phentsize = rd16le(eh + 42);
 	phnum = rd16le(eh + 44);
 
+	/* Structural validation before trusting the phdr table: the loop reads
+	 * exactly-32-byte program headers, so e_phentsize must be 32, and the
+	 * whole table must lie within the file.  Checking phoff + phnum*phentsize
+	 * against flen in 64-bit up front also guarantees the per-iteration
+	 * (phoff + i*phentsize) fseek offset cannot wrap uint32_t below.
+	 */
+	if (flen < 0)
+		die("%s: cannot determine file size", path);
+
+	if (phnum && phentsize != 32)
+		die("%s: e_phentsize %u (want 32 for ELF32-VAX)", path, phentsize);
+
+	if ((uint64_t)phoff + (uint64_t)phnum * phentsize > (uint64_t)flen)
+		die("%s: phdr table (off 0x%x, %u x %u) exceeds the %ld-byte file", path, phoff, phnum, phentsize, flen);
+
 	if (is_main) {
 		NB_entry = entry;
 		NB_phent = phentsize;
@@ -143,6 +158,9 @@ load_elf_obj(const char *path, uint32_t base, char *interp,
 
 		if (ptype != 1)
 			continue; /* PT_LOAD only */
+
+		if (pfilesz > pmemsz) /* file image can't exceed the memory image */
+			die("%s: PT_LOAD filesz 0x%x exceeds memsz 0x%x", path, pfilesz, pmemsz);
 
 		if (pfilesz) {
 			unsigned char *seg;
