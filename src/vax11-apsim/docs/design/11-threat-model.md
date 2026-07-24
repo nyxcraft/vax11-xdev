@@ -83,6 +83,14 @@ sandbox the guest from the host. That distinction is the whole point:
   cleanly rather than dereferencing NULL or leaking on a failed `realloc`.
 - **Bounds on guest-supplied counts** — vector lengths, iov counts, and similar
   guest-controlled counts are clamped before use.
+- **Authenticated ptrace channel** (opt-in `APSIM_PTRACE`) — the cooperative
+  debug channel binds a *predictable* abstract socket `@apsim.pt.<pid>`, so a
+  connection is admitted only after `pt_admit` checks the peer's `SO_PEERCRED`
+  uid, a `getrandom`-seeded per-tree nonce, and that the peer's self-reported
+  pid matches the kernel's — and the unproven-connection reads are bounded by a
+  timeout. This stops another *local process* from registering a spoofed tracee
+  or stalling the tracer; it is not a guest-facing boundary (tracer and tracee
+  are cooperating apsim processes by construction). See [09](09-ptrace.md).
 
 What the caps **do not** provide is an *aggregate* memory bound. `gbuf` limits
 any single guest-driven allocation, but a guest can still drive apsim's total

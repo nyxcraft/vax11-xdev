@@ -73,6 +73,7 @@
 #include <poll.h>	 /* NetBSD personality: poll passthrough */
 #include <sys/syscall.h> /* NetBSD personality: host getdents64 for __getdents30 */
 #include <sys/statvfs.h> /* NetBSD personality: statvfs/getvfsstat */
+#include <sys/random.h>	 /* getrandom: seed the ptrace channel nonce */
 #include <pthread.h>	 /* one host thread per guest LWP + the GIL */
 
 /* glibc no longer defines union semun; declare it for semctl(). */
@@ -418,6 +419,7 @@ void mem_reset(void);
 void msqid_g2h(uint32_t g, struct msqid_ds *m);
 void msqid_h2g(uint32_t g, const struct msqid_ds *m);
 void pt_init_tracer_state(void);
+void pt_seed_nonce(void);
 void put_guest_stat(uint32_t dst, struct stat *st);
 void put_guest_stat42(uint32_t d, struct stat *st);
 void put_guest_stat_nb(uint32_t d, struct stat *st);

@@ -819,12 +819,27 @@ deliver_one(int s)
 #define PT_GETREGS 33
 #define PT_SETREGS 34
 #define PT_MSG_STOP 0x53544f50 /* "STOP" */
+#define PT_MSG_HELLO 0x48454c4f /* "HELO": auth preamble a tracee sends on connect */
 #define PT_CH_IOR 0x100	       /* channel-only: bulk read from tracee mem */
 #define PT_CH_IOW 0x101	       /* channel-only: bulk write to tracee mem */
+#define PT_HELLO_MS 2000       /* accept-time handshake read timeout (ms): an
+				* unauthenticated peer that connects but never
+				* sends must not block the tracer indefinitely */
 
 int PtToTracer = -1;  /* tracee's connection to its tracer */
 int PtTracerPid = -1; /* pid of our tracer (its channel host pid) */
 int PtListen = -1;    /* tracer's abstract listening socket */
+
+/* Shared secret authenticating channel peers.  Seeded once in the root apsim
+ * (pt_seed_nonce, before any guest fork) so every descendant inherits the same
+ * value; an unrelated local process -- even one running as the same user that
+ * guesses the predictable @apsim.pt.<pid> address -- cannot know it and so
+ * cannot register a spoofed tracee.  Combined with the SO_PEERCRED check in
+ * pt_admit(), a connection is admitted only if the kernel-reported peer is the
+ * same uid, its real pid matches the pid it claims, and it presents the nonce.
+ */
+static uint64_t PtNonce;
+static int PtNonceSet;
 
 #define PT_TRACEES 16
 
@@ -936,6 +951,98 @@ pt_addr(struct sockaddr_un *sa, int pid)
 	return (socklen_t)(2 + 1 + strlen(sa->sun_path + 1));
 }
 
+/* Seed the channel nonce once, in the root process before the guest can fork,
+ * so the whole apsim process tree shares one secret.  Called only when ptrace
+ * is enabled; a fork child does NOT reseed (it must inherit ours).
+ */
+void
+pt_seed_nonce(void)
+{
+	if (PtNonceSet)
+		return;
+
+	if (getrandom(&PtNonce, sizeof PtNonce, 0) != (ssize_t)sizeof PtNonce)
+		/* getrandom should not fail on any supported host; if it does,
+		 * fall back to a value still private to this process tree via
+		 * inheritance -- weaker, but never zero/predictable-constant. */
+		PtNonce = ((uint64_t)getpid() << 32) ^ (uint64_t)(uintptr_t)&PtNonce ^ 0x9e3779b97f4a7c15ULL;
+
+	PtNonceSet = 1;
+}
+
+/* Bounded read for the accept-time handshake: unlike rdall() (used on the
+ * established, already-authenticated channel), this refuses to block longer
+ * than PT_HELLO_MS so a peer that connects and then stalls cannot wedge the
+ * tracer.  Returns 0 on a full read, -1 on timeout/EOF/error.
+ */
+static int
+pt_read_timed(int fd, void *b, size_t n)
+{
+	char *p = b;
+	size_t g = 0;
+
+	while (g < n) {
+		struct pollfd pf;
+		ssize_t r;
+
+		pf.fd = fd;
+		pf.events = POLLIN;
+		pf.revents = 0;
+
+		if (poll(&pf, 1, PT_HELLO_MS) <= 0)
+			return -1; /* timeout or error */
+
+		r = read(fd, p + g, n - g);
+
+		if (r < 0) {
+			if (errno == EINTR)
+				continue;
+
+			return -1;
+		}
+
+		if (r == 0)
+			return -1;
+
+		g += (size_t)r;
+	}
+
+	return 0;
+}
+
+/* Admit a freshly accepted connection: the peer must be the same user, its
+ * kernel-reported pid must match the pid it self-reports, and it must present
+ * the shared nonce -- all read under a timeout.  Returns the verified peer pid,
+ * or -1 to reject.
+ */
+static int
+pt_admit(int fd)
+{
+	struct ucred cr;
+	socklen_t crl = sizeof cr;
+	int hello[4];
+
+	if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cr, &crl) < 0)
+		return -1;
+
+	if (cr.uid != getuid()) /* different user: not part of our session */
+		return -1;
+
+	if (pt_read_timed(fd, hello, sizeof hello) != 0)
+		return -1;
+
+	if (hello[0] != PT_MSG_HELLO)
+		return -1;
+
+	if ((uint32_t)hello[2] != (uint32_t)PtNonce || (uint32_t)hello[3] != (uint32_t)(PtNonce >> 32))
+		return -1; /* wrong secret: not one of our descendants */
+
+	if (hello[1] != (int)cr.pid) /* claimed pid must match the kernel's */
+		return -1;
+
+	return (int)cr.pid;
+}
+
 static void
 pt_getregs(uint32_t *g)
 {
@@ -991,7 +1098,20 @@ pt_connect_tracer(void)
 			return -1;
 
 		if (connect(fd, (struct sockaddr *)&sa, len) == 0) {
+			int hello[4];
+
 			PtToTracer = pt_reserve(fd);
+			hello[0] = PT_MSG_HELLO;
+			hello[1] = (int)getpid();
+			hello[2] = (int)(uint32_t)PtNonce;
+			hello[3] = (int)(uint32_t)(PtNonce >> 32);
+
+			if (wrall(PtToTracer, hello, sizeof hello) < 0) {
+				pt_release(PtToTracer);
+				PtToTracer = -1;
+				return -1;
+			}
+
 			return 0;
 		}
 
@@ -1272,15 +1392,16 @@ pt_accept_new(void)
 
 	for (;;) {
 		int fd = accept(PtListen, 0, 0);
-		int msg[4];
+		int msg[4], pid;
 		struct tracee *t;
 
 		if (fd < 0)
 			break;
 
 		fd = pt_reserve(fd);
+		pid = pt_admit(fd); /* SO_PEERCRED + nonce, under a timeout */
 
-		if (rdall(fd, msg, sizeof msg) == 0 && msg[0] == PT_MSG_STOP && (t = tracee_alloc(msg[1], fd))) {
+		if (pid > 0 && pt_read_timed(fd, msg, sizeof msg) == 0 && msg[0] == PT_MSG_STOP && (t = tracee_alloc(pid, fd))) {
 			t->stopped = 1;
 			t->stopsig = msg[2];
 			t->stopcode = msg[3];

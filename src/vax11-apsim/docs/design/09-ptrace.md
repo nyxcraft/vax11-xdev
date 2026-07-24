@@ -114,6 +114,45 @@ trace event (its planted `bpt`, or the exec-stop) *before* the parent has called
 `wait` and created its listener. Spinning here is the tracee "staying stopped"
 until the tracer is ready. (This same loop is the lifecycle caveat of §5.)
 
+### Authenticating a connection
+
+The abstract name `@apsim.pt.<pid>` is *predictable* — any local process can
+compute it and `connect`. Without a check, a connecting peer could send a forged
+`{PT_MSG_STOP, pid, …}` and the tracer would register a **spoofed tracee** keyed
+on a pid the peer chose, then answer `wait` and relay `PT_READ`/`WRITE`/`GETREGS`
+against the impostor's socket. So a fresh connection is admitted only by
+`apsim_signal.c:pt_admit`, which requires three independent things to line up:
+
+1. **Same user** — `getsockopt(SO_PEERCRED)` gives the kernel's own view of the
+   peer; `pt_admit` rejects any peer whose `uid` is not ours. A different user's
+   process cannot masquerade as a tracee.
+2. **A shared secret** — the peer must present a 64-bit `PtNonce` in its hello.
+   The nonce is seeded once by `pt_seed_nonce` (from `getrandom`) in the *root*
+   apsim, before any guest `fork`, so every descendant inherits the same value
+   and an unrelated process — even one running as the same user that guesses the
+   address — cannot know it. This is what ties a legitimate tracee to *our*
+   process tree, which `getppid()`-based addressing alone does not prove.
+3. **A truthful pid** — the pid the peer self-reports in the hello must equal the
+   `SO_PEERCRED` pid the kernel reports. The verified pid (not the self-reported
+   one) is what `tracee_alloc` records.
+
+Both handshake reads on an unproven connection — the hello and the first STOP —
+go through `apsim_signal.c:pt_read_timed` rather than the blocking `rdall` used
+on the established channel, so a peer that connects and then stalls times out
+(`PT_HELLO_MS`) instead of wedging the tracer's accept loop. Established-channel
+reads stay blocking: after `pt_admit` both ends are authenticated copies of us
+following the protocol, and a slow-but-legitimate tracee must not be dropped
+mid-operation.
+
+This authenticates the channel against *other local processes*; it is not a
+guest-facing boundary (the tracer and tracee are cooperating apsim processes by
+construction). It is exercised end-to-end only on the positive path by
+`tests/ptrace.s` — which now flows through the full hello/nonce/`SO_PEERCRED`
+handshake — because a deterministic external-attacker probe needs a purpose-built
+multi-second tracer plus an abstract-socket connector racing its accept window,
+the same multi-process-timing fragility that left the connect-retry backstop
+(§5) without a dedicated probe.
+
 ### The tracee table (tracer side)
 
 The tracer tracks its tracees in a fixed array:
@@ -161,9 +200,14 @@ internal RPC between two copies of ourselves, not a guest-visible structure.
 
 | direction | message | layout |
 |---|---|---|
+| tracee → tracer | **hello** (once, on connect) | 4 × int32 `{PT_MSG_HELLO, pid, nonce_lo, nonce_hi}` |
 | tracer → tracee | **request** | 3 × int32 `{op, addr, data}` |
 | tracee → tracer | **STOP** (unsolicited) | 4 × int32 `{PT_MSG_STOP, pid, signo, code}` |
 | tracee → tracer | **reply** (per non-resuming request) | 2 × int32 `{err, val}` |
+
+The **hello** precedes everything else on a fresh connection; it is the
+authentication preamble the tracer checks in `pt_admit` (see below) before the
+connection is allowed to register a tracee.
 
 Refinements on the reply: `PT_GETREGS` appends 17 × uint32 (the register block,
 §3) after its `{err,val}`; `PT_SETREGS`'s request is followed by 17 × uint32 from
