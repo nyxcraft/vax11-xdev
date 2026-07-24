@@ -127,4 +127,17 @@ if [ "$rc" = 137 ]; then
 	echo "ok    _lwp_kill(SIGKILL) interrupts a target blocked in a host read"
 else echo "FAIL  (rc=$rc; 124=timeout means the blocked read was not interrupted)"; fail=1; fi
 
+# ---- CPU instruction coverage: one self-checking probe per instruction group.
+# Each prints "ok"; on failure it exits with the failing test's id (r11), shown
+# here.  See tests/README.md for the convention and tests/opcov.sh for a report
+# of which ISA opcodes the suite exercises.
+for t in intalu intcvt fpfd fpgh cistr cidec cibit ctrl vec misc syscov regress; do
+	[ -f "$here/$t.s" ] || continue
+	"$AS" -o "$here/$t.out" "$here/$t.s"
+	out=$(APSIM_KERNEL=netbsd timeout 30 "$APSIM" "$here/$t.out" 2>&1); rc=$?
+	printf '%-8s ' "$t"
+	if [ "$out" = ok ]; then echo "ok"
+	else echo "FAIL (exit $rc)"; echo "$out" | sed 's/^/    /'; fail=1; fi
+done
+
 [ $fail -eq 0 ] && echo "ALL PASS" || { echo "SOME FAILED"; exit 1; }
