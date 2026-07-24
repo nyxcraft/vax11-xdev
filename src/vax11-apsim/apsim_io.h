@@ -1,3 +1,11 @@
+/*
+ * apsim_io.h -- part of apsim.c: one translation unit, #included in order
+ * (see apsim.c); NOT a standalone header.
+ *
+ * Syscall helper subsystems: directory reads, BSD sockets (opt-in),
+ * the tty / ioctl layer, SysV IPC, kqueue/kevent, and the /proc-backed
+ * ps view (KERN_PROC2 / KERN_LWP).
+ */
 /* ---- directory reading -------------------------------------------------- *
  * Unix reads directories with read() on the directory fd -- but Linux refuses
  * read() on a directory, so at open() we snapshot the guest-visible directory
@@ -8,82 +16,152 @@
  *     d_reclen; u_short d_namlen; char d_name[]} in DIRBLKSIZ (512) blocks,
  *     entries never crossing a block (last entry's d_reclen fills to the end). */
 #define DIRBLKSIZ 512
-static int Dir42;			/* 0 = V7/4.1 16-byte, 1 = 4.2 struct direct */
+static int Dir42; /* 0 = V7/4.1 16-byte, 1 = 4.2 struct direct */
 /* Emulated-kernel era (APSIM_KERNEL): selects the few ABI defaults that aren't
  * already disambiguated by syscall number -- currently the directory format.
  * v7/3bsd/4.1 share one ABI (indistinguishable in a static binary); the real
  * split is <=4.1 vs >=4.2.  "auto" scans the text for 4.2-only syscalls. */
-static int Kern=41, KernAuto, DirfmtExplicit;
-static int Ksys3;			/* System III (AT&T/USG) personality: 57=utssys,
-					 * 62=fcntl, 63=ulimit instead of the BSD meanings */
-static int Ksvr2;			/* System V R2: sys3 core + SysV IPC (msgsys 49,
-					 * shmsys 52, semsys 53) and lock/plock 45 */
-static struct dirsnap { int fd; unsigned char *buf; long len, off; } Dirs[64];
+static int Kern = 41, KernAuto, DirfmtExplicit;
+static int Ksys3; /* System III (AT&T/USG) personality: 57=utssys,
+		   * 62=fcntl, 63=ulimit instead of the BSD meanings */
+static int Ksvr2; /* System V R2: sys3 core + SysV IPC (msgsys 49,
+		   * shmsys 52, semsys 53) and lock/plock 45 */
+static struct dirsnap {
+	int fd;
+	unsigned char *buf;
+	long len, off;
+} Dirs[64];
 
-static struct dirsnap *dir_find(int fd)
+static struct dirsnap *
+dir_find(int fd)
 {
-	int i; for(i=0;i<64;i++) if(Dirs[i].buf && Dirs[i].fd==fd) return &Dirs[i];
+	int i;
+	for (i = 0; i < 64; i++)
+		if (Dirs[i].buf && Dirs[i].fd == fd)
+			return &Dirs[i];
 	return 0;
 }
-static unsigned char *dir_build(const char *hp, long *plen)
+static unsigned char *
+dir_build(const char *hp, long *plen)
 {
-	DIR *d=opendir(hp); struct dirent *de;
-	unsigned char *buf=0; long cap=0, len=0, blk=0, last=-1;
-	if(!d) return 0;
-	while((de=readdir(d))){
-		int nl=(int)strlen(de->d_name);
-		unsigned long ino=(unsigned long)de->d_ino;
-		if(!Dir42){			/* V7/4.1: fixed 16-byte record */
-			if(nl>14) continue;			/* old FS: names <= 14 */
-			if((uint16_t)ino==0) ino=1;		/* 0 would read as a free slot */
-			if(len+16>cap){ cap=len+16*64; buf=realloc(buf,cap); memset(buf+len,0,cap-len); }
-			buf[len+0]=ino; buf[len+1]=ino>>8;
-			memcpy(buf+len+2, de->d_name, nl);	/* null-padded within 14 */
-			len+=16;
-		} else {			/* 4.2: variable struct direct in 512-byte blocks */
-			int rl=8+((nl+1+3)&~3);
-			if((uint32_t)ino==0) ino=1;
-			if(rl>DIRBLKSIZ) continue;
-			if(len-blk+rl > DIRBLKSIZ){		/* close the current block */
-				if(last>=0){ long pad=blk+DIRBLKSIZ-last; buf[last+4]=pad; buf[last+5]=pad>>8; }
-				len=blk+DIRBLKSIZ; blk=len;
+	DIR *d = opendir(hp);
+	struct dirent *de;
+	unsigned char *buf = 0;
+	long cap = 0, len = 0, blk = 0, last = -1;
+	if (!d)
+		return 0;
+	while ((de = readdir(d))) {
+		int nl = (int)strlen(de->d_name);
+		unsigned long ino = (unsigned long)de->d_ino;
+		if (!Dir42) { /* V7/4.1: fixed 16-byte record */
+			if (nl > 14)
+				continue; /* old FS: names <= 14 */
+			if ((uint16_t)ino == 0)
+				ino = 1; /* 0 would read as a free slot */
+			if (len + 16 > cap) {
+				cap = len + 16 * 64;
+				buf = realloc(buf, cap);
+				memset(buf + len, 0, cap - len);
 			}
-			if(len+rl>cap){ long nc=len+rl+DIRBLKSIZ; buf=realloc(buf,nc); memset(buf+cap,0,nc-cap); cap=nc; }
-			buf[len+0]=ino; buf[len+1]=ino>>8; buf[len+2]=ino>>16; buf[len+3]=ino>>24;
-			buf[len+4]=rl; buf[len+5]=rl>>8; buf[len+6]=nl; buf[len+7]=nl>>8;
-			memcpy(buf+len+8, de->d_name, nl);	/* tail already zeroed */
-			last=len; len+=rl;
+			buf[len + 0] = ino;
+			buf[len + 1] = ino >> 8;
+			memcpy(buf + len + 2, de->d_name, nl); /* null-padded within 14 */
+			len += 16;
+		} else { /* 4.2: variable struct direct in 512-byte blocks */
+			int rl = 8 + ((nl + 1 + 3) & ~3);
+			if ((uint32_t)ino == 0)
+				ino = 1;
+			if (rl > DIRBLKSIZ)
+				continue;
+			if (len - blk + rl > DIRBLKSIZ) { /* close the current block */
+				if (last >= 0) {
+					long pad = blk + DIRBLKSIZ - last;
+					buf[last + 4] = pad;
+					buf[last + 5] = pad >> 8;
+				}
+				len = blk + DIRBLKSIZ;
+				blk = len;
+			}
+			if (len + rl > cap) {
+				long nc = len + rl + DIRBLKSIZ;
+				buf = realloc(buf, nc);
+				memset(buf + cap, 0, nc - cap);
+				cap = nc;
+			}
+			buf[len + 0] = ino;
+			buf[len + 1] = ino >> 8;
+			buf[len + 2] = ino >> 16;
+			buf[len + 3] = ino >> 24;
+			buf[len + 4] = rl;
+			buf[len + 5] = rl >> 8;
+			buf[len + 6] = nl;
+			buf[len + 7] = nl >> 8;
+			memcpy(buf + len + 8, de->d_name, nl); /* tail already zeroed */
+			last = len;
+			len += rl;
 		}
 	}
 	closedir(d);
-	if(Dir42 && len>blk){		/* extend the last entry to the block boundary */
-		if(last>=0){ long pad=blk+DIRBLKSIZ-last; buf[last+4]=pad; buf[last+5]=pad>>8; }
-		len=blk+DIRBLKSIZ;
+	if (Dir42 && len > blk) { /* extend the last entry to the block boundary */
+		if (last >= 0) {
+			long pad = blk + DIRBLKSIZ - last;
+			buf[last + 4] = pad;
+			buf[last + 5] = pad >> 8;
+		}
+		len = blk + DIRBLKSIZ;
 	}
-	if(len==0){ long z=Dir42?DIRBLKSIZ:16; buf=realloc(buf,z); memset(buf,0,z); len=z; }
-	*plen=len; return buf;
+	if (len == 0) {
+		long z = Dir42 ? DIRBLKSIZ : 16;
+		buf = realloc(buf, z);
+		memset(buf, 0, z);
+		len = z;
+	}
+	*plen = len;
+	return buf;
 }
-static void dir_open(int fd, const char *hp)
+static void
+dir_open(int fd, const char *hp)
 {
 	int i;
-	if(dir_find(fd)) return;
-	for(i=0;i<64;i++) if(!Dirs[i].buf){
-		long len; unsigned char *b=dir_build(hp,&len);
-		if(!b) return;
-		Dirs[i].fd=fd; Dirs[i].buf=b; Dirs[i].len=len; Dirs[i].off=0; return;
-	}
+	if (dir_find(fd))
+		return;
+	for (i = 0; i < 64; i++)
+		if (!Dirs[i].buf) {
+			long len;
+			unsigned char *b = dir_build(hp, &len);
+			if (!b)
+				return;
+			Dirs[i].fd = fd;
+			Dirs[i].buf = b;
+			Dirs[i].len = len;
+			Dirs[i].off = 0;
+			return;
+		}
 }
-static void dir_close(int fd)
+static void
+dir_close(int fd)
 {
-	struct dirsnap *s=dir_find(fd);
-	if(s){ free(s->buf); s->buf=0; s->fd=-1; s->len=s->off=0; }
+	struct dirsnap *s = dir_find(fd);
+	if (s) {
+		free(s->buf);
+		s->buf = 0;
+		s->fd = -1;
+		s->len = s->off = 0;
+	}
 }
 
 static int errno_h2g(int e);
-static void syscall_ret(uint32_t v1, uint32_t v2, int err)
+static void
+syscall_ret(uint32_t v1, uint32_t v2, int err)
 {
-	if(err){ CC_C=1; R[0]=(uint32_t)errno_h2g(err); }
-	else { CC_C=0; R[0]=v1; R[1]=v2; }
+	if (err) {
+		CC_C = 1;
+		R[0] = (uint32_t)errno_h2g(err);
+	} else {
+		CC_C = 0;
+		R[0] = v1;
+		R[1] = v2;
+	}
 }
 
 /* Host (Linux) errno -> guest (BSD) errno.  The first 34 are the shared v7
@@ -93,56 +171,103 @@ static void syscall_ret(uint32_t v1, uint32_t v2, int err)
  * decoding Linux ECONNREFUSED(111) as "Previous owner died".  BSD numbering
  * here is common to 4.2/4.3/NetBSD (v7/sys3 guests never saw errno > 34, so
  * the mapping is harmless for them). */
-static int errno_h2g(int e)
+static int
+errno_h2g(int e)
 {
-	switch(e){
-	case EAGAIN:	return 35;	/* EWOULDBLOCK/EAGAIN */
-	case EDEADLK:	return 11;
-	case ENAMETOOLONG: return 63;
-	case ENOLCK:	return 77;
-	case ENOSYS:	return 78;
-	case ENOTEMPTY:	return 66;
-	case ELOOP:	return 62;
-	case ENOMSG:	return 83;
-	case EIDRM:	return 82;
-	case EOVERFLOW:	return 84;
-	case EILSEQ:	return 85;
-	case ENOTSOCK:	return 38;
-	case EDESTADDRREQ: return 39;
-	case EMSGSIZE:	return 40;
-	case EPROTOTYPE: return 41;
-	case ENOPROTOOPT: return 42;
-	case EPROTONOSUPPORT: return 43;
-	case ESOCKTNOSUPPORT: return 44;
-	case EOPNOTSUPP: return 45;
-	case EPFNOSUPPORT: return 46;
-	case EAFNOSUPPORT: return 47;
-	case EADDRINUSE: return 48;
-	case EADDRNOTAVAIL: return 49;
-	case ENETDOWN:	return 50;
-	case ENETUNREACH: return 51;
-	case ENETRESET:	return 52;
-	case ECONNABORTED: return 53;
-	case ECONNRESET: return 54;
-	case ENOBUFS:	return 55;
-	case EISCONN:	return 56;
-	case ENOTCONN:	return 57;
-	case ESHUTDOWN:	return 58;
-	case ETOOMANYREFS: return 59;
-	case ETIMEDOUT:	return 60;
-	case ECONNREFUSED: return 61;
-	case EHOSTDOWN:	return 64;
-	case EHOSTUNREACH: return 65;
-	case EALREADY:	return 37;
-	case EINPROGRESS: return 36;
-	case ESTALE:	return 70;
-	case EDQUOT:	return 69;
-	default:	return e;	/* 1-34 shared; anything else verbatim */
+	switch (e) {
+	case EAGAIN:
+		return 35; /* EWOULDBLOCK/EAGAIN */
+	case EDEADLK:
+		return 11;
+	case ENAMETOOLONG:
+		return 63;
+	case ENOLCK:
+		return 77;
+	case ENOSYS:
+		return 78;
+	case ENOTEMPTY:
+		return 66;
+	case ELOOP:
+		return 62;
+	case ENOMSG:
+		return 83;
+	case EIDRM:
+		return 82;
+	case EOVERFLOW:
+		return 84;
+	case EILSEQ:
+		return 85;
+	case ENOTSOCK:
+		return 38;
+	case EDESTADDRREQ:
+		return 39;
+	case EMSGSIZE:
+		return 40;
+	case EPROTOTYPE:
+		return 41;
+	case ENOPROTOOPT:
+		return 42;
+	case EPROTONOSUPPORT:
+		return 43;
+	case ESOCKTNOSUPPORT:
+		return 44;
+	case EOPNOTSUPP:
+		return 45;
+	case EPFNOSUPPORT:
+		return 46;
+	case EAFNOSUPPORT:
+		return 47;
+	case EADDRINUSE:
+		return 48;
+	case EADDRNOTAVAIL:
+		return 49;
+	case ENETDOWN:
+		return 50;
+	case ENETUNREACH:
+		return 51;
+	case ENETRESET:
+		return 52;
+	case ECONNABORTED:
+		return 53;
+	case ECONNRESET:
+		return 54;
+	case ENOBUFS:
+		return 55;
+	case EISCONN:
+		return 56;
+	case ENOTCONN:
+		return 57;
+	case ESHUTDOWN:
+		return 58;
+	case ETOOMANYREFS:
+		return 59;
+	case ETIMEDOUT:
+		return 60;
+	case ECONNREFUSED:
+		return 61;
+	case EHOSTDOWN:
+		return 64;
+	case EHOSTUNREACH:
+		return 65;
+	case EALREADY:
+		return 37;
+	case EINPROGRESS:
+		return 36;
+	case ESTALE:
+		return 70;
+	case EDQUOT:
+		return 69;
+	default:
+		return e; /* 1-34 shared; anything else verbatim */
 	}
 }
 
 /* fetch syscall arg i (0-based) from the calls frame: ap+4 + 4*i */
-static uint32_t sysarg(uint32_t argbase, int i){ return r32(argbase+4*i); }
+static uint32_t
+sysarg(uint32_t argbase, int i)
+{
+	return r32(argbase + 4 * i);
+}
 
 /* ---- BSD sockets (AF_UNIX + AF_INET), opt-in via APSIM_NET ------------- *
  * The 4.2BSD socket API is the direct ancestor of Linux's: AF_UNIX=1,
@@ -150,28 +275,29 @@ static uint32_t sysarg(uint32_t argbase, int i){ return r32(argbase+4*i); }
  * calls pass through to host sockets.  AF_INET addresses (network-order port
  * and address) copy verbatim; AF_UNIX paths are mapped under APSIM_ROOT.
  * AF_INET means the guest gets real host network access, hence the opt-in. */
-static int Gnet;			/* APSIM_NET: sockets enabled */
+static int Gnet; /* APSIM_NET: sockets enabled */
 
 /* guest sockaddr at gaddr -> host *ss; returns host addrlen, or -1 if the
  * address family is unsupported.  4.2BSD lays out {u16 family, ...}; the
  * 4.3-Reno/NetBSD form is {u8 len, u8 family, ...} -- reading a 16-bit
  * family under NetBSD yielded len|family<<8 and every connect() failed
  * "address family not supported". */
-static int sockaddr_g2h(uint32_t gaddr, struct sockaddr_storage *ss)
+static int
+sockaddr_g2h(uint32_t gaddr, struct sockaddr_storage *ss)
 {
-	int fam = Knetbsd ? rb(gaddr+1) : r16(gaddr);
+	int fam = Knetbsd ? rb(gaddr + 1) : r16(gaddr);
 	memset(ss, 0, sizeof *ss);
-	if(fam==AF_INET){			/* 16-byte sockaddr_in, fields verbatim */
-		struct sockaddr_in *si=(struct sockaddr_in*)ss;
-		si->sin_family=AF_INET;
-		guest_read(gaddr+2, &si->sin_port, 2);		/* network order */
-		guest_read(gaddr+4, &si->sin_addr, 4);		/* network order */
+	if (fam == AF_INET) { /* 16-byte sockaddr_in, fields verbatim */
+		struct sockaddr_in *si = (struct sockaddr_in *)ss;
+		si->sin_family = AF_INET;
+		guest_read(gaddr + 2, &si->sin_port, 2); /* network order */
+		guest_read(gaddr + 4, &si->sin_addr, 4); /* network order */
 		return sizeof *si;
 	}
-	if(fam==AF_UNIX){			/* path mapped under the guest root */
-		struct sockaddr_un *su=(struct sockaddr_un*)ss;
-		char *hp=hostpath(gaddr+2);
-		su->sun_family=AF_UNIX;
+	if (fam == AF_UNIX) { /* path mapped under the guest root */
+		struct sockaddr_un *su = (struct sockaddr_un *)ss;
+		char *hp = hostpath(gaddr + 2);
+		su->sun_family = AF_UNIX;
 		strncpy(su->sun_path, hp, sizeof su->sun_path - 1);
 		return (int)(2 + strlen(su->sun_path) + 1);
 	}
@@ -179,67 +305,137 @@ static int sockaddr_g2h(uint32_t gaddr, struct sockaddr_storage *ss)
 }
 /* host sockaddr -> guest (family LE, INET port/addr verbatim); writes the
  * 16-byte generic form and, if glenp, the length. */
-static void sockaddr_h2g(struct sockaddr *sa, uint32_t gaddr, uint32_t glenp)
+static void
+sockaddr_h2g(struct sockaddr *sa, uint32_t gaddr, uint32_t glenp)
 {
 	unsigned char b[16];
-	if(gaddr){
-		memset(b,0,sizeof b);
-		if(Knetbsd){ b[0]=16; b[1]=sa->sa_family & 0xff; }	/* sa_len, sa_family */
-		else b[0]=sa->sa_family & 0xff;		/* u_short family, little-endian */
-		if(sa->sa_family==AF_INET){
-			struct sockaddr_in *si=(struct sockaddr_in*)sa;
-			memcpy(b+2,&si->sin_port,2); memcpy(b+4,&si->sin_addr,4);
+	if (gaddr) {
+		memset(b, 0, sizeof b);
+		if (Knetbsd) {
+			b[0] = 16;
+			b[1] = sa->sa_family & 0xff;
+		} /* sa_len, sa_family */
+		else
+			b[0] = sa->sa_family & 0xff; /* u_short family, little-endian */
+		if (sa->sa_family == AF_INET) {
+			struct sockaddr_in *si = (struct sockaddr_in *)sa;
+			memcpy(b + 2, &si->sin_port, 2);
+			memcpy(b + 4, &si->sin_addr, 4);
 		}
 		guest_write(gaddr, b, sizeof b);
 	}
-	if(glenp) w32(glenp, 16);
+	if (glenp)
+		w32(glenp, 16);
 }
 
 /* translate a guest (level, optname) to host; -1 if unmapped.  Only SOL_SOCKET
  * option numbers differ; IPPROTO_IP/TCP options align with Linux. */
-static int sockopt_g2h(int lvl, int opt, int *hl, int *ho)
+static int
+sockopt_g2h(int lvl, int opt, int *hl, int *ho)
 {
-	if(lvl==0xffff){			/* guest SOL_SOCKET */
-		*hl=SOL_SOCKET;
-		switch(opt){
-		case 0x0001: *ho=SO_DEBUG;     return 0;  case 0x0004: *ho=SO_REUSEADDR; return 0;
-		case 0x0008: *ho=SO_KEEPALIVE; return 0;  case 0x0010: *ho=SO_DONTROUTE; return 0;
-		case 0x0020: *ho=SO_BROADCAST; return 0;  case 0x0080: *ho=SO_LINGER;    return 0;
-		case 0x0100: *ho=SO_OOBINLINE; return 0;  case 0x1001: *ho=SO_SNDBUF;    return 0;
-		case 0x1002: *ho=SO_RCVBUF;    return 0;  case 0x1007: *ho=SO_ERROR;     return 0;
-		case 0x1008: *ho=SO_TYPE;      return 0;
-		default: return -1;
+	if (lvl == 0xffff) { /* guest SOL_SOCKET */
+		*hl = SOL_SOCKET;
+		switch (opt) {
+		case 0x0001:
+			*ho = SO_DEBUG;
+			return 0;
+		case 0x0004:
+			*ho = SO_REUSEADDR;
+			return 0;
+		case 0x0008:
+			*ho = SO_KEEPALIVE;
+			return 0;
+		case 0x0010:
+			*ho = SO_DONTROUTE;
+			return 0;
+		case 0x0020:
+			*ho = SO_BROADCAST;
+			return 0;
+		case 0x0080:
+			*ho = SO_LINGER;
+			return 0;
+		case 0x0100:
+			*ho = SO_OOBINLINE;
+			return 0;
+		case 0x1001:
+			*ho = SO_SNDBUF;
+			return 0;
+		case 0x1002:
+			*ho = SO_RCVBUF;
+			return 0;
+		case 0x1007:
+			*ho = SO_ERROR;
+			return 0;
+		case 0x1008:
+			*ho = SO_TYPE;
+			return 0;
+		default:
+			return -1;
 		}
 	}
-	*hl=lvl; *ho=opt; return 0;
+	*hl = lvl;
+	*ho = opt;
+	return 0;
 }
 /* gather guest iov[iovc] into a fresh host buffer (*ptotal = byte count) */
 /* Upper bound on any single guest-driven host allocation (read/write/iov/...).
  * A guest that asks for more gets a short transfer, which is always legal; the
  * point is that a bogus or extreme length can neither overflow a size nor make
  * the host allocate gigabytes.  16 MiB comfortably covers real guest I/O. */
-#define GIOMAX (16u*1024*1024)
+#define GIOMAX (16u * 1024 * 1024)
 
-static char *iov_gather(uint32_t iovp, uint32_t iovc, long *ptotal)
+static char *
+iov_gather(uint32_t iovp, uint32_t iovc, long *ptotal)
 {
-	size_t total=0, off=0; uint32_t i; char *b;
-	if(iovc>1024) iovc=1024;			/* bound the vector count (IOV_MAX) */
-	for(i=0;i<iovc;i++){ int32_t l=(int32_t)r32(iovp+i*8+4);	/* checked, non-negative sum */
-		if(l<=0) continue;
-		if((size_t)l > GIOMAX-total){ total=GIOMAX; break; }
-		total+=(size_t)l; }
-	b=malloc(total?total:1); if(!b){ *ptotal=0; return 0; }
-	for(i=0;i<iovc && off<total;i++){ uint32_t base=r32(iovp+i*8); int32_t l=(int32_t)r32(iovp+i*8+4);
-		size_t c; if(l<=0) continue; c=(size_t)l; if(c>total-off) c=total-off;
-		guest_read(base, b+off, c); off+=c; }
-	*ptotal=(long)off; return b;
+	size_t total = 0, off = 0;
+	uint32_t i;
+	char *b;
+	if (iovc > 1024)
+		iovc = 1024; /* bound the vector count (IOV_MAX) */
+	for (i = 0; i < iovc; i++) {
+		int32_t l = (int32_t)r32(iovp + i * 8 + 4); /* checked, non-negative sum */
+		if (l <= 0)
+			continue;
+		if ((size_t)l > GIOMAX - total) {
+			total = GIOMAX;
+			break;
+		}
+		total += (size_t)l;
+	}
+	b = malloc(total ? total : 1);
+	if (!b) {
+		*ptotal = 0;
+		return 0;
+	}
+	for (i = 0; i < iovc && off < total; i++) {
+		uint32_t base = r32(iovp + i * 8);
+		int32_t l = (int32_t)r32(iovp + i * 8 + 4);
+		size_t c;
+		if (l <= 0)
+			continue;
+		c = (size_t)l;
+		if (c > total - off)
+			c = total - off;
+		guest_read(base, b + off, c);
+		off += c;
+	}
+	*ptotal = (long)off;
+	return b;
 }
 /* scatter n bytes from b into guest iov[iovc] */
-static void iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long n)
+static void
+iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long n)
 {
-	long off=0; uint32_t i;
-	for(i=0;i<iovc && off<n;i++){ uint32_t base=r32(iovp+i*8), len=r32(iovp+i*8+4);
-		long c=len; if(c>n-off) c=n-off; guest_write(base, b+off, c); off+=c; }
+	long off = 0;
+	uint32_t i;
+	for (i = 0; i < iovc && off < n; i++) {
+		uint32_t base = r32(iovp + i * 8), len = r32(iovp + i * 8 + 4);
+		long c = len;
+		if (c > n - off)
+			c = n - off;
+		guest_write(base, b + off, c);
+		off += c;
+	}
 }
 
 /* ---- terminal (gtty/stty/ioctl on 4.1 sgttyb) -------------------------- *
@@ -247,40 +443,59 @@ static void iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long n)
  * char ispeed,ospeed,erase,kill; short flags.  We reflect the flags onto
  * host termios (raw/cbreak/echo) so interactive/curses guests behave. */
 #define SG_XTABS 0x0400
-#define SG_RAW   0x0020
+#define SG_RAW 0x0020
 #define SG_CRMOD 0x0010
-#define SG_ECHO  0x0008
+#define SG_ECHO 0x0008
 #define SG_CBREAK 0x0002
 #define B_TIOCGETP 0x7408
 #define B_TIOCSETP 0x7409
 #define B_TIOCSETN 0x740a
 #define B_TIOCFLUSH 0x7410
-#define B_TIOCGWINSZ 0x7468	/* _IOR('t',104): 4.3+ curses window-size query */
-#define B_TIOCGPGRP 0x7477	/* _IOR('t',119): get tty foreground process group */
-#define B_TIOCSPGRP 0x7476	/* _IOW('t',118): set tty foreground process group */
-static int guest_flags_of(int fd)
-{
-	struct termios t; int fl=SG_ECHO|SG_CRMOD;
-	if(tcgetattr(fd,&t)!=0) return -1;		/* not a tty */
-	fl=0;
-	if(t.c_lflag&ECHO) fl|=SG_ECHO;
-	if(!(t.c_lflag&ICANON)) fl|= (t.c_lflag&ISIG)?SG_CBREAK:SG_RAW;
-	if(t.c_oflag&OPOST) fl|=SG_CRMOD;
-	return fl;
-}
-static void apply_guest_flags(int fd, int fl)
+#define B_TIOCGWINSZ 0x7468 /* _IOR('t',104): 4.3+ curses window-size query */
+#define B_TIOCGPGRP 0x7477  /* _IOR('t',119): get tty foreground process group */
+#define B_TIOCSPGRP 0x7476  /* _IOW('t',118): set tty foreground process group */
+static int
+guest_flags_of(int fd)
 {
 	struct termios t;
-	if(getenv("APSIM_TTYDBG")){ char b[80]; sprintf(b,"[TIOCSETP fd=%d fl=0x%x raw=%d cbreak=%d echo=%d crmod=%d]\n", fd, fl, !!(fl&SG_RAW),!!(fl&SG_CBREAK),!!(fl&SG_ECHO),!!(fl&SG_CRMOD)); write(2,b,strlen(b)); }
-	if(tcgetattr(fd,&t)!=0) return;
-	if(fl&SG_RAW){ cfmakeraw(&t); }
-	else {
-		t.c_lflag |= ISIG|IEXTEN;
-		if(fl&SG_CBREAK) t.c_lflag &= ~ICANON; else t.c_lflag |= ICANON;
-		if(fl&SG_ECHO) t.c_lflag |= ECHO; else t.c_lflag &= ~ECHO;
-		t.c_oflag = (fl&SG_CRMOD)? (t.c_oflag|OPOST) : (t.c_oflag&~OPOST);
+	int fl = SG_ECHO | SG_CRMOD;
+	if (tcgetattr(fd, &t) != 0)
+		return -1; /* not a tty */
+	fl = 0;
+	if (t.c_lflag & ECHO)
+		fl |= SG_ECHO;
+	if (!(t.c_lflag & ICANON))
+		fl |= (t.c_lflag & ISIG) ? SG_CBREAK : SG_RAW;
+	if (t.c_oflag & OPOST)
+		fl |= SG_CRMOD;
+	return fl;
+}
+static void
+apply_guest_flags(int fd, int fl)
+{
+	struct termios t;
+	if (getenv("APSIM_TTYDBG")) {
+		char b[80];
+		sprintf(b, "[TIOCSETP fd=%d fl=0x%x raw=%d cbreak=%d echo=%d crmod=%d]\n", fd, fl, !!(fl & SG_RAW), !!(fl & SG_CBREAK), !!(fl & SG_ECHO), !!(fl & SG_CRMOD));
+		write(2, b, strlen(b));
 	}
-	tcsetattr(fd,TCSANOW,&t);
+	if (tcgetattr(fd, &t) != 0)
+		return;
+	if (fl & SG_RAW) {
+		cfmakeraw(&t);
+	} else {
+		t.c_lflag |= ISIG | IEXTEN;
+		if (fl & SG_CBREAK)
+			t.c_lflag &= ~ICANON;
+		else
+			t.c_lflag |= ICANON;
+		if (fl & SG_ECHO)
+			t.c_lflag |= ECHO;
+		else
+			t.c_lflag &= ~ECHO;
+		t.c_oflag = (fl & SG_CRMOD) ? (t.c_oflag | OPOST) : (t.c_oflag & ~OPOST);
+	}
+	tcsetattr(fd, TCSANOW, &t);
 }
 /* NetBSD <-> host termios.  Both the flag-bit values and the c_cc[] indices
  * differ, so translate the ones that matter for interactive/job-control use.
@@ -306,145 +521,278 @@ static void apply_guest_flags(int fd, int fl)
 #define NBT_OPOST 0x1u
 #define NBT_ONLCR 0x2u
 /* NetBSD c_cc index -> host c_cc index, by meaning */
-static const struct { int nb, host; } nbt_cc[] = {
-	{0,VEOF},{1,VEOL},{3,VERASE},{4,VWERASE},{5,VKILL},{6,VREPRINT},
-	{8,VINTR},{9,VQUIT},{10,VSUSP},{12,VSTART},{13,VSTOP},{14,VLNEXT},
-	{15,VDISCARD},{16,VMIN},{17,VTIME} };
+static const struct {
+	int nb, host;
+} nbt_cc[] = {
+	{0, VEOF}, {1, VEOL}, {3, VERASE}, {4, VWERASE}, {5, VKILL}, {6, VREPRINT}, {8, VINTR}, {9, VQUIT}, {10, VSUSP}, {12, VSTART}, {13, VSTOP}, {14, VLNEXT}, {15, VDISCARD}, {16, VMIN}, {17, VTIME}};
 
-static void termios_h2g(uint32_t g, const struct termios *t)
+static void
+termios_h2g(uint32_t g, const struct termios *t)
 {
-	uint32_t il=0,ol=0,ll=0; unsigned i;
-	if(t->c_iflag&BRKINT)il|=NBT_BRKINT; if(t->c_iflag&ISTRIP)il|=NBT_ISTRIP;
-	if(t->c_iflag&INLCR)il|=NBT_INLCR;   if(t->c_iflag&IGNCR)il|=NBT_IGNCR;
-	if(t->c_iflag&ICRNL)il|=NBT_ICRNL;   if(t->c_iflag&IXON)il|=NBT_IXON;
-	if(t->c_iflag&IXOFF)il|=NBT_IXOFF;
-	if(t->c_oflag&OPOST)ol|=NBT_OPOST;   if(t->c_oflag&ONLCR)ol|=NBT_ONLCR;
-	if(t->c_lflag&ISIG)ll|=NBT_ISIG;     if(t->c_lflag&ICANON)ll|=NBT_ICANON;
-	if(t->c_lflag&ECHO)ll|=NBT_ECHO;     if(t->c_lflag&ECHOE)ll|=NBT_ECHOE;
-	if(t->c_lflag&ECHOK)ll|=NBT_ECHOK;   if(t->c_lflag&ECHONL)ll|=NBT_ECHONL;
-	if(t->c_lflag&ECHOCTL)ll|=NBT_ECHOCTL; if(t->c_lflag&IEXTEN)ll|=NBT_IEXTEN;
-	if(t->c_lflag&TOSTOP)ll|=NBT_TOSTOP; if(t->c_lflag&NOFLSH)ll|=NBT_NOFLSH;
-	w32(g+0,il); w32(g+4,ol); w32(g+8,0x1500);	/* c_cflag ~ CS8|CREAD (unused) */
-	w32(g+12,ll);
-	for(i=0;i<20;i++) wb(g+16+i,0);
-	for(i=0;i<sizeof nbt_cc/sizeof nbt_cc[0];i++) wb(g+16+nbt_cc[i].nb, t->c_cc[nbt_cc[i].host]);
-	w32(g+36,9600); w32(g+40,9600);
+	uint32_t il = 0, ol = 0, ll = 0;
+	unsigned i;
+	if (t->c_iflag & BRKINT)
+		il |= NBT_BRKINT;
+	if (t->c_iflag & ISTRIP)
+		il |= NBT_ISTRIP;
+	if (t->c_iflag & INLCR)
+		il |= NBT_INLCR;
+	if (t->c_iflag & IGNCR)
+		il |= NBT_IGNCR;
+	if (t->c_iflag & ICRNL)
+		il |= NBT_ICRNL;
+	if (t->c_iflag & IXON)
+		il |= NBT_IXON;
+	if (t->c_iflag & IXOFF)
+		il |= NBT_IXOFF;
+	if (t->c_oflag & OPOST)
+		ol |= NBT_OPOST;
+	if (t->c_oflag & ONLCR)
+		ol |= NBT_ONLCR;
+	if (t->c_lflag & ISIG)
+		ll |= NBT_ISIG;
+	if (t->c_lflag & ICANON)
+		ll |= NBT_ICANON;
+	if (t->c_lflag & ECHO)
+		ll |= NBT_ECHO;
+	if (t->c_lflag & ECHOE)
+		ll |= NBT_ECHOE;
+	if (t->c_lflag & ECHOK)
+		ll |= NBT_ECHOK;
+	if (t->c_lflag & ECHONL)
+		ll |= NBT_ECHONL;
+	if (t->c_lflag & ECHOCTL)
+		ll |= NBT_ECHOCTL;
+	if (t->c_lflag & IEXTEN)
+		ll |= NBT_IEXTEN;
+	if (t->c_lflag & TOSTOP)
+		ll |= NBT_TOSTOP;
+	if (t->c_lflag & NOFLSH)
+		ll |= NBT_NOFLSH;
+	w32(g + 0, il);
+	w32(g + 4, ol);
+	w32(g + 8, 0x1500); /* c_cflag ~ CS8|CREAD (unused) */
+	w32(g + 12, ll);
+	for (i = 0; i < 20; i++)
+		wb(g + 16 + i, 0);
+	for (i = 0; i < sizeof nbt_cc / sizeof nbt_cc[0]; i++)
+		wb(g + 16 + nbt_cc[i].nb, t->c_cc[nbt_cc[i].host]);
+	w32(g + 36, 9600);
+	w32(g + 40, 9600);
 }
 /* overlay the guest's translatable flags onto the CURRENT host termios (so the
  * cflag/speed the host chose for the pty are preserved) */
-static void termios_g2h(uint32_t g, struct termios *t)
+static void
+termios_g2h(uint32_t g, struct termios *t)
 {
-	uint32_t il=r32(g+0), ol=r32(g+4), ll=r32(g+12); unsigned i;
-	t->c_iflag &= ~(BRKINT|ISTRIP|INLCR|IGNCR|ICRNL|IXON|IXOFF);
-	if(il&NBT_BRKINT)t->c_iflag|=BRKINT; if(il&NBT_ISTRIP)t->c_iflag|=ISTRIP;
-	if(il&NBT_INLCR)t->c_iflag|=INLCR;   if(il&NBT_IGNCR)t->c_iflag|=IGNCR;
-	if(il&NBT_ICRNL)t->c_iflag|=ICRNL;   if(il&NBT_IXON)t->c_iflag|=IXON;
-	if(il&NBT_IXOFF)t->c_iflag|=IXOFF;
-	t->c_oflag &= ~(OPOST|ONLCR);
-	if(ol&NBT_OPOST)t->c_oflag|=OPOST;   if(ol&NBT_ONLCR)t->c_oflag|=ONLCR;
-	t->c_lflag &= ~(ISIG|ICANON|ECHO|ECHOE|ECHOK|ECHONL|ECHOCTL|IEXTEN|TOSTOP|NOFLSH);
-	if(ll&NBT_ISIG)t->c_lflag|=ISIG;     if(ll&NBT_ICANON)t->c_lflag|=ICANON;
-	if(ll&NBT_ECHO)t->c_lflag|=ECHO;     if(ll&NBT_ECHOE)t->c_lflag|=ECHOE;
-	if(ll&NBT_ECHOK)t->c_lflag|=ECHOK;   if(ll&NBT_ECHONL)t->c_lflag|=ECHONL;
-	if(ll&NBT_ECHOCTL)t->c_lflag|=ECHOCTL; if(ll&NBT_IEXTEN)t->c_lflag|=IEXTEN;
-	if(ll&NBT_TOSTOP)t->c_lflag|=TOSTOP; if(ll&NBT_NOFLSH)t->c_lflag|=NOFLSH;
-	for(i=0;i<sizeof nbt_cc/sizeof nbt_cc[0];i++) t->c_cc[nbt_cc[i].host]=rb(g+16+nbt_cc[i].nb);
+	uint32_t il = r32(g + 0), ol = r32(g + 4), ll = r32(g + 12);
+	unsigned i;
+	t->c_iflag &= ~(BRKINT | ISTRIP | INLCR | IGNCR | ICRNL | IXON | IXOFF);
+	if (il & NBT_BRKINT)
+		t->c_iflag |= BRKINT;
+	if (il & NBT_ISTRIP)
+		t->c_iflag |= ISTRIP;
+	if (il & NBT_INLCR)
+		t->c_iflag |= INLCR;
+	if (il & NBT_IGNCR)
+		t->c_iflag |= IGNCR;
+	if (il & NBT_ICRNL)
+		t->c_iflag |= ICRNL;
+	if (il & NBT_IXON)
+		t->c_iflag |= IXON;
+	if (il & NBT_IXOFF)
+		t->c_iflag |= IXOFF;
+	t->c_oflag &= ~(OPOST | ONLCR);
+	if (ol & NBT_OPOST)
+		t->c_oflag |= OPOST;
+	if (ol & NBT_ONLCR)
+		t->c_oflag |= ONLCR;
+	t->c_lflag &= ~(ISIG | ICANON | ECHO | ECHOE | ECHOK | ECHONL | ECHOCTL | IEXTEN | TOSTOP | NOFLSH);
+	if (ll & NBT_ISIG)
+		t->c_lflag |= ISIG;
+	if (ll & NBT_ICANON)
+		t->c_lflag |= ICANON;
+	if (ll & NBT_ECHO)
+		t->c_lflag |= ECHO;
+	if (ll & NBT_ECHOE)
+		t->c_lflag |= ECHOE;
+	if (ll & NBT_ECHOK)
+		t->c_lflag |= ECHOK;
+	if (ll & NBT_ECHONL)
+		t->c_lflag |= ECHONL;
+	if (ll & NBT_ECHOCTL)
+		t->c_lflag |= ECHOCTL;
+	if (ll & NBT_IEXTEN)
+		t->c_lflag |= IEXTEN;
+	if (ll & NBT_TOSTOP)
+		t->c_lflag |= TOSTOP;
+	if (ll & NBT_NOFLSH)
+		t->c_lflag |= NOFLSH;
+	for (i = 0; i < sizeof nbt_cc / sizeof nbt_cc[0]; i++)
+		t->c_cc[nbt_cc[i].host] = rb(g + 16 + nbt_cc[i].nb);
 }
 
 /* returns errno (0 = ok) */
-static int do_tty(int fd, uint32_t request, uint32_t argp)
+static int
+do_tty(int fd, uint32_t request, uint32_t argp)
 {
 	int fl;
-	switch(request & 0xffff){	/* match old-style code; ignore IOC_IN/OUT+size bits */
+	switch (request & 0xffff) { /* match old-style code; ignore IOC_IN/OUT+size bits */
 	case B_TIOCGETP: {
-		fl=guest_flags_of(fd); if(fl<0) return ENOTTY;
-		wb(argp+0,13); wb(argp+1,13);		/* ispeed/ospeed = B9600 */
-		wb(argp+2,0177); wb(argp+3,025);	/* erase=DEL, kill=^U */
-		w16(argp+4, fl); return 0; }
-	case B_TIOCGPGRP: { int pg=tcgetpgrp(fd); if(pg<0) return errno; w32(argp,(uint32_t)pg); return 0; }
-	case B_TIOCSPGRP: { if(tcsetpgrp(fd,(pid_t)r32(argp))<0) return errno; return 0; }
-	case B_TIOCSETP: case B_TIOCSETN:
-		if(guest_flags_of(fd)<0) return ENOTTY;
-		apply_guest_flags(fd, r16(argp+4)); return 0;
+		fl = guest_flags_of(fd);
+		if (fl < 0)
+			return ENOTTY;
+		wb(argp + 0, 13);
+		wb(argp + 1, 13); /* ispeed/ospeed = B9600 */
+		wb(argp + 2, 0177);
+		wb(argp + 3, 025); /* erase=DEL, kill=^U */
+		w16(argp + 4, fl);
+		return 0;
+	}
+	case B_TIOCGPGRP: {
+		int pg = tcgetpgrp(fd);
+		if (pg < 0)
+			return errno;
+		w32(argp, (uint32_t)pg);
+		return 0;
+	}
+	case B_TIOCSPGRP: {
+		if (tcsetpgrp(fd, (pid_t)r32(argp)) < 0)
+			return errno;
+		return 0;
+	}
+	case B_TIOCSETP:
+	case B_TIOCSETN:
+		if (guest_flags_of(fd) < 0)
+			return ENOTTY;
+		apply_guest_flags(fd, r16(argp + 4));
+		return 0;
 	case B_TIOCFLUSH:
 		return 0;
-	case B_TIOCGWINSZ: {	/* 4.3+ curses reads the window size here */
+	case B_TIOCGWINSZ: { /* 4.3+ curses reads the window size here */
 		struct winsize w;
-		if(guest_flags_of(fd)<0) return ENOTTY;
-		memset(&w,0,sizeof w);		/* zero => guest falls back to termcap li#/co# */
-		ioctl(fd, TIOCGWINSZ, &w);	/* report the real host tty size when available */
-		w16(argp+0, w.ws_row); w16(argp+2, w.ws_col);
-		w16(argp+4, w.ws_xpixel); w16(argp+6, w.ws_ypixel);
-		return 0; }
-	case 0x7413: {		/* TIOCGETA (NetBSD termios) */
+		if (guest_flags_of(fd) < 0)
+			return ENOTTY;
+		memset(&w, 0, sizeof w);   /* zero => guest falls back to termcap li#/co# */
+		ioctl(fd, TIOCGWINSZ, &w); /* report the real host tty size when available */
+		w16(argp + 0, w.ws_row);
+		w16(argp + 2, w.ws_col);
+		w16(argp + 4, w.ws_xpixel);
+		w16(argp + 6, w.ws_ypixel);
+		return 0;
+	}
+	case 0x7413: { /* TIOCGETA (NetBSD termios) */
 		struct termios t;
-		if(tcgetattr(fd,&t)<0) return errno;
-		termios_h2g(argp,&t); return 0; }
-	case 0x7414: case 0x7415: case 0x7416: {  /* TIOCSETA / TIOCSETAW / TIOCSETAF */
-		struct termios t; int act;
-		if(tcgetattr(fd,&t)<0) return errno;	/* keep host cflag/speed */
-		termios_g2h(argp,&t);
-		act = (request&0xffff)==0x7415?TCSADRAIN : (request&0xffff)==0x7416?TCSAFLUSH : TCSANOW;
-		if(tcsetattr(fd,act,&t)<0) return errno; return 0; }
+		if (tcgetattr(fd, &t) < 0)
+			return errno;
+		termios_h2g(argp, &t);
+		return 0;
+	}
+	case 0x7414:
+	case 0x7415:
+	case 0x7416: { /* TIOCSETA / TIOCSETAW / TIOCSETAF */
+		struct termios t;
+		int act;
+		if (tcgetattr(fd, &t) < 0)
+			return errno; /* keep host cflag/speed */
+		termios_g2h(argp, &t);
+		act = (request & 0xffff) == 0x7415 ? TCSADRAIN : (request & 0xffff) == 0x7416 ? TCSAFLUSH
+											      : TCSANOW;
+		if (tcsetattr(fd, act, &t) < 0)
+			return errno;
+		return 0;
+	}
 	default:
-		if(guest_flags_of(fd)<0) return ENOTTY;
-		return 0;			/* accept other tty ioctls silently */
+		if (guest_flags_of(fd) < 0)
+			return ENOTTY;
+		return 0; /* accept other tty ioctls silently */
 	}
 }
 
 /* write a host struct stat into the guest's 32-byte 4.1 stat layout */
-static void put_guest_stat(uint32_t dst, struct stat *st)
+static void
+put_guest_stat(uint32_t dst, struct stat *st)
 {
-	w16(dst+0, st->st_dev); w16(dst+2, (uint16_t)st->st_ino);
-	w16(dst+4, st->st_mode); w16(dst+6, st->st_nlink);
-	w16(dst+8, st->st_uid); w16(dst+10, st->st_gid);
-	w16(dst+12, st->st_rdev); w16(dst+14, 0);
-	w32(dst+16, (uint32_t)st->st_size);
-	w32(dst+20, (uint32_t)st->st_atime);
-	w32(dst+24, (uint32_t)st->st_mtime);
-	w32(dst+28, (uint32_t)st->st_ctime);
+	w16(dst + 0, st->st_dev);
+	w16(dst + 2, (uint16_t)st->st_ino);
+	w16(dst + 4, st->st_mode);
+	w16(dst + 6, st->st_nlink);
+	w16(dst + 8, st->st_uid);
+	w16(dst + 10, st->st_gid);
+	w16(dst + 12, st->st_rdev);
+	w16(dst + 14, 0);
+	w32(dst + 16, (uint32_t)st->st_size);
+	w32(dst + 20, (uint32_t)st->st_atime);
+	w32(dst + 24, (uint32_t)st->st_mtime);
+	w32(dst + 28, (uint32_t)st->st_ctime);
 }
 
 /* 4.2BSD grew struct stat: 4-byte ino, spare-padded times, and st_blksize/
  * st_blocks -- a 64-byte layout on VAX (pcc aligns long to 4).  stat/lstat/
  * fstat got new syscall numbers (38/40/62) for it; the old 18/28 stay for
  * 4.1 compat.  Fields as/ld/cc actually read: dev, ino, mode, size, times. */
-static void put_guest_stat42(uint32_t d, struct stat *st)
+static void
+put_guest_stat42(uint32_t d, struct stat *st)
 {
-	w16(d+0, st->st_dev);      w32(d+4, (uint32_t)st->st_ino);
-	w16(d+8, st->st_mode);     w16(d+10, st->st_nlink);
-	w16(d+12, st->st_uid);     w16(d+14, st->st_gid);
-	w16(d+16, st->st_rdev);
-	w32(d+20, (uint32_t)st->st_size);
-	w32(d+24, (uint32_t)st->st_atime); w32(d+28, 0);
-	w32(d+32, (uint32_t)st->st_mtime); w32(d+36, 0);
-	w32(d+40, (uint32_t)st->st_ctime); w32(d+44, 0);
-	w32(d+48, 1024);				/* st_blksize */
-	w32(d+52, (uint32_t)((st->st_size+511)/512));	/* st_blocks */
-	w32(d+56, 0); w32(d+60, 0);			/* st_spare4[2] */
+	w16(d + 0, st->st_dev);
+	w32(d + 4, (uint32_t)st->st_ino);
+	w16(d + 8, st->st_mode);
+	w16(d + 10, st->st_nlink);
+	w16(d + 12, st->st_uid);
+	w16(d + 14, st->st_gid);
+	w16(d + 16, st->st_rdev);
+	w32(d + 20, (uint32_t)st->st_size);
+	w32(d + 24, (uint32_t)st->st_atime);
+	w32(d + 28, 0);
+	w32(d + 32, (uint32_t)st->st_mtime);
+	w32(d + 36, 0);
+	w32(d + 40, (uint32_t)st->st_ctime);
+	w32(d + 44, 0);
+	w32(d + 48, 1024);				    /* st_blksize */
+	w32(d + 52, (uint32_t)((st->st_size + 511) / 512)); /* st_blocks */
+	w32(d + 56, 0);
+	w32(d + 60, 0); /* st_spare4[2] */
 }
 
 /* NetBSD "50" struct stat (64-bit dev/ino/off/time, 64-bit-time_t timespecs).
  * VAX BIGGEST_ALIGNMENT is 32 bits, so every field packs at 4-byte alignment;
  * total size 124.  Only the time seconds' low 32 bits are filled (dates fit). */
-static void put_guest_stat_nb(uint32_t d, struct stat *st)
+static void
+put_guest_stat_nb(uint32_t d, struct stat *st)
 {
-	uint64_t dev=st->st_dev, ino=st->st_ino, rdev=st->st_rdev;
-	int64_t sz=st->st_size, blk=st->st_blocks;
-	w32(d+0,(uint32_t)dev);   w32(d+4,(uint32_t)(dev>>32));	/* st_dev  */
-	w32(d+8, st->st_mode);					/* st_mode */
-	w32(d+12,(uint32_t)ino);  w32(d+16,(uint32_t)(ino>>32));	/* st_ino  */
-	w32(d+20, st->st_nlink);				/* st_nlink*/
-	w32(d+24, map_uid(st->st_uid)); w32(d+28, map_gid(st->st_gid));
-	w32(d+32,(uint32_t)rdev); w32(d+36,(uint32_t)(rdev>>32));/* st_rdev */
-	w32(d+40,(uint32_t)st->st_atime); w32(d+44,0); w32(d+48,0);	/* atim {sec64,nsec} */
-	w32(d+52,(uint32_t)st->st_mtime); w32(d+56,0); w32(d+60,0);	/* mtim */
-	w32(d+64,(uint32_t)st->st_ctime); w32(d+68,0); w32(d+72,0);	/* ctim */
-	w32(d+76,0); w32(d+80,0); w32(d+84,0);			/* birthtim */
-	w32(d+88,(uint32_t)sz);   w32(d+92,(uint32_t)(sz>>32));	/* st_size */
-	w32(d+96,(uint32_t)blk);  w32(d+100,(uint32_t)(blk>>32));/* st_blocks */
-	w32(d+104, st->st_blksize?st->st_blksize:1024);		/* st_blksize */
-	w32(d+108,0); w32(d+112,0); w32(d+116,0); w32(d+120,0);	/* flags,gen,spare[2] */
+	uint64_t dev = st->st_dev, ino = st->st_ino, rdev = st->st_rdev;
+	int64_t sz = st->st_size, blk = st->st_blocks;
+	w32(d + 0, (uint32_t)dev);
+	w32(d + 4, (uint32_t)(dev >> 32)); /* st_dev  */
+	w32(d + 8, st->st_mode);	   /* st_mode */
+	w32(d + 12, (uint32_t)ino);
+	w32(d + 16, (uint32_t)(ino >> 32)); /* st_ino  */
+	w32(d + 20, st->st_nlink);	    /* st_nlink*/
+	w32(d + 24, map_uid(st->st_uid));
+	w32(d + 28, map_gid(st->st_gid));
+	w32(d + 32, (uint32_t)rdev);
+	w32(d + 36, (uint32_t)(rdev >> 32)); /* st_rdev */
+	w32(d + 40, (uint32_t)st->st_atime);
+	w32(d + 44, 0);
+	w32(d + 48, 0); /* atim {sec64,nsec} */
+	w32(d + 52, (uint32_t)st->st_mtime);
+	w32(d + 56, 0);
+	w32(d + 60, 0); /* mtim */
+	w32(d + 64, (uint32_t)st->st_ctime);
+	w32(d + 68, 0);
+	w32(d + 72, 0); /* ctim */
+	w32(d + 76, 0);
+	w32(d + 80, 0);
+	w32(d + 84, 0); /* birthtim */
+	w32(d + 88, (uint32_t)sz);
+	w32(d + 92, (uint32_t)(sz >> 32)); /* st_size */
+	w32(d + 96, (uint32_t)blk);
+	w32(d + 100, (uint32_t)(blk >> 32));		      /* st_blocks */
+	w32(d + 104, st->st_blksize ? st->st_blksize : 1024); /* st_blksize */
+	w32(d + 108, 0);
+	w32(d + 112, 0);
+	w32(d + 116, 0);
+	w32(d + 120, 0); /* flags,gen,spare[2] */
 }
 
 /* NetBSD struct statvfs, the modern layout the "...90" syscalls (483-486)
@@ -456,24 +804,35 @@ static void put_guest_stat_nb(uint32_t d, struct stat *st)
  * mntfromlabel@2244[1024] = 3268 bytes.  Filled from the host filesystem
  * holding `hpath` (or fd), presented as a single ffs root. */
 #define NB_STATVFS_SZ 3268
-static void w64(uint32_t va, uint64_t v){ w32(va,(uint32_t)v); w32(va+4,(uint32_t)(v>>32)); }
-static int put_guest_statvfs(uint32_t g, const char *hpath, int fd)
+static void
+w64(uint32_t va, uint64_t v)
 {
-	struct statvfs sv; uint32_t i;
-	if(fd>=0 ? fstatvfs(fd,&sv) : statvfs(hpath?hpath:"/", &sv)) return errno;
-	for(i=0;i<NB_STATVFS_SZ;i+=4) w32(g+i,0);
-	w32(g+4,  sv.f_bsize?  (uint32_t)sv.f_bsize :512);	/* f_bsize  */
-	w32(g+8,  sv.f_frsize? (uint32_t)sv.f_frsize:512);	/* f_frsize */
-	w32(g+12, sv.f_bsize?  (uint32_t)sv.f_bsize :8192);	/* f_iosize */
-	w64(g+16, sv.f_blocks); w64(g+24, sv.f_bfree);
-	w64(g+32, sv.f_bavail);					/* f_bresvd stays 0 */
-	w64(g+48, sv.f_files);  w64(g+56, sv.f_ffree);
-	w64(g+64, sv.f_favail);
-	w32(g+124, sv.f_namemax? (uint32_t)sv.f_namemax:255);	/* f_namemax */
-	w32(g+128, Guid);					/* f_owner */
-	guest_write(g+164, "ffs", 4);				/* f_fstypename */
-	guest_write(g+196, "/", 2);				/* f_mntonname */
-	guest_write(g+1220, "/dev/ra0a", 10);			/* f_mntfromname */
+	w32(va, (uint32_t)v);
+	w32(va + 4, (uint32_t)(v >> 32));
+}
+static int
+put_guest_statvfs(uint32_t g, const char *hpath, int fd)
+{
+	struct statvfs sv;
+	uint32_t i;
+	if (fd >= 0 ? fstatvfs(fd, &sv) : statvfs(hpath ? hpath : "/", &sv))
+		return errno;
+	for (i = 0; i < NB_STATVFS_SZ; i += 4)
+		w32(g + i, 0);
+	w32(g + 4, sv.f_bsize ? (uint32_t)sv.f_bsize : 512);   /* f_bsize  */
+	w32(g + 8, sv.f_frsize ? (uint32_t)sv.f_frsize : 512); /* f_frsize */
+	w32(g + 12, sv.f_bsize ? (uint32_t)sv.f_bsize : 8192); /* f_iosize */
+	w64(g + 16, sv.f_blocks);
+	w64(g + 24, sv.f_bfree);
+	w64(g + 32, sv.f_bavail); /* f_bresvd stays 0 */
+	w64(g + 48, sv.f_files);
+	w64(g + 56, sv.f_ffree);
+	w64(g + 64, sv.f_favail);
+	w32(g + 124, sv.f_namemax ? (uint32_t)sv.f_namemax : 255); /* f_namemax */
+	w32(g + 128, Guid);					   /* f_owner */
+	guest_write(g + 164, "ffs", 4);				   /* f_fstypename */
+	guest_write(g + 196, "/", 2);				   /* f_mntonname */
+	guest_write(g + 1220, "/dev/ra0a", 10);			   /* f_mntfromname */
 	return 0;
 }
 
@@ -481,69 +840,126 @@ static uint32_t load_aout(const char *path);
 static uint32_t load_image(const char *path);
 static uint32_t setup_stack(int argc, char **argv, char **envp);
 static uint32_t setup_stack_nb(int argc, char **argv, char **envp);
-static int Knetbsd;			/* NetBSD ELF personality (defined at load_elf) */
-static uint32_t NB_ps_strings;		/* r9 (ps_strings) for the started image */
-static uint32_t NB_mmap_next;		/* anonymous-mmap bump allocator */
+static int Knetbsd;	       /* NetBSD ELF personality (defined at load_elf) */
+static uint32_t NB_ps_strings; /* r9 (ps_strings) for the started image */
+static uint32_t NB_mmap_next;  /* anonymous-mmap bump allocator */
 
 /* execve: gather argv/envp out of the OLD guest image, tear it down, load
  * the new binary, and rebuild the stack -- then the exec() loop resumes at
  * the new entry.  Runs in the same host process (usually a forked child),
  * so this simply reinitializes the emulated state.  Returns 0 on success
  * (no syscall return -- new image), or an errno. */
-static int do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
+static int
+do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 {
 	char *path = strdup(hostpath(pathva));
-	char *argv[256], *envp[256]; int argc=0, envc=0, i;
+	char *argv[256], *envp[256];
+	int argc = 0, envc = 0, i;
 	uint32_t p;
 	FILE *tf;
 	uint32_t entry, sp;
 	/* verify it exists and is a VAX a.out before destroying the old image */
-	tf=fopen(path,"rb");
-	if(!tf){ free(path); return errno; }
-	{ unsigned char m[4]; uint32_t mag; int is_elf;
-	  if(fread(m,1,4,tf)!=4){ fclose(tf); free(path); return ENOEXEC; }
-	  mag=m[0]|m[1]<<8|m[2]<<16|(uint32_t)m[3]<<24; fclose(tf);
-	  is_elf = (m[0]==0x7f && m[1]=='E' && m[2]=='L' && m[3]=='F');
-	  if(!is_elf && mag!=0407 && mag!=0410 && mag!=0413){ free(path); return ENOEXEC; } }
+	tf = fopen(path, "rb");
+	if (!tf) {
+		free(path);
+		return errno;
+	}
+	{
+		unsigned char m[4];
+		uint32_t mag;
+		int is_elf;
+		if (fread(m, 1, 4, tf) != 4) {
+			fclose(tf);
+			free(path);
+			return ENOEXEC;
+		}
+		mag = m[0] | m[1] << 8 | m[2] << 16 | (uint32_t)m[3] << 24;
+		fclose(tf);
+		is_elf = (m[0] == 0x7f && m[1] == 'E' && m[2] == 'L' && m[3] == 'F');
+		if (!is_elf && mag != 0407 && mag != 0410 && mag != 0413) {
+			free(path);
+			return ENOEXEC;
+		}
+	}
 	/* copy argv strings to host memory (still reading the old image) */
-	for(p=argvva; argc<255; p+=4){
-		uint32_t s=r32(p); if(!s) break;
-		char b[1024]; int n=0; while(n<1023){ char c=rb(s+n); b[n++]=c; if(!c)break; } b[n]=0;
-		argv[argc++]=strdup(b);
+	for (p = argvva; argc < 255; p += 4) {
+		uint32_t s = r32(p);
+		if (!s)
+			break;
+		char b[1024];
+		int n = 0;
+		while (n < 1023) {
+			char c = rb(s + n);
+			b[n++] = c;
+			if (!c)
+				break;
+		}
+		b[n] = 0;
+		argv[argc++] = strdup(b);
 	}
-	argv[argc]=0;
-	for(p=envpva; envpva && envc<255; p+=4){
-		uint32_t s=r32(p); if(!s) break;
-		char b[1024]; int n=0; while(n<1023){ char c=rb(s+n); b[n++]=c; if(!c)break; } b[n]=0;
-		envp[envc++]=strdup(b);
+	argv[argc] = 0;
+	for (p = envpva; envpva && envc < 255; p += 4) {
+		uint32_t s = r32(p);
+		if (!s)
+			break;
+		char b[1024];
+		int n = 0;
+		while (n < 1023) {
+			char c = rb(s + n);
+			b[n++] = c;
+			if (!c)
+				break;
+		}
+		b[n] = 0;
+		envp[envc++] = strdup(b);
 	}
-	envp[envc]=0;
+	envp[envc] = 0;
 	/* exec signal semantics: caught handlers reset to SIG_DFL (their addresses
 	 * belong to the old image); ignored stay ignored; the mask is preserved. */
-	for(i=1;i<32;i++){
-		if(Gsig[i]>1) Gsig[i]=0;
-		Gsig_reliable[i]=0; Gsig_mask[i]=0; Gsig_onstack[i]=0; Gsig_flags[i]=0;
-		NbTramp[i]=0;
+	for (i = 1; i < 32; i++) {
+		if (Gsig[i] > 1)
+			Gsig[i] = 0;
+		Gsig_reliable[i] = 0;
+		Gsig_mask[i] = 0;
+		Gsig_onstack[i] = 0;
+		Gsig_flags[i] = 0;
+		NbTramp[i] = 0;
 		sync_sigign(i);
 	}
-	Gonstack=0; AltSp=0; SigDepth=0; Susp_pending=0;
+	Gonstack = 0;
+	AltSp = 0;
+	SigDepth = 0;
+	Susp_pending = 0;
 	/* tear down and load the new image */
 	mem_reset();
 	entry = load_image(path);
-	sp = Knetbsd ? setup_stack_nb(argc, argv, envc?envp:0)
-		     : setup_stack(argc, argv, envc?envp:0);
-	for(i=0;i<16;i++) R[i]=0;
-	R[SP]=sp; R[FP]=sp; R[AP]=sp; R[PC]=entry;
-	if(Knetbsd){ R[9]=NB_ps_strings; R[7]=0; }
-	CC_N=CC_Z=CC_V=CC_C=0;
+	sp = Knetbsd ? setup_stack_nb(argc, argv, envc ? envp : 0)
+		     : setup_stack(argc, argv, envc ? envp : 0);
+	for (i = 0; i < 16; i++)
+		R[i] = 0;
+	R[SP] = sp;
+	R[FP] = sp;
+	R[AP] = sp;
+	R[PC] = entry;
+	if (Knetbsd) {
+		R[9] = NB_ps_strings;
+		R[7] = 0;
+	}
+	CC_N = CC_Z = CC_V = CC_C = 0;
 	free(path);
-	for(i=0;i<argc;i++) free(argv[i]);
-	for(i=0;i<envc;i++) free(envp[i]);
-	if(Traced){ Pending[5]=1; SigRaised=1; GSI[5].code=3; }	/* SIGTRAP exec-stop
-							 * (si_code TRAP_EXEC) before the first
-							 * instruction of the new image; the code
-							 * matters -- nbsd gdb re-tags the stopped
-							 * thread's ptid only for code > SI_USER */
+	for (i = 0; i < argc; i++)
+		free(argv[i]);
+	for (i = 0; i < envc; i++)
+		free(envp[i]);
+	if (Traced) {
+		Pending[5] = 1;
+		SigRaised = 1;
+		GSI[5].code = 3;
+	} /* SIGTRAP exec-stop
+	   * (si_code TRAP_EXEC) before the first
+	   * instruction of the new image; the code
+	   * matters -- nbsd gdb re-tags the stopped
+	   * thread's ptid only for code > SI_USER */
 	return 0;
 }
 
@@ -559,54 +975,107 @@ static int do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
  * mem_reset), so attached pages are genuinely shared across guest processes.
  *
  * Guest ipc_perm: uid@0 gid@2 cuid@4 cgid@6 mode@8 seq@10 (ushort) key@12(long) = 16B */
-static void ipcperm_h2g(uint32_t g, const struct ipc_perm *p){
-	w16(g+0,p->uid); w16(g+2,p->gid); w16(g+4,p->cuid); w16(g+6,p->cgid);
-	w16(g+8,p->mode); w16(g+10,p->__seq); w32(g+12,(uint32_t)p->__key);
+static void
+ipcperm_h2g(uint32_t g, const struct ipc_perm *p)
+{
+	w16(g + 0, p->uid);
+	w16(g + 2, p->gid);
+	w16(g + 4, p->cuid);
+	w16(g + 6, p->cgid);
+	w16(g + 8, p->mode);
+	w16(g + 10, p->__seq);
+	w32(g + 12, (uint32_t)p->__key);
 }
-static void ipcperm_g2h(uint32_t g, struct ipc_perm *p){	/* only user-settable fields */
-	p->uid=r16(g+0); p->gid=r16(g+2); p->mode=r16(g+8);
+static void
+ipcperm_g2h(uint32_t g, struct ipc_perm *p)
+{ /* only user-settable fields */
+	p->uid = r16(g + 0);
+	p->gid = r16(g + 2);
+	p->mode = r16(g + 8);
 }
 /* clamp a host counter to the 16-bit SVR2 field it must fit in */
-static uint16_t clamp16(unsigned long v){ return v>0xffff ? 0xffff : (uint16_t)v; }
+static uint16_t
+clamp16(unsigned long v)
+{
+	return v > 0xffff ? 0xffff : (uint16_t)v;
+}
 /* guest msqid_ds: perm@0 cbytes@24 qnum@26 qbytes@28 lspid@30 lrpid@32
  * (2-byte pad) stime@36 rtime@40 ctime@44 = 48B.  cbytes/qnum/qbytes are
  * 16-bit on SVR2, so host values (Linux MSGMNB is 65536) are clamped. */
-static void msqid_h2g(uint32_t g, const struct msqid_ds *m){
-	ipcperm_h2g(g+0,&m->msg_perm);
-	w16(g+24,clamp16(m->__msg_cbytes)); w16(g+26,clamp16(m->msg_qnum));
-	w16(g+28,clamp16(m->msg_qbytes));   w16(g+30,(uint16_t)m->msg_lspid);
-	w16(g+32,(uint16_t)m->msg_lrpid);
-	w32(g+36,(uint32_t)m->msg_stime); w32(g+40,(uint32_t)m->msg_rtime);
-	w32(g+44,(uint32_t)m->msg_ctime);
+static void
+msqid_h2g(uint32_t g, const struct msqid_ds *m)
+{
+	ipcperm_h2g(g + 0, &m->msg_perm);
+	w16(g + 24, clamp16(m->__msg_cbytes));
+	w16(g + 26, clamp16(m->msg_qnum));
+	w16(g + 28, clamp16(m->msg_qbytes));
+	w16(g + 30, (uint16_t)m->msg_lspid);
+	w16(g + 32, (uint16_t)m->msg_lrpid);
+	w32(g + 36, (uint32_t)m->msg_stime);
+	w32(g + 40, (uint32_t)m->msg_rtime);
+	w32(g + 44, (uint32_t)m->msg_ctime);
 }
-static void msqid_g2h(uint32_t g, struct msqid_ds *m){	/* IPC_SET: perm + qbytes */
-	ipcperm_g2h(g+0,&m->msg_perm); m->msg_qbytes=r16(g+28);
+static void
+msqid_g2h(uint32_t g, struct msqid_ds *m)
+{ /* IPC_SET: perm + qbytes */
+	ipcperm_g2h(g + 0, &m->msg_perm);
+	m->msg_qbytes = r16(g + 28);
 }
 /* guest semid_ds: perm@0 (ptr@16) nsems@20 (2-byte pad) otime@24 ctime@28 = 32B */
-static void semid_h2g(uint32_t g, const struct semid_ds *s){
-	ipcperm_h2g(g+0,&s->sem_perm); w16(g+20,(uint16_t)s->sem_nsems);
-	w32(g+24,(uint32_t)s->sem_otime); w32(g+28,(uint32_t)s->sem_ctime);
+static void
+semid_h2g(uint32_t g, const struct semid_ds *s)
+{
+	ipcperm_h2g(g + 0, &s->sem_perm);
+	w16(g + 20, (uint16_t)s->sem_nsems);
+	w32(g + 24, (uint32_t)s->sem_otime);
+	w32(g + 28, (uint32_t)s->sem_ctime);
 }
 /* Guest SVR2 shmid_ds: perm@0(16) segsz@16 reg_rw@20 reg_ro@24 lpid@28
  * cpid@30 nattch@32 cnattch@34 atime@36 dtime@40 ctime@44 = 48 bytes
  * (the region pointers are kernel-internal; presented as 0) */
-static void shmid_h2g(uint32_t g, const struct shmid_ds *s)
+static void
+shmid_h2g(uint32_t g, const struct shmid_ds *s)
 {
-	ipcperm_h2g(g+0,&s->shm_perm);
-	w32(g+16,(uint32_t)s->shm_segsz);
-	w32(g+20,0); w32(g+24,0);
-	w16(g+28,(uint16_t)s->shm_lpid); w16(g+30,(uint16_t)s->shm_cpid);
-	w16(g+32,(uint16_t)s->shm_nattch); w16(g+34,0);
-	w32(g+36,(uint32_t)s->shm_atime); w32(g+40,(uint32_t)s->shm_dtime);
-	w32(g+44,(uint32_t)s->shm_ctime);
+	ipcperm_h2g(g + 0, &s->shm_perm);
+	w32(g + 16, (uint32_t)s->shm_segsz);
+	w32(g + 20, 0);
+	w32(g + 24, 0);
+	w16(g + 28, (uint16_t)s->shm_lpid);
+	w16(g + 30, (uint16_t)s->shm_cpid);
+	w16(g + 32, (uint16_t)s->shm_nattch);
+	w16(g + 34, 0);
+	w32(g + 36, (uint32_t)s->shm_atime);
+	w32(g + 40, (uint32_t)s->shm_dtime);
+	w32(g + 44, (uint32_t)s->shm_ctime);
 }
 /* SVR2 semctl command number -> host command number (the GET/SET cmds differ) */
-static int semcmd_g2h(int c){
-	switch(c){
-	case 0: return IPC_RMID; case 1: return IPC_SET; case 2: return IPC_STAT;
-	case 3: return GETNCNT;  case 4: return GETPID;  case 5: return GETVAL;
-	case 6: return GETALL;   case 7: return GETZCNT; case 8: return SETVAL;
-	case 9: return SETALL;   default: return -1; }
+static int
+semcmd_g2h(int c)
+{
+	switch (c) {
+	case 0:
+		return IPC_RMID;
+	case 1:
+		return IPC_SET;
+	case 2:
+		return IPC_STAT;
+	case 3:
+		return GETNCNT;
+	case 4:
+		return GETPID;
+	case 5:
+		return GETVAL;
+	case 6:
+		return GETALL;
+	case 7:
+		return GETZCNT;
+	case 8:
+		return SETVAL;
+	case 9:
+		return SETALL;
+	default:
+		return -1;
+	}
 }
 
 /* ---- kqueue/kevent (tail -f and friends) -------------------------------- *
@@ -621,18 +1090,36 @@ static int semcmd_g2h(int c){
  * data@16(i64) udata@24 = 28 bytes. */
 #define KQ_MAX 8
 #define KQEV_MAX 32
-struct kqev { int live; uint32_t ident, filter, flags, fflags, udata;
-	off_t vsize; time_t vmtime; nlink_t vnlink;	/* VNODE watch state */
-	int64_t tnext_ms, tival_ms; };			/* TIMER state */
-static struct kq { int fd; struct kqev ev[KQEV_MAX]; } Kq[KQ_MAX];
-static struct kq *kq_find(int fd){
+struct kqev {
+	int live;
+	uint32_t ident, filter, flags, fflags, udata;
+	off_t vsize;
+	time_t vmtime;
+	nlink_t vnlink; /* VNODE watch state */
+	int64_t tnext_ms, tival_ms;
+}; /* TIMER state */
+static struct kq {
+	int fd;
+	struct kqev ev[KQEV_MAX];
+} Kq[KQ_MAX];
+static struct kq *
+kq_find(int fd)
+{
 	int i;
-	if(fd<=0) return 0;		/* 0 marks a free slot, never a kqueue */
-	for(i=0;i<KQ_MAX;i++) if(Kq[i].fd==fd) return &Kq[i];
-	return 0; }
-static int64_t now_ms(void){
-	struct timespec ts; clock_gettime(CLOCK_MONOTONIC,&ts);
-	return (int64_t)ts.tv_sec*1000 + ts.tv_nsec/1000000; }
+	if (fd <= 0)
+		return 0; /* 0 marks a free slot, never a kqueue */
+	for (i = 0; i < KQ_MAX; i++)
+		if (Kq[i].fd == fd)
+			return &Kq[i];
+	return 0;
+}
+static int64_t
+now_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 /* ---- KERN_PROC2 (ps): the guest process table from host /proc ---------- *
  * With the real-fork model every guest process IS a host process, so the
@@ -644,35 +1131,63 @@ static int64_t now_ms(void){
  * guest program NAME comes from /proc/N/comm, which load_image publishes
  * via prctl(PR_SET_NAME) at every image load. */
 struct hostproc {
-	int pid, ppid, pgrp, sess, tty; char st; char comm[32];
+	int pid, ppid, pgrp, sess, tty;
+	char st;
+	char comm[32];
 	unsigned long long utime, stime, starttime;
 };
-static int hostproc_scan(struct hostproc *hp, int max)
+static int
+hostproc_scan(struct hostproc *hp, int max)
 {
-	static char selfexe[1024]; static int selflen=-1;
-	char p[300], exe[1024]; DIR *d; struct dirent *de; int n=0;
-	if(selflen<0) selflen=(int)readlink("/proc/self/exe",selfexe,sizeof selfexe -1);
-	if(selflen<=0) return 0;
-	if(!(d=opendir("/proc"))) return 0;
-	while(n<max && (de=readdir(d))){
-		FILE *f; int l; char *cp, *q;
-		struct hostproc *h=&hp[n];
-		if(de->d_name[0]<'0'||de->d_name[0]>'9') continue;
-		snprintf(p,sizeof p,"/proc/%s/exe",de->d_name);
-		l=(int)readlink(p,exe,sizeof exe -1);
-		if(l!=selflen || memcmp(exe,selfexe,l)) continue;
-		snprintf(p,sizeof p,"/proc/%s/stat",de->d_name);
-		if(!(f=fopen(p,"r"))) continue;
-		{ char line[512];
-		  if(!fgets(line,sizeof line,f)){ fclose(f); continue; }
-		  fclose(f);
-		  cp=strrchr(line,')'); if(!cp) continue;
-		  h->pid=atoi(line);
-		  q=strchr(line,'('); h->comm[0]=0;
-		  if(q && cp>q){ int cl=(int)(cp-q-1); if(cl>31)cl=31; memcpy(h->comm,q+1,cl); h->comm[cl]=0; }
-		  if(sscanf(cp+2,"%c %d %d %d %d %*d %*u %*u %*u %*u %*u %llu %llu %*d %*d %*d %*d %*d %*d %llu",
-			    &h->st,&h->ppid,&h->pgrp,&h->sess,&h->tty,&h->utime,&h->stime,&h->starttime)!=8)
+	static char selfexe[1024];
+	static int selflen = -1;
+	char p[300], exe[1024];
+	DIR *d;
+	struct dirent *de;
+	int n = 0;
+	if (selflen < 0)
+		selflen = (int)readlink("/proc/self/exe", selfexe, sizeof selfexe - 1);
+	if (selflen <= 0)
+		return 0;
+	if (!(d = opendir("/proc")))
+		return 0;
+	while (n < max && (de = readdir(d))) {
+		FILE *f;
+		int l;
+		char *cp, *q;
+		struct hostproc *h = &hp[n];
+		if (de->d_name[0] < '0' || de->d_name[0] > '9')
 			continue;
+		snprintf(p, sizeof p, "/proc/%s/exe", de->d_name);
+		l = (int)readlink(p, exe, sizeof exe - 1);
+		if (l != selflen || memcmp(exe, selfexe, l))
+			continue;
+		snprintf(p, sizeof p, "/proc/%s/stat", de->d_name);
+		if (!(f = fopen(p, "r")))
+			continue;
+		{
+			char line[512];
+			if (!fgets(line, sizeof line, f)) {
+				fclose(f);
+				continue;
+			}
+			fclose(f);
+			cp = strrchr(line, ')');
+			if (!cp)
+				continue;
+			h->pid = atoi(line);
+			q = strchr(line, '(');
+			h->comm[0] = 0;
+			if (q && cp > q) {
+				int cl = (int)(cp - q - 1);
+				if (cl > 31)
+					cl = 31;
+				memcpy(h->comm, q + 1, cl);
+				h->comm[cl] = 0;
+			}
+			if (sscanf(cp + 2, "%c %d %d %d %d %*d %*u %*u %*u %*u %*u %llu %llu %*d %*d %*d %*d %*d %*d %llu",
+				   &h->st, &h->ppid, &h->pgrp, &h->sess, &h->tty, &h->utime, &h->stime, &h->starttime) != 8)
+				continue;
 		}
 		n++;
 	}
@@ -680,49 +1195,94 @@ static int hostproc_scan(struct hostproc *hp, int max)
 	return n;
 }
 #define KP2_SZ 680
-static void kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz)
+static void
+kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz)
 {
-	uint32_t i; long hz=sysconf(_SC_CLK_TCK); unsigned cpu;
+	uint32_t i;
+	long hz = sysconf(_SC_CLK_TCK);
+	unsigned cpu;
 	static char zeros[KP2_SZ];
-	uint32_t n = elemsz<KP2_SZ ? elemsz : KP2_SZ;
+	uint32_t n = elemsz < KP2_SZ ? elemsz : KP2_SZ;
 	(void)n;
-	for(i=0;i<elemsz;i+=sizeof zeros)
-		guest_write(g+i, zeros, elemsz-i<sizeof zeros ? elemsz-i : sizeof zeros);
-#define KP2W(off,v) do{ if((off)+4<=elemsz) w32(g+(off),(v)); }while(0)
-	KP2W(104, h->tty? 0x01:0);			/* p_eflag: EPROC_CTTY */
-	KP2W(112, (h->tty? 0x00000002:0) | 0x80);	/* p_flag: P_CONTROLT|P_SINTR
-							 * (sleeps show S, not D) */
-	KP2W(116, h->pid); KP2W(120, h->ppid);
-	KP2W(124, h->sess); KP2W(128, h->pgrp);
-	KP2W(132, h->tty? h->pgrp:0);			/* p_tpgid (approx) */
-	KP2W(136, Guid); KP2W(140, Guid); KP2W(144, Ggid); KP2W(148, Ggid);
-	KP2W(152, Ggid); if(216+2<=elemsz) w16(g+216, 1);	/* one group */
-	KP2W(220, h->tty? (uint32_t)h->tty : 0xffffffffu);	/* p_tdev; NODEV if none */
-	cpu = hz>0 ? (unsigned)((h->utime+h->stime)/hz) : 0;
-	KP2W(228, cpu); KP2W(232, 0);			/* p_rtime = cpu seconds */
-	if(360<elemsz){ unsigned char st;
-		switch(h->st){				/* LSRUN..: R->onproc S/D/I->sleep T->stop Z->zomb */
-		case 'R': st=7; break; case 'T': case 't': st=4; break;
-		case 'Z': st=5; break; default: st=3; break; }
-		wb(g+360,st); }
-	if(363<elemsz) wb(g+363,20);			/* p_nice = NZERO (else ps flags '<') */
-	if(368<elemsz){ uint32_t cl=(uint32_t)strlen(h->comm); if(cl>23)cl=23;
-		guest_write(g+368,h->comm,cl); }
-	KP2W(432, 64); KP2W(436, 16); KP2W(440, 32); KP2W(444, 8);	/* vm pages (fiction) */
-	if(456+4<=elemsz){ long bt=(long)time(0);	/* start = now - uptime + starttime */
-		FILE *uf=fopen("/proc/uptime","r"); double up=0;
-		if(uf){ if(fscanf(uf,"%lf",&up)!=1) up=0; fclose(uf); }
-		bt-=(long)up;
-		KP2W(448, 1);				/* p_uvalid */
-		KP2W(456, (uint32_t)(bt + (hz>0 ? (long)(h->starttime/hz) : 0)));
-		KP2W(464, hz>0?(uint32_t)(h->utime/hz):0);
-		KP2W(472, hz>0?(uint32_t)(h->stime/hz):0);
+	for (i = 0; i < elemsz; i += sizeof zeros)
+		guest_write(g + i, zeros, elemsz - i < sizeof zeros ? elemsz - i : sizeof zeros);
+#define KP2W(off, v)                         \
+	do {                                 \
+		if ((off) + 4 <= elemsz)     \
+			w32(g + (off), (v)); \
+	} while (0)
+	KP2W(104, h->tty ? 0x01 : 0);		     /* p_eflag: EPROC_CTTY */
+	KP2W(112, (h->tty ? 0x00000002 : 0) | 0x80); /* p_flag: P_CONTROLT|P_SINTR
+						      * (sleeps show S, not D) */
+	KP2W(116, h->pid);
+	KP2W(120, h->ppid);
+	KP2W(124, h->sess);
+	KP2W(128, h->pgrp);
+	KP2W(132, h->tty ? h->pgrp : 0); /* p_tpgid (approx) */
+	KP2W(136, Guid);
+	KP2W(140, Guid);
+	KP2W(144, Ggid);
+	KP2W(148, Ggid);
+	KP2W(152, Ggid);
+	if (216 + 2 <= elemsz)
+		w16(g + 216, 1);			    /* one group */
+	KP2W(220, h->tty ? (uint32_t)h->tty : 0xffffffffu); /* p_tdev; NODEV if none */
+	cpu = hz > 0 ? (unsigned)((h->utime + h->stime) / hz) : 0;
+	KP2W(228, cpu);
+	KP2W(232, 0); /* p_rtime = cpu seconds */
+	if (360 < elemsz) {
+		unsigned char st;
+		switch (h->st) { /* LSRUN..: R->onproc S/D/I->sleep T->stop Z->zomb */
+		case 'R':
+			st = 7;
+			break;
+		case 'T':
+		case 't':
+			st = 4;
+			break;
+		case 'Z':
+			st = 5;
+			break;
+		default:
+			st = 3;
+			break;
+		}
+		wb(g + 360, st);
 	}
-	if(648<elemsz) guest_write(g+648,"netbsd",7);	/* p_ename */
-	KP2W(608, h->tty?2:0);				/* p_realflag ~ P_CONTROLT */
-	KP2W(616, 1); KP2W(624, 1);			/* p_nlwps / p_nrlwps */
-	KP2W(632, h->st=='Z' ? 5 : 2);			/* p_realstat: SZOMB / SACTIVE */
-	KP2W(640, Guid); KP2W(644, Ggid);		/* p_svuid / p_svgid */
+	if (363 < elemsz)
+		wb(g + 363, 20); /* p_nice = NZERO (else ps flags '<') */
+	if (368 < elemsz) {
+		uint32_t cl = (uint32_t)strlen(h->comm);
+		if (cl > 23)
+			cl = 23;
+		guest_write(g + 368, h->comm, cl);
+	}
+	KP2W(432, 64);
+	KP2W(436, 16);
+	KP2W(440, 32);
+	KP2W(444, 8); /* vm pages (fiction) */
+	if (456 + 4 <= elemsz) {
+		long bt = (long)time(0); /* start = now - uptime + starttime */
+		FILE *uf = fopen("/proc/uptime", "r");
+		double up = 0;
+		if (uf) {
+			if (fscanf(uf, "%lf", &up) != 1)
+				up = 0;
+			fclose(uf);
+		}
+		bt -= (long)up;
+		KP2W(448, 1); /* p_uvalid */
+		KP2W(456, (uint32_t)(bt + (hz > 0 ? (long)(h->starttime / hz) : 0)));
+		KP2W(464, hz > 0 ? (uint32_t)(h->utime / hz) : 0);
+		KP2W(472, hz > 0 ? (uint32_t)(h->stime / hz) : 0);
+	}
+	if (648 < elemsz)
+		guest_write(g + 648, "netbsd", 7); /* p_ename */
+	KP2W(608, h->tty ? 2 : 0);		   /* p_realflag ~ P_CONTROLT */
+	KP2W(616, 1);
+	KP2W(624, 1);			 /* p_nlwps / p_nrlwps */
+	KP2W(632, h->st == 'Z' ? 5 : 2); /* p_realstat: SZOMB / SACTIVE */
+	KP2W(640, Guid);
+	KP2W(644, Ggid); /* p_svuid / p_svgid */
 #undef KP2W
 }
-

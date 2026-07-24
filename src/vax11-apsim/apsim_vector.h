@@ -1,3 +1,12 @@
+/* clang-format off -- dense opcode dispatch table; keep it scannable. */
+/*
+ * apsim_vector.h -- part of apsim.c: one translation unit, #included in order
+ * (see apsim.c); NOT a standalone header.
+ *
+ * The VAX Vector Architecture (VAX 6000-400 / 9000): the vector register
+ * file, VLR/VMR/VCR control, and the vector-instruction dispatch.
+ * Kept dense: a decode table.
+ */
 /* ---- VAX Vector Architecture (VAX 6000-400 / 9000) -------------------------
  * 16 vector registers V0-V15, each 64 elements x 64 bits; VLR (7-bit length),
  * VMR (64-bit mask, one bit per element), VCR (7-bit count).  All ops ride the

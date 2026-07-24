@@ -1,0 +1,27 @@
+# BSD KNF / style(9): the style the 4.xBSD/NetBSD kernel this emulator targets
+# is written in.  Applied to the "logic" module fragments; the dense opcode
+# dispatch tables (apsim_exec.h, apsim_fp.h, apsim_vector.h) opt out with a
+# `/* clang-format off */` at their top, since a decode table reads better dense.
+Language: Cpp
+BasedOnStyle: LLVM
+UseTab: Always
+TabWidth: 8
+IndentWidth: 8
+ContinuationIndentWidth: 8
+ColumnLimit: 0
+BreakBeforeBraces: Linux
+AlwaysBreakAfterReturnType: TopLevelDefinitions
+IndentCaseLabels: false
+PointerAlignment: Right
+SpaceBeforeParens: ControlStatements
+SortIncludes: Never
+IndentPPDirectives: None
+AllowShortFunctionsOnASingleLine: None
+AllowShortBlocksOnASingleLine: Never
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortEnumsOnASingleLine: false
+AlignTrailingComments: true
+KeepEmptyLinesAtTheStartOfBlocks: false
+MaxEmptyLinesToKeep: 1

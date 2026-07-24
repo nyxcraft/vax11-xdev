@@ -1,3 +1,12 @@
+/* clang-format off -- dense opcode dispatch table; keep it scannable. */
+/*
+ * apsim_exec.h -- part of apsim.c: one translation unit, #included in order
+ * (see apsim.c); NOT a standalone header.
+ *
+ * exec() -- the fetch / decode / execute loop, and the big per-opcode
+ * instruction dispatch switch (integer/branch/bit-field/string/EIS...).
+ * Kept dense: one line per opcode reads like the table it is.
+ */
 /*
  * apsim_exec.h -- the instruction execution core, #included into apsim.c.
  *

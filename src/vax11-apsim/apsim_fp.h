@@ -1,3 +1,12 @@
+/* clang-format off -- dense opcode dispatch table; keep it scannable. */
+/*
+ * apsim_fp.h -- part of apsim.c: one translation unit, #included in order
+ * (see apsim.c); NOT a standalone header.
+ *
+ * F/D/G/H floating-point dispatch, computed bit-exactly in software via
+ * the shared vaxfp.h (no host float/double is used anywhere in emulation,
+ * so results are identical on every host).  Kept dense: a decode table.
+ */
 /* ---- FP11 floating point ----------------------------------------------- *
  * VAX F/D formats: sign, 8-bit excess-128 exponent, hidden-1 fraction,
  * stored word-swapped.  The normalized fraction is in [0.5,1) -- the hidden
