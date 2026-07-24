@@ -24,12 +24,14 @@ pageptr(uint32_t va, int alloc)
 	uint32_t i1 = va >> (PGBITS + L2BITS);
 	uint32_t i2 = (va >> PGBITS) & ((1u << L2BITS) - 1);
 	unsigned char **l2 = L1[i1];
+
 	if (!l2) {
 		if (!alloc)
 			return 0;
 		l2 = calloc(1u << L2BITS, sizeof *l2);
 		L1[i1] = l2;
 	}
+
 	if (!l2[i2]) {
 		if (!alloc)
 			return 0;
@@ -56,6 +58,7 @@ int
 shm_att_of(uint32_t va) /* attachment covering va, or -1 */
 {
 	int i;
+
 	for (i = 0; i < SHMATT_MAX; i++)
 		if (Shmatt[i].host && va - Shmatt[i].gva < Shmatt[i].npg * PGSZ)
 			return i;
@@ -72,6 +75,7 @@ set_page(uint32_t va, unsigned char *p)
 	uint32_t i1 = va >> (PGBITS + L2BITS);
 	uint32_t i2 = (va >> PGBITS) & ((1u << L2BITS) - 1);
 	unsigned char **l2 = L1[i1];
+
 	if (!l2) {
 		if (!p)
 			return;
@@ -89,12 +93,16 @@ mem_reset(void)
 {
 	uint32_t i, j;
 	int k;
+
 	for (i = 0; i < (1u << L1BITS); i++) {
 		unsigned char **l2 = L1[i];
+
 		if (!l2)
 			continue;
+
 		for (j = 0; j < (1u << L2BITS); j++) {
 			uint32_t va = (i << (PGBITS + L2BITS)) | (j << PGBITS);
+
 			if (l2[j] && shm_att_of(va) < 0)
 				free(l2[j]); /* skip foreign */
 		}
@@ -112,6 +120,7 @@ unsigned char
 rb(uint32_t va)
 {
 	unsigned char *p = pageptr(va, 0);
+
 	/* an unmapped page reads as zero: bss and fresh stack are
 	 * zero-filled memory in a real address space, and the guest never
 	 * sees a fault for touching them.  (Writes allocate on demand.) */
@@ -127,6 +136,7 @@ void
 wb(uint32_t va, unsigned char v)
 {
 	unsigned char *p = pageptr(va, 1);
+
 	if (g_watch && va >= g_watch && va < g_watch + 4)
 		fprintf(stderr, "[watch %08x <- %02x @pc=%08x  (was %02x)]\n", va, v, g_pc, p[va & PGMASK]);
 	p[va & PGMASK] = v;
@@ -165,6 +175,7 @@ void
 guest_read(uint32_t va, void *dst, size_t n)
 {
 	unsigned char *d = dst;
+
 	while (n--)
 		*d++ = rb(va++);
 }
@@ -173,6 +184,7 @@ void
 guest_write(uint32_t va, const void *src, size_t n)
 {
 	const unsigned char *s = src;
+
 	while (n--)
 		wb(va++, *s++);
 }
@@ -196,6 +208,7 @@ void
 trace_reopen(void)
 {
 	char *d = getenv("APSIM_TRACEDIR"), path[512];
+
 	if (!d || !(Trace || TraceSys))
 		return;
 	snprintf(path, sizeof path, "%s/trace.%d", d, (int)getpid());
@@ -221,6 +234,7 @@ void
 pcring_dump(void)
 {
 	int k, cnt = g_pcn, first = (g_pcn < PCRING_N) ? 0 : g_pcri;
+
 	if (cnt == 0)
 		return; /* nothing executed yet */
 	fprintf(stderr, "apsim: recent PCs (oldest..newest):");
@@ -291,6 +305,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 {
 	int nb = tybytes(type);
 	int spec, mode, reg;
+
 	o->isreg = 0;
 	o->reg = -1;
 	o->addr = 0;
@@ -302,6 +317,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 
 	if (access == ACCB) { /* branch displacement, no specifier byte */
 		int32_t d;
+
 		if (nb == 1)
 			d = (int8_t)rb(*pc), *pc += 1;
 		else
@@ -317,10 +333,12 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 		o->lit = 1;
 		o->val = spec;
 		o->val2 = 0;
+
 		if (type == TYPF || type == TYPD) {
 			/* 6-bit float short literal -> F/D bit pattern */
 			int frac = spec & 7, exp = (spec >> 3) & 7;
 			uint32_t f = ((uint32_t)(exp + 128) << 7) | ((uint32_t)frac << 4);
+
 			if (type == TYPF) {
 				o->val = f;
 			}
@@ -334,18 +352,22 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 		}
 		return;
 	}
+
 	if (mode == 4) { /* indexed: [Rx] then base specifier follows */
 		int ireg = reg;
 		struct opnd base;
+
 		decode_opnd(pc, access, type, &base); /* base operand */
 		/* index scales by operand size; only meaningful for memory bases */
 		base.addr += R[ireg] * nb;
 		*o = base;
+
 		if (!o->isreg) {
 			if (access == ACCR || access == ACCM) {
 				o->val = loadn(o->addr, nb);
 				if (nb >= 8)
 					o->val2 = r32(o->addr + 4);
+
 				if (nb >= 16) {
 					o->val3 = r32(o->addr + 8);
 					o->val4 = r32(o->addr + 12);
@@ -354,14 +376,17 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 		}
 		return;
 	}
+
 	switch (mode) {
 	case 5: /* Rn */
 		o->isreg = 1;
 		o->reg = reg;
+
 		if (access == ACCR || access == ACCM) {
 			o->val = R[reg];
 			if (nb >= 8)
 				o->val2 = R[(reg + 1) & 15];
+
 			if (nb >= 16) {
 				o->val3 = R[(reg + 2) & 15];
 				o->val4 = R[(reg + 3) & 15];
@@ -382,6 +407,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 			o->val = loadn(*pc, nb < 8 ? nb : 4);
 			if (nb >= 8)
 				o->val2 = r32(*pc + 4);
+
 			if (nb >= 16) {
 				o->val3 = r32(*pc + 8);
 				o->val4 = r32(*pc + 12);
@@ -427,6 +453,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 	default:
 		die("bad addressing mode %d (pc=0x%08x)", mode, R[PC]);
 	}
+
 	if (access == ACCR || access == ACCM) {
 		o->val = loadn(o->addr, nb < 8 ? nb : 4);
 		if (nb == 8)
@@ -439,6 +466,7 @@ void
 store_opnd(struct opnd *o, int type, uint32_t v)
 {
 	int nb = tybytes(type);
+
 	if (o->isreg) {
 		if (nb == 1)
 			R[o->reg] = (R[o->reg] & ~0xffu) | (v & 0xff);

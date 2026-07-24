@@ -246,11 +246,14 @@ void
 on_host_signal(int hs, siginfo_t *hi, void *uc)
 {
 	int g = sig_h2g(hs);
+
 	(void)uc;
 	if (!g)
 		return;
+
 	if (hi) {
 		struct gsiginfo *gi = &GSI[g];
+
 		gi->code = hi->si_code;
 		gi->pid = hi->si_pid;
 		gi->uid = hi->si_uid;
@@ -267,6 +270,7 @@ on_host_signal(int hs, siginfo_t *hi, void *uc)
 			if (hi->si_code == CLD_KILLED || hi->si_code == CLD_DUMPED ||
 			    hi->si_code == CLD_STOPPED || hi->si_code == CLD_CONTINUED) {
 				int gs = sig_h2g(hi->si_status);
+
 				if (gs)
 					gi->status = gs;
 			}
@@ -312,14 +316,17 @@ int
 wait_status_42(int st)
 {
 	int s;
+
 	if (WIFEXITED(st))
 		return (WEXITSTATUS(st) & 0xff) << 8;
+
 	if (WIFSIGNALED(st)) {
 		s = sig_h2g(WTERMSIG(st));
 		if (!s)
 			s = WTERMSIG(st);
 		return s & 0x7f;
 	}
+
 	if (WIFSTOPPED(st)) {
 		s = sig_h2g(WSTOPSIG(st));
 		if (!s)
@@ -373,6 +380,7 @@ install_signal_handlers(void)
 		sigaction(hs[i], &sa, 0);
 	{
 		struct sigaction wa;
+
 		memset(&wa, 0, sizeof wa); /* WAKESIG: no-op, no SA_RESTART */
 		wa.sa_handler = on_wake_signal;
 		sigemptyset(&wa.sa_mask);
@@ -393,6 +401,7 @@ void
 sync_sigign(int s)
 {
 	struct sigaction sa;
+
 	if (s != 18 && s != 21 && s != 22)
 		return; /* TSTP TTIN TTOU */
 	memset(&sa, 0, sizeof sa);
@@ -404,6 +413,7 @@ sync_sigign(int s)
 	 * tcsetpgrp (csh does) livelocks: the host keeps raising SIGTTOU on the
 	 * tty op -> EINTR -> ERESTART, and the guest can never deliver it
 	 * (blocked), so the ioctl re-issues forever. */
+
 	if (Gsig[s] == 1 || (Gsigmask & sigbit(s))) {
 		sa.sa_handler = SIG_IGN;
 		sa.sa_flags = 0;
@@ -451,6 +461,7 @@ sig_suspend(uint32_t newmask)
 	Susp_mask = Gsigmask;
 	Susp_pending = 1;
 	Gsigmask = newmask;
+
 	for (;;) {
 		if (sig_deliverable_here())
 			return; /* process- or thread-directed, unblocked */
@@ -485,6 +496,7 @@ deliver_native_nb(int s, uint32_t h)
 	uint32_t sp, ucp, sip;
 	int onstack = Gsig_onstack[s] && AltSp && !Gonstack;
 	int k;
+
 	Susp_pending = 0;
 	sp = onstack ? AltSp : R[SP];
 	sp -= NB_UC_SZ;
@@ -502,6 +514,7 @@ deliver_native_nb(int s, uint32_t h)
 	 * _child{pid,uid,status} / _fault{addr,trap} / _rt{pid,uid,value} */
 	w32(sip + 0, (uint32_t)s);
 	w32(sip + 4, (uint32_t)GSI[s].code);
+
 	if (s == 20) { /* SIGCHLD: _child{pid,uid,status,utime,stime} */
 		w32(sip + 12, (uint32_t)GSI[s].pid);
 		w32(sip + 16, (uint32_t)GSI[s].uid);
@@ -555,16 +568,20 @@ deliver_one(int s)
 {
 	uint32_t h = Gsig[s], arglist, scp, isp, ifp, iap, ipc, ips;
 	int k;
+
 	if (h == 1) {
 		susp_restore();
 		return;
 	} /* SIG_IGN */
+
 	if (h == 0) { /* SIG_DFL */
 		int a = sig_dfl_action(s);
+
 		if (a == 1) {
 			susp_restore();
 			return;
 		} /* ignore */
+
 		if (a == 2) {
 			kill(getpid(), SIGSTOP);
 			susp_restore();
@@ -573,6 +590,7 @@ deliver_one(int s)
 		fprintf(stderr, "apsim: terminated by guest signal %d (pc=0x%08x)\n", s, R[PC]);
 		exit(128 + s);
 	}
+
 	if (Knetbsd && NbTramp[s]) {
 		deliver_native_nb(s, h);
 		return;
@@ -595,13 +613,16 @@ deliver_one(int s)
 	 * temporary wait mask -- otherwise the wait mask leaks past the handler. */
 	SigSave[SigDepth].oldmask = Susp_pending ? Susp_mask : Gsigmask;
 	Susp_pending = 0;
+
 	if (Gsig_reliable[s]) { /* 4.2: block sig+sv_mask, build sigcontext */
 		int was_onstack = Gonstack;
+
 		Gsigmask |= Gsig_mask[s];
 		if (!(Gsig_flags[s] & 0x10))
 			Gsigmask |= sigbit(s); /* SA_NODEFER */
 		if (Gsig_flags[s] & 0x04)
 			Gsig[s] = 0; /* SA_RESETHAND */
+
 		if (Gsig_onstack[s] && AltSp && !Gonstack) {
 			R[SP] = AltSp;
 			Gonstack = 1;
@@ -690,6 +711,7 @@ int
 pt_is_internal(int fd)
 {
 	int i;
+
 	for (i = 0; i < PtFdN; i++)
 		if (PtFd[i] == fd)
 			return 1;
@@ -700,6 +722,7 @@ int
 pt_reserve(int fd)
 { /* move fd >=300 + CLOEXEC, register it */
 	int h = fcntl(fd, F_DUPFD_CLOEXEC, 300);
+
 	if (h >= 0) {
 		close(fd);
 		fd = h;
@@ -713,6 +736,7 @@ void
 pt_release(int fd)
 {
 	int i;
+
 	close(fd);
 	for (i = 0; i < PtFdN; i++)
 		if (PtFd[i] == fd) {
@@ -726,8 +750,10 @@ rdall(int fd, void *b, size_t n)
 {
 	char *p = b;
 	size_t g = 0;
+
 	while (g < n) {
 		ssize_t r = read(fd, p + g, n - g);
+
 		if (r < 0) {
 			if (errno == EINTR)
 				continue;
@@ -745,8 +771,10 @@ wrall(int fd, const void *b, size_t n)
 {
 	const char *p = b;
 	size_t g = 0;
+
 	while (g < n) {
 		ssize_t r = write(fd, p + g, n - g);
+
 		if (r < 0) {
 			if (errno == EINTR)
 				continue;
@@ -770,6 +798,7 @@ void
 pt_getregs(uint32_t *g)
 {
 	int i;
+
 	for (i = 0; i < 16; i++)
 		g[i] = R[i];
 	g[16] = pack_ps();
@@ -779,6 +808,7 @@ void
 pt_setregs(const uint32_t *g)
 {
 	int i;
+
 	for (i = 0; i < 16; i++)
 		R[i] = g[i];
 	unpack_ps(g[16]);
@@ -790,14 +820,18 @@ pt_connect_tracer(void)
 {
 	struct sockaddr_un sa;
 	socklen_t len;
+
 	if (PtToTracer >= 0)
 		return 0;
 	PtTracerPid = (int)getppid();
 	len = pt_addr(&sa, PtTracerPid);
+
 	for (;;) { /* stay stopped, retrying, until the tracer listens */
 		int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+
 		if (fd < 0)
 			return -1;
+
 		if (connect(fd, (struct sockaddr *)&sa, len) == 0) {
 			PtToTracer = pt_reserve(fd);
 			return 0;
@@ -805,6 +839,7 @@ pt_connect_tracer(void)
 		close(fd);
 		{
 			struct timespec t = {0, 20 * 1000 * 1000};
+
 			nanosleep(&t, 0);
 		}
 	}
@@ -815,6 +850,7 @@ trace_stop(int gsig)
 {
 	uint32_t regs[17];
 	int msg[4];
+
 	if (pt_connect_tracer() < 0) {
 		Traced = 0;
 		return;
@@ -823,6 +859,7 @@ trace_stop(int gsig)
 	msg[1] = (int)getpid();
 	msg[2] = gsig;
 	msg[3] = GSI[gsig].code;
+
 	if (wrall(PtToTracer, msg, sizeof msg) < 0) {
 		Traced = 0;
 		return;
@@ -831,9 +868,11 @@ trace_stop(int gsig)
 	if (PtTracerPid > 1)
 		kill(PtTracerPid, SIGCHLD); /* real ptrace SIGCHLDs the tracer on
 					     * every stop; gdb's async event loop waits on it */
+
 	for (;;) {
 		int req[3], op, rep[2];
 		uint32_t addr, data;
+
 		if (rdall(PtToTracer, req, sizeof req) < 0) {
 			Traced = 0;
 			return;
@@ -843,6 +882,7 @@ trace_stop(int gsig)
 		data = (uint32_t)req[2];
 		rep[0] = 0;
 		rep[1] = 0;
+
 		switch (op) {
 		case PT_READ_I:
 		case PT_READ_D:
@@ -855,12 +895,14 @@ trace_stop(int gsig)
 		case PT_CH_IOR: { /* bulk read: reply {err} then `data` bytes of our mem */
 			char *b;
 			uint32_t n = data;
+
 			if (n > 16 * 1024 * 1024) {
 				rep[0] = EINVAL;
 				break;
 			}
 			b = malloc(n ? n : 1);
 			guest_read(addr, b, n);
+
 			if (wrall(PtToTracer, rep, sizeof rep) < 0 || wrall(PtToTracer, b, n) < 0) {
 				free(b);
 				Traced = 0;
@@ -872,11 +914,13 @@ trace_stop(int gsig)
 		case PT_CH_IOW: { /* bulk write: read `data` bytes, store to our mem */
 			char *b;
 			uint32_t n = data;
+
 			if (n > 16 * 1024 * 1024) {
 				rep[0] = EINVAL;
 				break;
 			}
 			b = malloc(n ? n : 1);
+
 			if (rdall(PtToTracer, b, n) < 0) {
 				free(b);
 				Traced = 0;
@@ -888,6 +932,7 @@ trace_stop(int gsig)
 		}
 		case PT_GETREGS:
 			pt_getregs(regs);
+
 			if (wrall(PtToTracer, rep, sizeof rep) < 0 || wrall(PtToTracer, regs, sizeof regs) < 0) {
 				Traced = 0;
 				return;
@@ -905,6 +950,7 @@ trace_stop(int gsig)
 		case PT_CONTINUE:
 			if (addr && addr != 1)
 				R[PC] = addr;
+
 			if (data >= 1 && data < 32) {
 				Pending[data] = 1;
 				PtInjectSig = (int)data;
@@ -922,6 +968,7 @@ trace_stop(int gsig)
 			rep[0] = EINVAL;
 			break;
 		}
+
 		if (wrall(PtToTracer, rep, sizeof rep) < 0) {
 			Traced = 0;
 			return;
@@ -934,6 +981,7 @@ struct tracee *
 tracee_by_pid(int pid)
 {
 	int i;
+
 	for (i = 0; i < PT_TRACEES; i++)
 		if (Tracee[i].fd >= 0 && Tracee[i].pid == pid)
 			return &Tracee[i];
@@ -944,6 +992,7 @@ struct tracee *
 tracee_alloc(int pid, int fd)
 {
 	int i;
+
 	for (i = 0; i < PT_TRACEES; i++)
 		if (Tracee[i].fd < 0) {
 			Tracee[i].pid = pid;
@@ -959,6 +1008,7 @@ int
 pt_ntracees(void)
 {
 	int i, n = 0;
+
 	for (i = 0; i < PT_TRACEES; i++)
 		if (Tracee[i].fd >= 0)
 			n++;
@@ -969,6 +1019,7 @@ void
 pt_init_tracer_state(void)
 {
 	int i; /* also used to reset in a fork child */
+
 	for (i = 0; i < PT_TRACEES; i++) {
 		Tracee[i].fd = -1;
 		Tracee[i].pid = 0;
@@ -981,12 +1032,14 @@ pt_listener(void)
 	struct sockaddr_un sa;
 	socklen_t len;
 	int fd;
+
 	if (PtListen >= 0)
 		return PtListen;
 	fd = socket(AF_UNIX, SOCK_STREAM, 0);
 	if (fd < 0)
 		return -1;
 	len = pt_addr(&sa, (int)getpid());
+
 	if (bind(fd, (struct sockaddr *)&sa, len) < 0) {
 		close(fd);
 		return -1;
@@ -1002,13 +1055,16 @@ pt_accept_new(void)
 { /* accept connects; read each tracee's first STOP */
 	if (PtListen < 0)
 		return;
+
 	for (;;) {
 		int fd = accept(PtListen, 0, 0);
 		int msg[4];
 		struct tracee *t;
+
 		if (fd < 0)
 			break;
 		fd = pt_reserve(fd);
+
 		if (rdall(fd, msg, sizeof msg) == 0 && msg[0] == PT_MSG_STOP && (t = tracee_alloc(msg[1], fd))) {
 			t->stopped = 1;
 			t->stopsig = msg[2];
@@ -1023,15 +1079,18 @@ void
 pt_pump_stops(void)
 { /* read a queued STOP off any readable channel */
 	int i;
+
 	for (i = 0; i < PT_TRACEES; i++) {
 		struct tracee *t = &Tracee[i];
 		struct pollfd p;
 		int msg[4];
+
 		if (t->fd < 0 || t->stopped)
 			continue;
 		p.fd = t->fd;
 		p.events = POLLIN;
 		p.revents = 0;
+
 		if (poll(&p, 1, 0) > 0 && (p.revents & (POLLIN | POLLHUP))) {
 			if (rdall(t->fd, msg, sizeof msg) == 0 && msg[0] == PT_MSG_STOP) {
 				t->stopped = 1;
@@ -1050,6 +1109,7 @@ int
 pt_deliverable_pending(void)
 { /* a caught signal that would interrupt wait */
 	int s;
+
 	for (s = 1; s < 32; s++)
 		if (Pending[s] && !(Gsigmask & sigbit(s)) && Gsig[s] > 1 && s != 20)
 			return 1;
@@ -1063,16 +1123,20 @@ int
 pt_wait(int wpid, int *hst, int opts, int *rpid)
 {
 	pt_listener();
+
 	for (;;) {
 		int st;
 		pid_t r;
 		struct tracee *t;
 		int i;
+
 		pt_accept_new();
 		pt_pump_stops();
 		r = waitpid(wpid, &st, opts | WNOHANG | WUNTRACED); /* real exits/kills of any child */
+
 		if (r > 0) {
 			t = tracee_by_pid((int)r);
+
 			if (t && (WIFEXITED(st) || WIFSIGNALED(st))) {
 				pt_release(t->fd);
 				t->fd = -1;
@@ -1081,8 +1145,10 @@ pt_wait(int wpid, int *hst, int opts, int *rpid)
 			*rpid = (int)r;
 			return 1;
 		}
+
 		for (i = 0; i < PT_TRACEES; i++) { /* a queued trace-stop matching wpid */
 			t = &Tracee[i];
+
 			if (t->fd >= 0 && t->stopped && (wpid <= 0 || t->pid == wpid)) {
 				t->stopped = 0;
 				LDBG("pt_wait: report trace-stop pid=%d sig=%d\n", t->pid, t->stopsig);
@@ -1091,10 +1157,12 @@ pt_wait(int wpid, int *hst, int opts, int *rpid)
 				return 1;
 			}
 		}
+
 		if (r < 0 && pt_ntracees() == 0) {
 			*rpid = -1;
 			return -2;
 		} /* genuine ECHILD */
+
 		if (opts & WNOHANG) {
 			*rpid = 0;
 			*hst = 0;
@@ -1105,8 +1173,10 @@ pt_wait(int wpid, int *hst, int opts, int *rpid)
 		{
 			struct pollfd pfd[PT_TRACEES + 1];
 			int n = 0; /* block on channels + SIGCHLD;
+
 				    * drop the GIL so a sibling LWP (e.g. gdb's event thread)
 				    * runs while this one waits.  200 ms cap re-probes. */
+
 			if (PtListen >= 0) {
 				pfd[n].fd = PtListen;
 				pfd[n].events = POLLIN;
@@ -1135,6 +1205,7 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
 	int req[3], rep[2];
 	uint32_t regs[17];
 	int i;
+
 	if (!t || t->fd < 0)
 		return ESRCH;
 	req[0] = op;
@@ -1153,6 +1224,7 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
 		*prv = 0;
 		return 0;
 	}
+
 	if (op == 19) {
 		*prv = 0;
 		return 0;
@@ -1165,6 +1237,7 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
 		uint32_t k, cur = r32(addr);
 		for (k = 0; k < 64 && k + 4 <= data; k += 4)
 			w32(addr + k, 0);
+
 		if (cur == 0) {
 			w32(addr + 0, 1);
 			*prv = 1;
@@ -1184,44 +1257,53 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
 		*prv = (long)(int32_t)r32(addr);
 		return 0;
 	}
+
 	if (op == 18) { /* PT_GET_PROCESS_STATE -- {pe_report_event, pe_lwp}: none */
 		uint32_t k;
+
 		for (k = 0; k < 8 && k + 4 <= data; k += 4)
 			w32(addr + k, 0);
 		*prv = 0;
 		return 0;
 	}
+
 	if (op == 16 || op == 17) {
 		*prv = 0;
 		return 0;
 	} /* PT_SET/GET_EVENT_MASK -- accept/none */
+
 	if (op == 21 || op == 22 || op == 23) {
 		*prv = 0;
 		return 0;
 	} /* PT_RESUME/PT_SUSPEND/PT_STOP a
 	   * specific LWP -- single-LWP inferior: no-op.  gdb
 	   * issues PT_RESUME before every PT_CONTINUE. */
+
 	if (op == 35) {
 		t->stepping = 1;
 		*prv = 0;
 		return 0;
 	} /* PT_SETSTEP: single-step on next continue */
+
 	if (op == 36) {
 		t->stepping = 0;
 		*prv = 0;
 		return 0;
 	} /* PT_CLEARSTEP */
+
 	if (op == PT_CONTINUE || op == PT_STEP || op == PT_KILL || op == PT_DETACH) {
 		if (op == PT_CONTINUE && t->stepping)
 			req[0] = PT_STEP; /* PT_SETSTEP+PT_CONTINUE == step */
 		if (wrall(t->fd, req, sizeof req) < 0)
 			return ESRCH;
 		t->stopped = 0;
+
 		if (op == PT_KILL || op == PT_DETACH) { /* channel closes when it exits/detaches */
 		}
 		*prv = 0;
 		return 0;
 	}
+
 	if (op == PT_GETREGS) {
 		if (wrall(t->fd, req, sizeof req) < 0 || rdall(t->fd, rep, sizeof rep) < 0 || rdall(t->fd, regs, sizeof regs) < 0)
 			return ESRCH;
@@ -1230,6 +1312,7 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
 		*prv = 0;
 		return rep[0];
 	}
+
 	if (op == PT_SETREGS) {
 		for (i = 0; i < 17; i++)
 			regs[i] = r32(addr + 4 * i);
@@ -1238,19 +1321,24 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
 		*prv = 0;
 		return rep[0];
 	}
+
 	if (op == PT_IO) { /* struct ptrace_io_desc: op@0 offs@4 addr@8 len@12 (VAX) */
 		uint32_t piod = addr, sop = r32(piod), offs = r32(piod + 4), buf = r32(piod + 8), len = r32(piod + 12);
 		int wr = (sop == 2 || sop == 4);
+
 		char *b; /* PIOD_WRITE_D=2, PIOD_WRITE_I=4 */
 		if (len > 16 * 1024 * 1024)
 			return EINVAL;
 		b = malloc(len ? len : 1);
+
 		if (wr) {
 			int cq[3];
+
 			guest_read(buf, b, len);
 			cq[0] = PT_CH_IOW;
 			cq[1] = (int)offs;
 			cq[2] = (int)len;
+
 			if (wrall(t->fd, cq, sizeof cq) < 0 || wrall(t->fd, b, len) < 0 || rdall(t->fd, rep, sizeof rep) < 0) {
 				free(b);
 				return ESRCH;
@@ -1258,9 +1346,11 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
 		}
 		else {
 			int cq[3];
+
 			cq[0] = PT_CH_IOR;
 			cq[1] = (int)offs;
 			cq[2] = (int)len;
+
 			if (wrall(t->fd, cq, sizeof cq) < 0 || rdall(t->fd, rep, sizeof rep) < 0 || rdall(t->fd, b, len) < 0) {
 				free(b);
 				return ESRCH;
@@ -1272,12 +1362,14 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
 		*prv = 0;
 		return rep[0];
 	}
+
 	if (op == PT_READ_I || op == PT_READ_D) {
 		if (wrall(t->fd, req, sizeof req) < 0 || rdall(t->fd, rep, sizeof rep) < 0)
 			return ESRCH;
 		*prv = (long)(int32_t)rep[1];
 		return rep[0]; /* NetBSD returns the word */
 	}
+
 	if (op == PT_WRITE_I || op == PT_WRITE_D) {
 		if (wrall(t->fd, req, sizeof req) < 0 || rdall(t->fd, rep, sizeof rep) < 0)
 			return ESRCH;

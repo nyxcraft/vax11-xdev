@@ -35,6 +35,7 @@ main(int argc, char **argv)
 			break;
 		ai++;
 	}
+
 	if (ai >= argc) {
 		fprintf(stderr, "usage: apsim [-s] [-t] program [args...]\n");
 		return 1;
@@ -49,17 +50,20 @@ main(int argc, char **argv)
 	Root = getenv("APSIM_ROOT");
 	{
 		char *dv = getenv("APSIM_DBG");
+
 		Dbg = dv ? atoi(dv) : 0;
 		if (dv && !Dbg)
 			Dbg = 1;
 	}
 	{
 		char *w = getenv("APSIM_WATCH");
+
 		if (w)
 			g_watch = (uint32_t)strtoul(w, 0, 0);
 	}
 	{
 		char *u = getenv("APSIM_UID"), *g = getenv("APSIM_GID");
+
 		if (u)
 			Guid = atoi(u);
 		if (g)
@@ -92,6 +96,7 @@ main(int argc, char **argv)
 	}
 	{
 		char *df = getenv("APSIM_DIRFMT"); /* explicit directory format overrides the era */
+
 		if (df) {
 			DirfmtExplicit = 1;
 			Dir42 = (strstr(df, "4.2") || strstr(df, "4.3") || strchr(df, 'n'));
@@ -112,9 +117,11 @@ main(int argc, char **argv)
 
 	/* guest environment */
 	penv = getenv("APSIM_ENV");
+
 	if (penv) {
 		static char ebuf[1024];
 		char *p;
+
 		strncpy(ebuf, penv, sizeof ebuf - 1);
 		for (p = strtok(ebuf, "|"); p && ne < 7; p = strtok(0, "|"))
 			defenv[ne++] = p;
@@ -133,6 +140,7 @@ main(int argc, char **argv)
 	R[FP] = sp;
 	R[AP] = sp;
 	R[PC] = entry; /* load_image already applied the a.out entry-mask skip */
+
 	if (Knetbsd) {
 		R[9] = NB_ps_strings;
 		R[7] = 0;

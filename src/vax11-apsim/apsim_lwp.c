@@ -25,6 +25,7 @@ void
 gil_take(void)
 {
 	pthread_mutex_lock(&Gil_mtx);
+
 	while (Gil_held) {
 		Gil_want++;
 		pthread_cond_wait(&Gil_cond, &Gil_mtx);
@@ -49,12 +50,15 @@ void
 gil_yield(void)
 {
 	pthread_mutex_lock(&Gil_mtx);
+
 	if (Gil_want) { /* someone is waiting: hand off */
 		unsigned long g = Gil_gen;
+
 		Gil_held = 0;
 		pthread_cond_broadcast(&Gil_cond);
 		while (Gil_gen == g)
 			pthread_cond_wait(&Gil_cond, &Gil_mtx); /* they took it */
+
 		while (Gil_held) {
 			Gil_want++;
 			pthread_cond_wait(&Gil_cond, &Gil_mtx);
@@ -89,6 +93,7 @@ int
 blk_waitpid(pid_t pid, int *st, int opts)
 {
 	int r, se;
+
 	gil_block_enter();
 	r = (int)waitpid(pid, st, opts);
 	se = errno;
@@ -109,6 +114,7 @@ int64_t
 lwp_now_ms(void)
 {
 	struct timespec t;
+
 	clock_gettime(CLOCK_MONOTONIC, &t);
 	return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
@@ -117,6 +123,7 @@ struct glwp *
 lwp_by_lid(int lid)
 {
 	int i;
+
 	for (i = 0; i < NLWP; i++)
 		if (Lwp[i].state && Lwp[i].lid == lid)
 			return &Lwp[i];
@@ -164,8 +171,10 @@ int
 sig_deliverable_here(void)
 {
 	int s;
+
 	if (!SigRaised)
 		return 0;
+
 	for (s = 1; s < 32; s++) {
 		if (Gsigmask & sigbit(s))
 			continue;
@@ -184,16 +193,20 @@ int
 lwp_park_wait(void)
 {
 	int err = 0;
+
 	pthread_mutex_lock(&Gil_mtx);
 	Gil_held = 0;
 	pthread_cond_broadcast(&Gil_cond); /* release the GIL */
+
 	for (;;) {
 		struct timespec ts;
 		int64_t now, wake;
+
 		if (Cur->state != LWP_PARK) {
 			err = Cur->wake_err;
 			break;
 		} /* unparked / wait satisfied */
+
 		if (sig_deliverable_here()) {
 			Cur->state = LWP_RUN;
 			err = EINTR;
@@ -201,6 +214,7 @@ lwp_park_wait(void)
 		}
 		now = lwp_now_ms();
 		wake = now + 50;
+
 		if (Cur->deadline >= 0) {
 			if (Cur->deadline <= now) {
 				Cur->state = LWP_RUN;
@@ -214,6 +228,7 @@ lwp_park_wait(void)
 		ts.tv_nsec = (wake % 1000) * 1000000L;
 		pthread_cond_timedwait(&Cur->cond, &Gil_mtx, &ts);
 	}
+
 	while (Gil_held) {
 		Gil_want++;
 		pthread_cond_wait(&Gil_cond, &Gil_mtx);
@@ -232,6 +247,7 @@ void
 lwp_wake(struct glwp *t, int err)
 {
 	pthread_mutex_lock(&Gil_mtx);
+
 	if (t->state == LWP_PARK) {
 		t->state = LWP_RUN;
 		t->wake_err = err;
@@ -244,9 +260,12 @@ void
 lwp_wake_waiters(int dead_lid)
 { /* an LWP exited: wake _lwp_wait blockers */
 	int i;
+
 	pthread_mutex_lock(&Gil_mtx);
+
 	for (i = 0; i < NLWP; i++) {
 		struct glwp *l = &Lwp[i];
+
 		if (l->state == LWP_PARK && l->waitlid >= 0 && (l->waitlid == 0 || l->waitlid == dead_lid)) {
 			if (l->waitdep)
 				w32(l->waitdep, (uint32_t)dead_lid);
@@ -263,9 +282,11 @@ void
 lwp_unpark_lid(int lid)
 { /* wake a parked LWP, or leave a token */
 	struct glwp *t = lwp_by_lid(lid);
+
 	if (!t)
 		return;
 	pthread_mutex_lock(&Gil_mtx);
+
 	if (t->state == LWP_PARK && t->waitlid < 0) {
 		t->state = LWP_RUN;
 		t->wake_err = 0;
@@ -288,6 +309,7 @@ lwp_poke(struct glwp *t)
 	if (t == Cur)
 		return; /* self: delivered at our own next boundary */
 	pthread_mutex_lock(&Gil_mtx);
+
 	if (t->state == LWP_PARK) {
 		t->state = LWP_RUN;
 		t->wake_err = EINTR;
@@ -305,6 +327,7 @@ lwp_thread_main(void *arg)
 {
 	struct glwp *l = arg;
 	int i;
+
 	for (i = 0; i < 16; i++)
 		R[i] = l->start_R[i];
 	CC_N = l->start_cc[0];
@@ -331,11 +354,13 @@ lwp_fork_child_reset(void)
 {
 	int i;
 	struct glwp keep = *Cur;
+
 	pthread_mutex_init(&Gil_mtx, 0);
 	pthread_cond_init(&Gil_cond, 0);
 	Gil_held = 1;
 	Gil_want = 0;
 	Gil_gen = 0;
+
 	for (i = 0; i < NLWP; i++) {
 		Lwp[i].state = LWP_FREE;
 	}
@@ -363,9 +388,11 @@ int
 sigs_pending_any(void)
 {
 	int i, s;
+
 	for (s = 1; s < 32; s++)
 		if (Pending[s])
 			return 1;
+
 	for (i = 0; i < NLWP; i++) {
 		if (Lwp[i].state == LWP_FREE)
 			continue;
@@ -385,13 +412,16 @@ void
 deliver_signals(void)
 {
 	int s;
+
 	SigRaised = 0;
+
 	for (s = 1; s < 32; s++) { /* thread-directed, this LWP */
 		if (!Cur->tpending[s])
 			continue;
 		if (Gsigmask & sigbit(s))
 			continue; /* blocked here: leave pending for us */
 		Cur->tpending[s] = 0;
+
 		if (Traced && s != 9) {
 			if (PtInjectSig == s) {
 				PtInjectSig = 0;
@@ -406,12 +436,14 @@ deliver_signals(void)
 			SigRaised = 1;
 		return;
 	}
+
 	for (s = 1; s < 32; s++) { /* process-directed */
 		if (!Pending[s])
 			continue;
 		if (Gsigmask & sigbit(s))
 			continue; /* blocked: a sibling will take it */
 		Pending[s] = 0;
+
 		if (Traced && s != 9) {
 			if (PtInjectSig == s) {
 				PtInjectSig = 0;
@@ -438,11 +470,13 @@ void
 do_sigreturn(uint32_t scp)
 {
 	int k;
+
 	if (SigDepth <= 0)
 		die("signal return with no saved context (pc=0x%08x)", R[PC]);
 	SigDepth--;
 	for (k = 0; k < 12; k++)
 		R[k] = SigSave[SigDepth].r[k]; /* r0..r11 */
+
 	if (scp) {			       /* 4.2 reliable */
 		Gonstack = (int)r32(scp + 0);
 		Gsigmask = r32(scp + 4);
@@ -484,6 +518,7 @@ raise_fault(int s)
 		SigRaised = 1;
 		return 1;
 	}
+
 	if (s > 0 && s < 32 && Gsig[s] > 1 && !(Gsigmask & sigbit(s))) {
 		GSI[s].code = 1;     /* generic subcode: ILL_ILLOPC / TRAP_BRKPT /
 				      * FPE_INTDIV / BUS_ADRALN / SEGV_MAPERR are
@@ -512,6 +547,7 @@ reroot_links(char *b, size_t bsz)
 	char t[1024];
 	ssize_t n;
 	int hops;
+
 	if (!Root)
 		return;
 	if (!strncmp(b, "/dev/", 5))
@@ -519,6 +555,7 @@ reroot_links(char *b, size_t bsz)
 			 * /dev/stdin itself is an absolute
 			 * symlink (/proc/self/fd/0) that
 			 * must resolve on the host */
+
 	for (hops = 0; hops < 8; hops++) {
 		n = readlink(b, t, sizeof t - 1);
 		if (n <= 0 || t[0] != '/')
@@ -540,8 +577,10 @@ hostpath_nf(uint32_t gva)
 	char *b = bufs[bi = (bi + 1) & 3];
 	char g[1024];
 	int i = 0;
+
 	while (i < 1023) {
 		char c = rb(gva++);
+
 		g[i++] = c;
 		if (!c)
 			break;
@@ -563,6 +602,7 @@ char *
 hostpath(uint32_t gva)
 {
 	char *b = hostpath_nf(gva);
+
 	reroot_links(b, 2048);
 	return b;
 }
@@ -573,6 +613,7 @@ char *
 hostpath_s(const char *g)
 {
 	static char b[2048];
+
 	if (!strncmp(g, "/dev/", 5))
 		snprintf(b, 2048, "%s", g);
 	else if (Root && g[0] == '/') {
@@ -592,8 +633,10 @@ gstr(uint32_t gva)
 	static int gi;
 	char *b = bufs[gi ^= 1];
 	int i = 0;
+
 	while (i < 1023) {
 		char c = rb(gva++);
+
 		b[i++] = c;
 		if (!c)
 			break;

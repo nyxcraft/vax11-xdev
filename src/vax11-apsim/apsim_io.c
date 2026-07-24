@@ -26,6 +26,7 @@ struct dirsnap *
 dir_find(int fd)
 {
 	int i;
+
 	for (i = 0; i < 64; i++)
 		if (Dirs[i].buf && Dirs[i].fd == fd)
 			return &Dirs[i];
@@ -39,16 +40,20 @@ dir_build(const char *hp, long *plen)
 	struct dirent *de;
 	unsigned char *buf = 0;
 	long cap = 0, len = 0, blk = 0, last = -1;
+
 	if (!d)
 		return 0;
+
 	while ((de = readdir(d))) {
 		int nl = (int)strlen(de->d_name);
 		unsigned long ino = (unsigned long)de->d_ino;
+
 		if (!Dir42) { /* V7/4.1: fixed 16-byte record */
 			if (nl > 14)
 				continue; /* old FS: names <= 14 */
 			if ((uint16_t)ino == 0)
 				ino = 1; /* 0 would read as a free slot */
+
 			if (len + 16 > cap) {
 				cap = len + 16 * 64;
 				buf = realloc(buf, cap);
@@ -61,21 +66,26 @@ dir_build(const char *hp, long *plen)
 		}
 		else { /* 4.2: variable struct direct in 512-byte blocks */
 			int rl = 8 + ((nl + 1 + 3) & ~3);
+
 			if ((uint32_t)ino == 0)
 				ino = 1;
 			if (rl > DIRBLKSIZ)
 				continue;
+
 			if (len - blk + rl > DIRBLKSIZ) { /* close the current block */
 				if (last >= 0) {
 					long pad = blk + DIRBLKSIZ - last;
+
 					buf[last + 4] = pad;
 					buf[last + 5] = pad >> 8;
 				}
 				len = blk + DIRBLKSIZ;
 				blk = len;
 			}
+
 			if (len + rl > cap) {
 				long nc = len + rl + DIRBLKSIZ;
+
 				buf = realloc(buf, nc);
 				memset(buf + cap, 0, nc - cap);
 				cap = nc;
@@ -94,16 +104,20 @@ dir_build(const char *hp, long *plen)
 		}
 	}
 	closedir(d);
+
 	if (Dir42 && len > blk) { /* extend the last entry to the block boundary */
 		if (last >= 0) {
 			long pad = blk + DIRBLKSIZ - last;
+
 			buf[last + 4] = pad;
 			buf[last + 5] = pad >> 8;
 		}
 		len = blk + DIRBLKSIZ;
 	}
+
 	if (len == 0) {
 		long z = Dir42 ? DIRBLKSIZ : 16;
+
 		buf = realloc(buf, z);
 		memset(buf, 0, z);
 		len = z;
@@ -116,12 +130,14 @@ void
 dir_open(int fd, const char *hp)
 {
 	int i;
+
 	if (dir_find(fd))
 		return;
 	for (i = 0; i < 64; i++)
 		if (!Dirs[i].buf) {
 			long len;
 			unsigned char *b = dir_build(hp, &len);
+
 			if (!b)
 				return;
 			Dirs[i].fd = fd;
@@ -136,6 +152,7 @@ void
 dir_close(int fd)
 {
 	struct dirsnap *s = dir_find(fd);
+
 	if (s) {
 		free(s->buf);
 		s->buf = 0;
@@ -282,17 +299,22 @@ int
 sockaddr_g2h(uint32_t gaddr, struct sockaddr_storage *ss)
 {
 	int fam = Knetbsd ? rb(gaddr + 1) : r16(gaddr);
+
 	memset(ss, 0, sizeof *ss);
+
 	if (fam == AF_INET) { /* 16-byte sockaddr_in, fields verbatim */
 		struct sockaddr_in *si = (struct sockaddr_in *)ss;
+
 		si->sin_family = AF_INET;
 		guest_read(gaddr + 2, &si->sin_port, 2); /* network order */
 		guest_read(gaddr + 4, &si->sin_addr, 4); /* network order */
 		return sizeof *si;
 	}
+
 	if (fam == AF_UNIX) { /* path mapped under the guest root */
 		struct sockaddr_un *su = (struct sockaddr_un *)ss;
 		char *hp = hostpath(gaddr + 2);
+
 		su->sun_family = AF_UNIX;
 		strncpy(su->sun_path, hp, sizeof su->sun_path - 1);
 		return (int)(2 + strlen(su->sun_path) + 1);
@@ -306,16 +328,20 @@ void
 sockaddr_h2g(struct sockaddr *sa, uint32_t gaddr, uint32_t glenp)
 {
 	unsigned char b[16];
+
 	if (gaddr) {
 		memset(b, 0, sizeof b);
+
 		if (Knetbsd) {
 			b[0] = 16;
 			b[1] = sa->sa_family & 0xff;
 		} /* sa_len, sa_family */
 		else
 			b[0] = sa->sa_family & 0xff; /* u_short family, little-endian */
+
 		if (sa->sa_family == AF_INET) {
 			struct sockaddr_in *si = (struct sockaddr_in *)sa;
+
 			memcpy(b + 2, &si->sin_port, 2);
 			memcpy(b + 4, &si->sin_addr, 4);
 		}
@@ -332,6 +358,7 @@ sockopt_g2h(int lvl, int opt, int *hl, int *ho)
 {
 	if (lvl == 0xffff) { /* guest SOL_SOCKET */
 		*hl = SOL_SOCKET;
+
 		switch (opt) {
 		case 0x0001:
 			*ho = SO_DEBUG;
@@ -388,12 +415,15 @@ iov_gather(uint32_t iovp, uint32_t iovc, long *ptotal)
 	size_t total = 0, off = 0;
 	uint32_t i;
 	char *b;
+
 	if (iovc > 1024)
 		iovc = 1024; /* bound the vector count (IOV_MAX) */
+
 	for (i = 0; i < iovc; i++) {
 		int32_t l = (int32_t)r32(iovp + i * 8 + 4); /* checked, non-negative sum */
 		if (l <= 0)
 			continue;
+
 		if ((size_t)l > GIOMAX - total) {
 			total = GIOMAX;
 			break;
@@ -401,14 +431,17 @@ iov_gather(uint32_t iovp, uint32_t iovc, long *ptotal)
 		total += (size_t)l;
 	}
 	b = malloc(total ? total : 1);
+
 	if (!b) {
 		*ptotal = 0;
 		return 0;
 	}
+
 	for (i = 0; i < iovc && off < total; i++) {
 		uint32_t base = r32(iovp + i * 8);
 		int32_t l = (int32_t)r32(iovp + i * 8 + 4);
 		size_t c;
+
 		if (l <= 0)
 			continue;
 		c = (size_t)l;
@@ -427,9 +460,11 @@ iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long n)
 {
 	long off = 0;
 	uint32_t i;
+
 	for (i = 0; i < iovc && off < n; i++) {
 		uint32_t base = r32(iovp + i * 8), len = r32(iovp + i * 8 + 4);
 		long c = len;
+
 		if (c > n - off)
 			c = n - off;
 		guest_write(base, b + off, c);
@@ -459,6 +494,7 @@ guest_flags_of(int fd)
 {
 	struct termios t;
 	int fl = SG_ECHO | SG_CRMOD;
+
 	if (tcgetattr(fd, &t) != 0)
 		return -1; /* not a tty */
 	fl = 0;
@@ -475,13 +511,16 @@ void
 apply_guest_flags(int fd, int fl)
 {
 	struct termios t;
+
 	if (getenv("APSIM_TTYDBG")) {
 		char b[80];
+
 		sprintf(b, "[TIOCSETP fd=%d fl=0x%x raw=%d cbreak=%d echo=%d crmod=%d]\n", fd, fl, !!(fl & SG_RAW), !!(fl & SG_CBREAK), !!(fl & SG_ECHO), !!(fl & SG_CRMOD));
 		write(2, b, strlen(b));
 	}
 	if (tcgetattr(fd, &t) != 0)
 		return;
+
 	if (fl & SG_RAW) {
 		cfmakeraw(&t);
 	}
@@ -534,6 +573,7 @@ void
 termios_h2g(uint32_t g, const struct termios *t)
 {
 	uint32_t il = 0, ol = 0, ll = 0;
+
 	unsigned i;
 	if (t->c_iflag & BRKINT)
 		il |= NBT_BRKINT;
@@ -591,6 +631,7 @@ void
 termios_g2h(uint32_t g, struct termios *t)
 {
 	uint32_t il = r32(g + 0), ol = r32(g + 4), ll = r32(g + 12);
+
 	unsigned i;
 	t->c_iflag &= ~(BRKINT | ISTRIP | INLCR | IGNCR | ICRNL | IXON | IXOFF);
 	if (il & NBT_BRKINT)
@@ -642,6 +683,7 @@ int
 do_tty(int fd, uint32_t request, uint32_t argp)
 {
 	int fl;
+
 	switch (request & 0xffff) { /* match old-style code; ignore IOC_IN/OUT+size bits */
 	case B_TIOCGETP: {
 		fl = guest_flags_of(fd);
@@ -656,6 +698,7 @@ do_tty(int fd, uint32_t request, uint32_t argp)
 	}
 	case B_TIOCGPGRP: {
 		int pg = tcgetpgrp(fd);
+
 		if (pg < 0)
 			return errno;
 		w32(argp, (uint32_t)pg);
@@ -676,6 +719,7 @@ do_tty(int fd, uint32_t request, uint32_t argp)
 		return 0;
 	case B_TIOCGWINSZ: { /* 4.3+ curses reads the window size here */
 		struct winsize w;
+
 		if (guest_flags_of(fd) < 0)
 			return ENOTTY;
 		memset(&w, 0, sizeof w);   /* zero => guest falls back to termcap li#/co# */
@@ -688,6 +732,7 @@ do_tty(int fd, uint32_t request, uint32_t argp)
 	}
 	case 0x7413: { /* TIOCGETA (NetBSD termios) */
 		struct termios t;
+
 		if (tcgetattr(fd, &t) < 0)
 			return errno;
 		termios_h2g(argp, &t);
@@ -698,6 +743,7 @@ do_tty(int fd, uint32_t request, uint32_t argp)
 	case 0x7416: { /* TIOCSETA / TIOCSETAW / TIOCSETAF */
 		struct termios t;
 		int act;
+
 		if (tcgetattr(fd, &t) < 0)
 			return errno; /* keep host cflag/speed */
 		termios_g2h(argp, &t);
@@ -767,6 +813,7 @@ put_guest_stat_nb(uint32_t d, struct stat *st)
 {
 	uint64_t dev = st->st_dev, ino = st->st_ino, rdev = st->st_rdev;
 	int64_t sz = st->st_size, blk = st->st_blocks;
+
 	w32(d + 0, (uint32_t)dev);
 	w32(d + 4, (uint32_t)(dev >> 32)); /* st_dev  */
 	w32(d + 8, st->st_mode);	   /* st_mode */
@@ -822,6 +869,7 @@ put_guest_statvfs(uint32_t g, const char *hpath, int fd)
 {
 	struct statvfs sv;
 	uint32_t i;
+
 	if (fd >= 0 ? fstatvfs(fd, &sv) : statvfs(hpath ? hpath : "/", &sv))
 		return errno;
 	for (i = 0; i < NB_STATVFS_SZ; i += 4)
@@ -865,8 +913,10 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 	uint32_t p;
 	FILE *tf;
 	uint32_t entry, sp;
+
 	/* verify it exists and is a VAX a.out before destroying the old image */
 	tf = fopen(path, "rb");
+
 	if (!tf) {
 		free(path);
 		return errno;
@@ -875,6 +925,7 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 		unsigned char m[4];
 		uint32_t mag;
 		int is_elf;
+
 		if (fread(m, 1, 4, tf) != 4) {
 			fclose(tf);
 			free(path);
@@ -883,6 +934,7 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 		mag = m[0] | m[1] << 8 | m[2] << 16 | (uint32_t)m[3] << 24;
 		fclose(tf);
 		is_elf = (m[0] == 0x7f && m[1] == 'E' && m[2] == 'L' && m[3] == 'F');
+
 		if (!is_elf && mag != 0407 && mag != 0410 && mag != 0413) {
 			free(path);
 			return ENOEXEC;
@@ -891,12 +943,15 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 	/* copy argv strings to host memory (still reading the old image) */
 	for (p = argvva; argc < 255; p += 4) {
 		uint32_t s = r32(p);
+
 		if (!s)
 			break;
 		char b[1024];
 		int n = 0;
+
 		while (n < 1023) {
 			char c = rb(s + n);
+
 			b[n++] = c;
 			if (!c)
 				break;
@@ -905,14 +960,18 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 		argv[argc++] = strdup(b);
 	}
 	argv[argc] = 0;
+
 	for (p = envpva; envpva && envc < 255; p += 4) {
 		uint32_t s = r32(p);
+
 		if (!s)
 			break;
 		char b[1024];
 		int n = 0;
+
 		while (n < 1023) {
 			char c = rb(s + n);
+
 			b[n++] = c;
 			if (!c)
 				break;
@@ -923,6 +982,7 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 	envp[envc] = 0;
 	/* exec signal semantics: caught handlers reset to SIG_DFL (their addresses
 	 * belong to the old image); ignored stay ignored; the mask is preserved. */
+
 	for (i = 1; i < 32; i++) {
 		if (Gsig[i] > 1)
 			Gsig[i] = 0;
@@ -948,6 +1008,7 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 	R[FP] = sp;
 	R[AP] = sp;
 	R[PC] = entry;
+
 	if (Knetbsd) {
 		R[9] = NB_ps_strings;
 		R[7] = 0;
@@ -958,6 +1019,7 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 		free(argv[i]);
 	for (i = 0; i < envc; i++)
 		free(envp[i]);
+
 	if (Traced) {
 		Pending[5] = 1;
 		SigRaised = 1;
@@ -1110,6 +1172,7 @@ struct kq *
 kq_find(int fd)
 {
 	int i;
+
 	if (fd <= 0)
 		return 0; /* 0 marks a free slot, never a kqueue */
 	for (i = 0; i < KQ_MAX; i++)
@@ -1122,6 +1185,7 @@ int64_t
 now_ms(void)
 {
 	struct timespec ts;
+
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
@@ -1144,17 +1208,20 @@ hostproc_scan(struct hostproc *hp, int max)
 	DIR *d;
 	struct dirent *de;
 	int n = 0;
+
 	if (selflen < 0)
 		selflen = (int)readlink("/proc/self/exe", selfexe, sizeof selfexe - 1);
 	if (selflen <= 0)
 		return 0;
 	if (!(d = opendir("/proc")))
 		return 0;
+
 	while (n < max && (de = readdir(d))) {
 		FILE *f;
 		int l;
 		char *cp, *q;
 		struct hostproc *h = &hp[n];
+
 		if (de->d_name[0] < '0' || de->d_name[0] > '9')
 			continue;
 		snprintf(p, sizeof p, "/proc/%s/exe", de->d_name);
@@ -1166,6 +1233,7 @@ hostproc_scan(struct hostproc *hp, int max)
 			continue;
 		{
 			char line[512];
+
 			if (!fgets(line, sizeof line, f)) {
 				fclose(f);
 				continue;
@@ -1177,8 +1245,10 @@ hostproc_scan(struct hostproc *hp, int max)
 			h->pid = atoi(line);
 			q = strchr(line, '(');
 			h->comm[0] = 0;
+
 			if (q && cp > q) {
 				int cl = (int)(cp - q - 1);
+
 				if (cl > 31)
 					cl = 31;
 				memcpy(h->comm, q + 1, cl);
@@ -1201,6 +1271,7 @@ kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz)
 {
 	uint32_t i;
 	long hz = sysconf(_SC_CLK_TCK);
+
 	unsigned cpu;
 	static char zeros[KP2_SZ];
 	uint32_t n = elemsz < KP2_SZ ? elemsz : KP2_SZ;
@@ -1232,8 +1303,10 @@ kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz)
 	cpu = hz > 0 ? (unsigned)((h->utime + h->stime) / hz) : 0;
 	KP2W(228, cpu);
 	KP2W(232, 0); /* p_rtime = cpu seconds */
+
 	if (360 < elemsz) {
 		unsigned char st;
+
 		switch (h->st) { /* LSRUN..: R->onproc S/D/I->sleep T->stop Z->zomb */
 		case 'R':
 			st = 7;
@@ -1253,8 +1326,10 @@ kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz)
 	}
 	if (363 < elemsz)
 		wb(g + 363, 20); /* p_nice = NZERO (else ps flags '<') */
+
 	if (368 < elemsz) {
 		uint32_t cl = (uint32_t)strlen(h->comm);
+
 		if (cl > 23)
 			cl = 23;
 		guest_write(g + 368, h->comm, cl);
@@ -1263,10 +1338,12 @@ kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz)
 	KP2W(436, 16);
 	KP2W(440, 32);
 	KP2W(444, 8); /* vm pages (fiction) */
+
 	if (456 + 4 <= elemsz) {
 		long bt = (long)time(0); /* start = now - uptime + starttime */
 		FILE *uf = fopen("/proc/uptime", "r");
 		double up = 0;
+
 		if (uf) {
 			if (fscanf(uf, "%lf", &up) != 1)
 				up = 0;

@@ -9,6 +9,7 @@ do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount)
 {
 	uint16_t mask = r16(dest);
 	uint32_t sp = R[SP], i;
+
 	int spa = sp & 3; /* stack-alignment bytes, recorded in frame */
 	sp &= ~3u;
 	/* push saved registers r11..r0 per mask: r11 highest address, r0 the
@@ -45,6 +46,7 @@ do_ret(void)
 	uint16_t mask;
 	int spa, s;
 	uint32_t i;
+
 	sp += 4; /* skip condition-handler longword */
 	frameword = r32(sp);
 	sp += 4;
@@ -63,8 +65,10 @@ do_ret(void)
 			sp += 4;
 		}
 	sp += spa; /* undo calls' longword alignment */
+
 	if (s) {   /* calls: remove the arg count word + args */
 		uint32_t n = r32(sp) & 0xff;
+
 		sp += 4 + 4 * n;
 	}
 	R[SP] = sp;
@@ -108,6 +112,7 @@ int
 packed_digit(uint32_t addr, int len, int i /*0=MS*/)
 {
 	int nbytes = len / 2 + 1, d = len - 1 - i, ni = d + 1, bi = nbytes - 1 - ni / 2, b = rb(addr + bi);
+
 	return (ni & 1) ? (b >> 4) & 0xf : b & 0xf;
 }
 
@@ -115,6 +120,7 @@ int
 packed_sign_neg(uint32_t addr, int len)
 {
 	int s = rb(addr + len / 2) & 0xf;
+
 	return (s == 0x0b || s == 0x0d);
 }
 
@@ -125,6 +131,7 @@ packed_to_i64(uint32_t addr, int len)
 {
 	int64_t v = 0;
 	int k;
+
 	for (k = 0; k < len; k++)
 		v = v * 10 + packed_digit(addr, len, k);
 	return packed_sign_neg(addr, len) ? -v : v;
@@ -138,11 +145,14 @@ cvtlp(int64_t val, int len, uint32_t dst)
 {
 	int nbytes = len / 2 + 1, i, neg = val < 0;
 	uint64_t a = neg ? (uint64_t)(-val) : (uint64_t)val;
+
 	for (i = 0; i < nbytes; i++)
 		wb(dst + i, 0);
 	wb(dst + nbytes - 1, neg ? 0x0d : 0x0c); /* sign nibble */
+
 	for (i = 0; i < len; i++) {		 /* i=0 => least significant */
 		int ni = i + 1, bi = nbytes - 1 - ni / 2, dig = a % 10;
+
 		a /= 10;
 		unsigned char b = rb(dst + bi);
 		wb(dst + bi, (ni & 1) ? (b & 0x0f) | (dig << 4) : (b & 0xf0) | dig);
@@ -162,14 +172,17 @@ editpc(int len, uint32_t src, uint32_t patt, uint32_t dst)
 	unsigned char fill = 0x20, plus = 0x20, minus = '-', signch;
 	uint32_t dp = dst;
 	int b;
+
 	for (k = 0; k < len; k++)
 		if (packed_digit(src, len, k))
 			zero = 0;
 	signch = neg ? minus : plus;
+
 	for (;;) {
 		b = rb(patt++);
 		if (b == 0x00)
 			break; /* EO$END */
+
 		if (b == 0x01) {
 			if (!signif) {
 				wb(dp++, signch);
@@ -177,69 +190,89 @@ editpc(int len, uint32_t src, uint32_t patt, uint32_t dst)
 			}
 			continue;
 		} /* END_FLOAT */
+
 		if (b == 0x02) {
 			signif = 0;
 			continue;
 		} /* CLEAR_SIGNIF */
+
 		if (b == 0x03) {
 			signif = 1;
 			continue;
 		} /* SET_SIGNIF */
+
 		if (b == 0x04) {
 			wb(dp++, signch);
 			continue;
 		} /* STORE_SIGN */
+
 		if (b == 0x40) {
 			fill = rb(patt++);
 			continue;
 		} /* LOAD_FILL */
+
 		if (b == 0x41) {
 			signch = rb(patt++);
 			continue;
 		} /* LOAD_SIGN */
+
 		if (b == 0x42) {
 			int c = rb(patt++);
+
 			plus = c;
 			if (!neg)
 				signch = c;
 			continue;
 		} /* LOAD_PLUS */
+
 		if (b == 0x43) {
 			int c = rb(patt++);
+
 			minus = c;
 			if (neg)
 				signch = c;
 			continue;
 		} /* LOAD_MINUS */
+
 		if (b == 0x44) {
 			int c = rb(patt++);
+
 			wb(dp++, signif ? c : fill);
 			continue;
 		} /* INSERT */
+
 		if (b == 0x45) {
 			(void)rb(patt++);
 			continue;
 		} /* BLANK_ZERO (approx) */
+
 		if ((b & 0xf0) == 0x80) {
 			int n = b & 0xf;
+
 			while (n--)
 				wb(dp++, fill);
 			continue;
 		} /* FILL */
+
 		if ((b & 0xf0) == 0x90) {
 			int n = b & 0xf;
+
 			while (n-- && srci < len) { /* MOVE */
 				int dig = packed_digit(src, len, srci++);
+
 				if (dig)
 					signif = 1;
 				wb(dp++, signif ? '0' + dig : fill);
 			}
 			continue;
 		}
+
 		if ((b & 0xf0) == 0xa0) {
 			int n = b & 0xf;
+
 			while (n-- && srci < len) { /* FLOAT */
 				int dig = packed_digit(src, len, srci++);
+
 				if (dig && !signif) {
 					wb(dp++, signch);
 					signif = 1;
