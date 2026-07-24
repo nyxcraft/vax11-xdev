@@ -122,8 +122,9 @@ maskby(uint32_t v, int type)
 
 /* ---- packed decimal + editpc (4.1 printf %d/%e/%f go through these) ----- *
  * A packed decimal string of `len' digits occupies len/2+1 bytes: two
- * digits per byte, most-significant digit in the low nibble of the first
- * byte, and the sign in the low nibble of the last byte (0xC/0xA/0xE/0xF
+ * digits per byte, most-significant digit first (a leading zero pads the
+ * first byte's high nibble when `len' is even), and the sign in the low
+ * nibble of the last byte (0xC/0xA/0xE/0xF
  * positive, 0xB/0xD negative).
  */
 

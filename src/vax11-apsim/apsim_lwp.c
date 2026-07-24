@@ -1,5 +1,20 @@
 #include "apsim.h"
 
+/*
+ * apsim_lwp.c -- LWP scheduling: the threading model and the GIL.
+ *
+ * LWP (Light-Weight Process) is NetBSD's kernel-thread primitive -- one guest
+ * thread of execution.  apsim runs each guest LWP on its own real host pthread
+ * (spawned by _lwp_create), all sharing the single guest address space.
+ *
+ * GIL (Global Interpreter Lock), as in CPython: one lock the host threads take
+ * turns holding so that only one interprets guest code at any instant.  A
+ * thread drops it while parked or blocked in a host syscall, so a sibling can
+ * run.  This file holds the GIL primitives, the per-LWP park/unpark/wait
+ * scheduling, and LWP create/exit; the _lwp_* syscalls that drive them live in
+ * apsim_syscall.c.
+ */
+
 /* ---- the GIL (global interpreter lock) --------------------------------- *
  * One host thread runs each guest LWP, but exactly one thread interprets guest
  * code at any instant: the one holding the GIL.  A thread holds it while it
@@ -572,8 +587,8 @@ do_sigreturn(uint32_t scp)
 /* Route an emulated CPU fault/trap to a guest handler.  Returns 1 if a handler
  * is installed (and the signal is not blocked) -- the caller aborts the current
  * instruction and the main loop delivers the signal (SIGILL/SIGTRAP/SIGFPE).
- * Returns 0 otherwise, so the caller reports the fault and halts and genuine
- * emulation gaps (unimplemented opcodes) stay visible.
+ * Returns 0 otherwise, so the caller reports the fault and halts; that way
+ * genuine emulation gaps (unimplemented opcodes) stay visible.
  */
 
 int

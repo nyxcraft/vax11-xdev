@@ -318,8 +318,8 @@ on_host_signal(int hs, siginfo_t *hi, void *uc)
 				* must cross to guest numbering
 				*/
 			gi->status = hi->si_status;
-			gi->utime = (int32_t)hi->si_utime; /* child CPU times (real host */
-			gi->stime = (int32_t)hi->si_stime; /* data) forwarded to _child */
+			gi->utime = (int32_t)hi->si_utime; /* child CPU times (real host data) */
+			gi->stime = (int32_t)hi->si_stime; /* ...forwarded to the guest _child */
 
 			if (hi->si_code == CLD_KILLED || hi->si_code == CLD_DUMPED ||
 
@@ -1609,18 +1609,17 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
 	return EINVAL;
 }
 
-/* ======= LWP green threads (cooperative) ================================ *
- * A guest LWP is a saved execution context sharing the ONE guest page table
+/* ======= LWP scheduling (real host threads + the GIL) =================== *
+ * A guest LWP is a thread of guest execution sharing the ONE guest page table
  * with every other LWP -- threads share memory for free, the hard part in a
- * real kernel and trivial here.  apsim runs one LWP at a time and switches
- * BETWEEN instructions, where the only live state is R[]/CC/signal-delivery
- * (the per-instruction ops[] is rebuilt each time), so no host coroutine
- * stacks are needed -- a switch is a struct copy.  A blocking _lwp_park
- * DEFERS its return: it marks the LWP parked, the scheduler runs others, and
- * at wake the LWP's saved R[0]/carry are set so it resumes past the chmk.
- * Switch points are cooperative: park, exit, wait, and a preemption tick so a
- * CPU-bound LWP still yields.  Single-LWP processes never enter any of this
- * (the tick counter stays astronomically large).
+ * real kernel and trivial here.  Each LWP runs on its own real host pthread
+ * (see _lwp_create); a single global interpreter lock, the GIL (apsim_lwp.c),
+ * serializes them so only one interprets guest code at a time, and it is
+ * dropped around a blocking host syscall and at a periodic preemption tick so
+ * siblings get to run.  A blocking _lwp_park sleeps the calling host thread on
+ * the LWP's condvar until an unpark or timeout; on wake the LWP's R[0]/carry
+ * are set so it resumes past the chmk.  Single-LWP processes never contend the
+ * GIL (the preemption tick stays astronomically large).
  */
 
 _Thread_local uint32_t NB_lwp_private; /* _lwp_setprivate TCB pointer (TLS), per-LWP */

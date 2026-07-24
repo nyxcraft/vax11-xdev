@@ -3313,12 +3313,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = 0;
 			break;
 
-		/* ---- libpthread on a single LWP.  A process with one thread never has
-		* another LWP to wait for, so park/unpark are trivial: the fast-path
-		* park (no timeout) assumes a pending unpark and returns 0; a timed park
-		* (cond_timedwait) sleeps and returns ETIMEDOUT; unpark/unpark_all have
-		* nobody to wake and return success.  ___lwp_park60(clockid, flags,
-		* ts, unpark, hint, unparkhint): ts at arg2 = {sec64, nsec}.
+		/* ---- libpthread LWP park/unpark.  _lwp_park blocks the calling LWP
+		* until another LWP unparks it or the timeout elapses; an unpark that
+		* arrives first is kept as a token, so the next park returns at once.
+		* A park may itself unpark a target LWP in the same call (the `unpark'
+		* arg).  ___lwp_park60(clockid, flags, ts, unpark, hint, unparkhint):
+		* ts at arg2 = {sec64, nsec}.
 		*/
 
 		case 478:
@@ -3591,11 +3591,11 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = 0;
 			break;
 
-		case 309: { /* _lwp_create(ucontext, flags, &new_lwp) -- spawn a green LWP
-				* sharing the guest address space.  The start context's machine
-				* state (gregs at ucp+36: r0-r11, ap, fp, sp, pc, psl) becomes the
-				* new LWP's registers; _UC_TLSBASE means the TLS pointer sits at
-				* [sp] (pop it, as cpu_setmcontext does).
+		case 309: { /* _lwp_create(ucontext, flags, &new_lwp) -- spawn an LWP (a
+				* real host thread) sharing the guest address space.  The start
+				* context's machine state (gregs at ucp+36: r0-r11, ap, fp, sp,
+				* pc, psl) becomes the new LWP's registers; _UC_TLSBASE means the
+				* TLS pointer sits at [sp] (pop it, as cpu_setmcontext does).
 				*/
 			uint32_t ucp = sysarg(argbase, 0), flags = sysarg(argbase, 1), nlp = sysarg(argbase, 2), fl, psl;
 			struct glwp *l;
@@ -3799,8 +3799,9 @@ do_syscall(uint32_t code, uint32_t argbase)
 		}
 		/* ---- the *at family (NetBSD 10 coreutils reach for these; ln was the
 		* first to hit linkat).  dirfd passes through (AT_FDCWD is -100 on both
-		* sides); absolute paths still take the guest-root mapping, which host
-		* *at calls ignore the dirfd for, so both cases compose.  The AT_* flag
+		* sides); an absolute path still takes the guest-root mapping, and a
+		* host *at call ignores its dirfd for an absolute path, so both cases
+		* compose.  The AT_* flag
 		* bits differ: NetBSD EACCESS/NOFOLLOW/FOLLOW/REMOVEDIR =
 		* 0x100/0x200/0x400/0x800 vs Linux 0x200/0x100/0x400/0x200. ----
 		*/
@@ -3969,7 +3970,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
-		case 468: { /* openat(fd, path, flags, mode) -- same flag bits as open(5) */
+		case 468: { /* openat(fd, path, flags, mode) -- same flag bits as the open handler (case 5) above */
 			int fd = (int32_t)sysarg(argbase, 0), fl = sysarg(argbase, 2);
 
 			int hf = (fl & 3) == 0 ? O_RDONLY : (fl & 3) == 1 ? O_WRONLY

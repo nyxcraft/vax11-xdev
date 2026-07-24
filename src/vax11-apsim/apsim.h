@@ -1,6 +1,27 @@
 /*
  * apsim.h -- the shared interface for the apsim VAX simulator.
  *
+ * What apsim does: run unmodified VAX Unix binaries (4.xBSD through NetBSD 10)
+ * on a modern Linux host by interpreting VAX machine instructions and turning
+ * the guest's system calls into host system calls.  Terms that recur through
+ * the code:
+ *   guest / host  the guest is the emulated VAX program (32-bit); the host is
+ *                 this Linux process that runs it.
+ *   chmk          "change mode to kernel" -- the VAX syscall trap instruction.
+ *                 apsim catches each chmk and services it as a host syscall.
+ *   a.out         the classic Unix executable format the guest binaries use
+ *                 (ELF too, for NetBSD).
+ *   LWP           Light-Weight Process: a guest thread of execution (NetBSD's
+ *                 kernel-thread primitive).  Each guest LWP runs on its own
+ *                 real host pthread.
+ *   GIL           Global Interpreter Lock (as in CPython): one lock the host
+ *                 threads take turns holding, so only one interprets guest
+ *                 code at a time; dropped around blocking syscalls so a
+ *                 sibling can run.  See apsim_lwp.c.
+ *   softfloat     VAX F/D/G/H floating point done bit-exactly in software
+ *                 (vaxfp.h) -- no host float is used, so results match a real
+ *                 VAX on every host.
+ *
  * apsim is built from several separately-compiled translation units
  * (apsim_core.c -- the machine: memory, registers, decode, exec loop, FP,
  * vector; and apsim_signal/lwp/io/syscall/call/load.c -- the kernel-side
@@ -10,6 +31,7 @@
  * vaxfp.h) are NOT included here -- only apsim_core.c uses them, so Optab and
  * friends stay a single instance.
  */
+
 #ifndef APSIM_H
 #define APSIM_H
 
@@ -18,6 +40,7 @@
  * *at family, strdup, pread, the AT_, O_ and CLD_ constants ...).  Must precede
  * any system header; apsim.h is the first include in every translation unit.
  */
+
 #define _GNU_SOURCE
 
 #include <stdio.h>

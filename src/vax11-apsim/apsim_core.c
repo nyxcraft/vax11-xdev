@@ -54,7 +54,7 @@ void fault(uint32_t va, const char *what);
  * same id reads and writes the same physical bytes -- and a real host
  * fork() inherits the attachment SHARED, exactly as SVR2 fork does, while
  * ordinary (calloc'd) guest memory stays private.  The bookkeeping exists
- * so these foreign pointers are never free()d and exec detaches.
+ * so these foreign pointers are never free()d, and so exec detaches them.
  */
 
 #define SHMATT_MAX 16
@@ -802,9 +802,9 @@ exec(void)
 			break;
 		}
 
-		/* Privileged / system-context instructions.  In the user mode apsim
-		 * models these take a fault (reserved-to-privileged, or they need
-		 * PSL/PCB/SCB/MMU state a user-mode simulator does not maintain) and
+		/* Privileged / system-context instructions.  In user mode apsim
+		 * models these as taking a fault (reserved-to-privileged, or needing
+		 * PSL/PCB/SCB/MMU state a user-mode simulator does not maintain); they
 		 * never appear in a user program.  Recognized here only so the
 		 * diagnostic names the instruction rather than "unimplemented opcode".
 		 */
@@ -2513,7 +2513,7 @@ exec(void)
  * every host.)
  */
 /* ---- bit-exact (softfloat) helpers: unpack raw operand, store Vfp, set CC --
- * The host-double path above is 3 mantissa bits short of VAX D and does not
+ * The removed host-double path was 3 mantissa bits short of VAX D and did not
  * reproduce real-VAX results; these use vaxfp.h so add/sub/mul/div/cmp/mov/mneg
  * and F<->D/int converts are bit-for-bit correct (verified: apsim then rebuilds
  * the genuine libnm.a byte-for-byte).

@@ -459,7 +459,7 @@ iov_gather(uint32_t iovp, uint32_t iovc, long *ptotal)
 		iovc = 1024; /* bound the vector count (IOV_MAX) */
 
 	for (i = 0; i < iovc; i++) {
-		int32_t l = (int32_t)r32(iovp + i * 8 + 4); /* checked, non-negative sum */
+		int32_t l = (int32_t)r32(iovp + i * 8 + 4); /* signed: l<=0 skipped below, so total stays non-negative and GIOMAX-bounded */
 
 		if (l <= 0)
 			continue;
@@ -983,8 +983,8 @@ put_guest_stat_nb(uint32_t d, struct stat *st)
 }
 
 /* NetBSD struct statvfs, the modern layout the "...90" syscalls (483-486)
- * serve -- the 90 versions the *interface*; the pre-9.99 small struct lives at
- * the compat_90_* numbers.  VAX packing: flag@0 bsize@4 frsize@8 iosize@12
+ * serve; older binaries get the smaller pre-9.99 struct at the compat_90_*
+ * numbers.  VAX packing: flag@0 bsize@4 frsize@8 iosize@12
  * (u32); blocks/bfree/bavail/bresvd@16 and files/ffree/favail/fresvd@48 (u64);
  * r/w stats@80; fsidx@112 fsid@120 namemax@124 owner@128; f_spare = u64[4]
  * @132; fstypename@164[32] mntonname@196[1024] mntfromname@1220[1024]
