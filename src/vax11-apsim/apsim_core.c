@@ -1575,7 +1575,19 @@ exec(void)
 
 			store_opnd(&ops[2], TYPL, (uint32_t)r);
 			setNZ(r);
-			CC_V = 0;
+
+			/* V <- left-shift overflow: a left shift loses significant bits if
+			 * the value cannot be recovered by shifting back (a count >= the
+			 * width loses everything nonzero).  A right shift or zero count
+			 * never overflows.  ASHL always clears C.
+			 */
+			if (cnt <= 0)
+				CC_V = 0;
+			else if (cnt >= 32)
+				CC_V = (s != 0);
+			else
+				CC_V = (r >> cnt) != s;
+
 			CC_C = 0;
 			break;
 		}
@@ -1593,7 +1605,14 @@ exec(void)
 			store_opnd_q(&ops[2], (uint32_t)r, (uint32_t)(r >> 32));
 			CC_N = r < 0;
 			CC_Z = r == 0;
-			CC_V = 0;
+
+			if (cnt <= 0) /* V <- left-shift overflow (see ashl) */
+				CC_V = 0;
+			else if (cnt >= 64)
+				CC_V = (s != 0);
+			else
+				CC_V = (r >> cnt) != s;
+
 			CC_C = 0;
 			break;
 		}
