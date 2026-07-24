@@ -317,7 +317,9 @@ static Hfp hfp_from_long(int32_t v)
   return x; }
 static int hfp_cmp(Hfp a, Hfp b)
 { int za=(a.cls==VFP_ZERO), zb=(b.cls==VFP_ZERO); int c;
-  if(za&&zb) return 0; if(za) return b.sign?1:-1; if(zb) return a.sign?-1:1;
+  if(za&&zb) return 0;
+  if(za) return b.sign?1:-1;
+  if(zb) return a.sign?-1:1;
   if(a.sign!=b.sign) return a.sign?-1:1;
   if(a.exp!=b.exp) c=a.exp<b.exp?-1:1; else c=a.sig<b.sig?-1:(a.sig>b.sig?1:0);
   return a.sign?-c:c; }
@@ -339,7 +341,8 @@ static Hfp hfp_mul(Hfp a, Hfp b)
 static Hfp hfp_add(Hfp a, Hfp b)
 { Hfp r; int diff,M; __uint128_t A,B,S,bit; int e0;
   if(a.cls==VFP_ROP||b.cls==VFP_ROP){r.cls=VFP_ROP;r.sign=0;r.exp=0;r.sig=0;return r;}
-  if(a.cls==VFP_ZERO) return b; if(b.cls==VFP_ZERO) return a;
+  if(a.cls==VFP_ZERO) return b;
+  if(b.cls==VFP_ZERO) return a;
   if(a.exp<b.exp){ Hfp t=a;a=b;b=t; }
   diff=a.exp-b.exp;
   /* align a at bit126 (leave bit127 for add carry); anything shifted past bit0 is lost (below guard) */

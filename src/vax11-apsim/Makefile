@@ -11,11 +11,10 @@ include ../common/config.mk
 #   * -Werror only on implicit-function-declaration -- a genuine LP64 hazard
 #     (an undeclared pointer-returning function truncated to int).  Other
 #     warnings stay non-fatal so they can serve as a cleanup queue.
-#   * -Wno-misleading-indentation: the shared soft-float tables in
-#     common/vaxfp.h are deliberately dense; apsim's own code has none.
+# No -Wno-* suppressions: the build is warning-clean under this set.
 CFLAGS = $(OPT) -std=gnu17 -fwrapv -fno-strict-aliasing \
          -Wall -Wextra -Wformat=2 -Wstrict-prototypes -Wmissing-prototypes \
-         -Werror=implicit-function-declaration -Wno-misleading-indentation \
+         -Werror=implicit-function-declaration \
          -pthread -I. -I$(COMMON)
 TARGET = $(BIN)/vax11-apsim
 
