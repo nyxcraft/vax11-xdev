@@ -14,6 +14,7 @@ include ../common/config.mk
 # No -Wno-* suppressions: the build is warning-clean under this set.
 CFLAGS = $(OPT) -std=gnu17 -fwrapv -fno-strict-aliasing \
          -Wall -Wextra -Wformat=2 -Wstrict-prototypes -Wmissing-prototypes \
+         -Wshadow -Wcast-qual -Wpointer-arith \
          -Werror=implicit-function-declaration \
          -pthread -I. -I$(COMMON)
 TARGET = $(BIN)/vax11-apsim

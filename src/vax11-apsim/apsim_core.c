@@ -1959,28 +1959,28 @@ exec(void)
 			 * (that byte is NOT stored). Used by grep's fast character scan.
 			 */
 			uint32_t slen = ops[0].val & 0xffff, src = ops[1].addr, esc = ops[2].val & 0xff,
-				 tbl = ops[3].addr, dlen = ops[4].val & 0xffff, dst = ops[5].addr, i = 0, j = 0;
+				 tbl = ops[3].addr, dlen = ops[4].val & 0xffff, dst = ops[5].addr, ii = 0, jj = 0;
 			int escaped = 0;
 
-			while (i < slen && j < dlen) {
-				unsigned t = rb(tbl + rb(src + i));
+			while (ii < slen && jj < dlen) {
+				unsigned t = rb(tbl + rb(src + ii));
 
 				if (t == esc) {
 					escaped = 1;
 					break;
 				}
 
-				wb(dst + j, t);
-				i++;
-				j++;
+				wb(dst + jj, t);
+				ii++;
+				jj++;
 			}
 
-			R[0] = slen - i;
-			R[1] = src + i;
+			R[0] = slen - ii;
+			R[1] = src + ii;
 			R[2] = 0;
 			R[3] = tbl;
 			R[4] = 0;
-			R[5] = dst + j;
+			R[5] = dst + jj;
 			CC_N = 0;
 			CC_Z = (R[0] == 0);
 			CC_V = escaped;
@@ -2065,20 +2065,20 @@ exec(void)
 		}
 
 		case 0x39: { /* matchc  objlen.rw,obj.ab,srclen.rw,src.ab -- find substring */
-			uint32_t ol = ops[0].val & 0xffff, ob = ops[1].addr, sl = ops[2].val & 0xffff, sb = ops[3].addr, i, j;
+			uint32_t ol = ops[0].val & 0xffff, ob = ops[1].addr, sl = ops[2].val & 0xffff, sb = ops[3].addr, ii, jj;
 			int found = 0;
 
 			if (ol == 0) {
 				found = 1;
-				i = 0;
+				ii = 0;
 			} /* empty object matches at start */
 			else
 
-				for (i = 0; i + ol <= sl; i++) {
-					for (j = 0; j < ol && rb(sb + i + j) == rb(ob + j); j++)
+				for (ii = 0; ii + ol <= sl; ii++) {
+					for (jj = 0; jj < ol && rb(sb + ii + jj) == rb(ob + jj); jj++)
 						;
 
-					if (j == ol) {
+					if (jj == ol) {
 						found = 1;
 						break;
 					}
@@ -2092,8 +2092,8 @@ exec(void)
 			if (found) {
 				R[0] = 0;
 				R[1] = ob + ol;
-				R[2] = sl - (i + ol);
-				R[3] = sb + i + ol;
+				R[2] = sl - (ii + ol);
+				R[3] = sb + ii + ol;
 			}
 			else {
 				R[0] = ol;
@@ -2426,10 +2426,10 @@ exec(void)
 		}
 
 		case 0x0b: { /* crc  tbl.ab, inicrc.rl, strlen.rw, stream.ab */
-			uint32_t crc = ops[1].val, tbl = ops[0].addr, len = ops[2].val & 0xffff, s = ops[3].addr, i;
+			uint32_t crc = ops[1].val, tbl = ops[0].addr, len = ops[2].val & 0xffff, s = ops[3].addr, ii;
 
-			for (i = 0; i < len; i++) {
-				crc ^= rb(s + i);
+			for (ii = 0; ii < len; ii++) {
+				crc ^= rb(s + ii);
 				crc = (crc >> 4) ^ r32(tbl + ((crc & 0xf) << 2));
 				crc = (crc >> 4) ^ r32(tbl + ((crc & 0xf) << 2));
 			}

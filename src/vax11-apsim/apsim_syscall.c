@@ -3183,7 +3183,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		case 435:
 		case 501: { /* __kevent50/__kevent100(kq, chg, nchg, evl, nev, ts) */
-			struct kq *q;
+			struct kq *kqp;
 			uint32_t chg, nchg, evl, nev, tsp, i, nout = 0;
 			int64_t deadline = -1;
 
@@ -3192,9 +3192,9 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
-			q = kq_find((int)sysarg(argbase, 0));
+			kqp = kq_find((int)sysarg(argbase, 0));
 
-			if (!q) {
+			if (!kqp) {
 				e = EBADF;
 				break;
 			}
@@ -3218,15 +3218,15 @@ do_syscall(uint32_t code, uint32_t argbase)
 				int k, free_ = -1, found = -1;
 
 				for (k = 0; k < KQEV_MAX; k++) {
-					if (q->ev[k].live && q->ev[k].ident == id && q->ev[k].filter == fil)
+					if (kqp->ev[k].live && kqp->ev[k].ident == id && kqp->ev[k].filter == fil)
 						found = k;
-					else if (!q->ev[k].live && free_ < 0)
+					else if (!kqp->ev[k].live && free_ < 0)
 						free_ = k;
 				}
 
 				if (fl & 0x0002) {
 					if (found >= 0)
-						q->ev[found].live = 0;
+						kqp->ev[found].live = 0;
 
 					continue;
 				} /* EV_DELETE */
@@ -3239,28 +3239,28 @@ do_syscall(uint32_t code, uint32_t argbase)
 				if (k < 0)
 					continue;
 
-				q->ev[k].live = 1;
-				q->ev[k].ident = id;
-				q->ev[k].filter = fil;
-				q->ev[k].flags = fl;
-				q->ev[k].fflags = r32(c + 12);
-				q->ev[k].udata = r32(c + 24);
+				kqp->ev[k].live = 1;
+				kqp->ev[k].ident = id;
+				kqp->ev[k].filter = fil;
+				kqp->ev[k].flags = fl;
+				kqp->ev[k].fflags = r32(c + 12);
+				kqp->ev[k].udata = r32(c + 24);
 
 				if (fil == 3) {
 					struct stat st; /* VNODE: baseline */
 
 					if (fstat((int)id, &st) == 0) {
-						q->ev[k].vsize = st.st_size;
-						q->ev[k].vmtime = st.st_mtime;
-						q->ev[k].vnlink = st.st_nlink;
+						kqp->ev[k].vsize = st.st_size;
+						kqp->ev[k].vmtime = st.st_mtime;
+						kqp->ev[k].vnlink = st.st_nlink;
 					}
 				}
 
 				if (fil == 6) {
 					int64_t iv = (int64_t)(int32_t)r32(c + 16); /* TIMER: ms */
 
-					q->ev[k].tival_ms = iv > 0 ? iv : 1;
-					q->ev[k].tnext_ms = now_ms() + q->ev[k].tival_ms;
+					kqp->ev[k].tival_ms = iv > 0 ? iv : 1;
+					kqp->ev[k].tnext_ms = now_ms() + kqp->ev[k].tival_ms;
 				}
 			}
 
@@ -3268,7 +3268,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				int k;
 
 				for (k = 0; k < KQEV_MAX && nout < nev; k++) {
-					struct kqev *v = &q->ev[k];
+					struct kqev *v = &kqp->ev[k];
 					uint32_t trig = 0;
 					int64_t data = 0;
 
@@ -4295,15 +4295,15 @@ do_syscall(uint32_t code, uint32_t argbase)
 				uint16_t hrl;
 				unsigned char typ;
 				char *nm;
-				uint32_t nl, rl, z;
+				uint32_t nlen, rl, z;
 
 				memcpy(&ino, hb + off, 8);
 				memcpy(&doff, hb + off + 8, 8);
 				memcpy(&hrl, hb + off + 16, 2);
 				typ = hb[off + 18];
 				nm = hb + off + 19;
-				nl = strlen(nm);
-				rl = (13u + nl + 1 + 7u) & ~7u;
+				nlen = strlen(nm);
+				rl = (13u + nlen + 1 + 7u) & ~7u;
 
 				if (out + rl > cnt) { /* push unconsumed entries back to the kernel */
 					lseek(fd, resume >= 0 ? (off_t)resume : before, SEEK_SET);
@@ -4317,11 +4317,11 @@ do_syscall(uint32_t code, uint32_t argbase)
 				w32(gbuf + out + 0, (uint32_t)ino);
 				w32(gbuf + out + 4, (uint32_t)(ino >> 32));
 				w16(gbuf + out + 8, (uint16_t)rl);
-				w16(gbuf + out + 10, (uint16_t)nl);
+				w16(gbuf + out + 10, (uint16_t)nlen);
 				wb(gbuf + out + 12, typ);
-				guest_write(gbuf + out + 13, nm, nl + 1);
+				guest_write(gbuf + out + 13, nm, nlen + 1);
 
-				for (z = out + 13 + nl + 1; z < out + rl; z++)
+				for (z = out + 13 + nlen + 1; z < out + rl; z++)
 					wb(gbuf + z, 0);
 
 				out += rl;
@@ -5106,9 +5106,9 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			if (Root && strncmp(hc, Root, strlen(Root)) == 0) { /* present the guest view */
-				char *p = hc + strlen(Root);
+				char *rp = hc + strlen(Root);
 
-				memmove(hc, *p ? p : "/", strlen(*p ? p : "/") + 1);
+				memmove(hc, *rp ? rp : "/", strlen(*rp ? rp : "/") + 1);
 			}
 
 			l = strlen(hc) + 1;
