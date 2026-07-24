@@ -68,7 +68,7 @@ current read cursor (a byte offset into `buf`), `len` the snapshot size.
   unconditionally from `close` (case 6) before the real `close(2)`.
 
 `dir_open` is invoked wherever a directory fd can be created: after `open`
-(case 5) and after NetBSD `openat` (near line 4108). Both `fstat` the freshly
+(case 5) and after NetBSD `openat`. Both `fstat` the freshly
 returned fd and call `dir_open` only when `S_ISDIR(st.st_mode)`.
 
 ### 1.3 The two on-disk formats

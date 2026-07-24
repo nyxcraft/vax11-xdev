@@ -509,24 +509,34 @@ host — see [01](01-guest-machine.md). This document is concerned with the
 ### 4.2 GIOMAX — the 16 MiB bound
 
 A guest length is untrusted and 32-bit: a bogus or hostile value could ask the
-host to `malloc` gigabytes or, worse, overflow a size computation. Every case
-that allocates a host buffer sized by a guest length first clamps it to
-`GIOMAX` (`apsim_io.c`):
+host to `malloc` gigabytes or, worse, overflow a size computation. `GIOMAX`
+is the ceiling on any single guest-driven host allocation:
 
 ```c
-/* Upper bound on any single guest-driven host allocation (read/write/iov/...).
- * A guest that asks for more gets a short transfer, which is always legal; the
- * point is that a bogus or extreme length can neither overflow a size nor make
- * the host allocate gigabytes.  16 MiB comfortably covers real guest I/O. */
-#define GIOMAX (16u * 1024 * 1024)
+#define GIOMAX (16u * 1024 * 1024)   /* 16 MiB; comfortably covers real guest I/O */
 ```
 
-The key insight in the comment is that clamping is *always legal*: a short
-`read`/`write` (fewer bytes than requested) is a normal, spec-compliant outcome,
-so silently truncating an extreme request never violates the ABI — it only
-bounds apsim's own allocation. The `iov_gather` accumulator applies the same
-bound across a whole `iovec` array (`total` saturates at `GIOMAX` and the loop
-breaks), and additionally caps the vector count at `IOV_MAX` (1024).
+Two enforcement patterns apply it, because "too big" means different things for
+streaming versus structured buffers:
+
+- **Streaming I/O — clamp to a short transfer.** For `read`/`write`/`recv*`/
+  `send*` and the `iov_gather` accumulator, an over-large length is silently
+  clamped to `GIOMAX`. A short `read`/`write` (fewer bytes than requested) is a
+  normal, spec-compliant outcome, so truncating an extreme request never violates
+  the ABI — it only bounds apsim's own allocation. `iov_gather` saturates its
+  `total` at `GIOMAX` and additionally caps the vector count at `IOV_MAX` (1024).
+
+- **Structured buffers — reject.** A `msgsnd` payload, a `semop`/`semctl` array,
+  a `poll` set, a `pread`/`pwrite` buffer, or a file-backed `mmap` copy-in cannot
+  be silently shortened without changing the operation's meaning, so these go
+  through the checked allocators `gbuf(n)` / `gbuf_n(count, size)` (`apsim_io.c`),
+  which **return `NULL`** for a size over `GIOMAX` or a `count*size` that would
+  overflow. The caller turns that into `EINVAL`/`ENOMEM` for the guest rather
+  than clamping. See the memory-safety discussion in [11](11-threat-model.md).
+
+So the invariant is uniform — no single guest-driven allocation exceeds `GIOMAX`
+— but the *response* to an over-large request is context-dependent: clamp where a
+short transfer is legal, reject where it is not.
 
 ### 4.3 The read/write worked example
 

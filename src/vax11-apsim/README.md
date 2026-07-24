@@ -6,8 +6,8 @@ user-mode personalities like `qemu-user`: VAX user-mode instructions are
 emulated, 4.1BSD `chmk` syscalls become host syscalls, and guest paths
 resolve inside a bundled root directory.
 
-Built as part of the [vax11-bsd41 cross-toolchain](../README) alongside
-`das`: like `das`, its operand decoder is driven by the assembler's own
+Built alongside `das` in the [vax11-unix-xdev toolchain](../../README.md)
+(provenance in [NOTES.md](../../NOTES.md)): like `das`, its operand decoder is driven by the assembler's own
 `as/instrs` operand-signature table rather than hand-transcribed, so every
 instruction's operand count / access class / data type is exactly what `as`
 itself uses.

@@ -85,14 +85,14 @@ The split is by subsystem, not by convenience:
 
 | unit | ~lines | responsibility | doc |
 |---|---:|---|---|
-| `apsim.c` | 160 | `main()`: option/env parsing, install signal handlers, load the image, build the initial stack, enter `exec()` | [07](07-process-loading.md) |
+| `apsim.c` | 170 | `main()`: option/env parsing, install signal handlers, load the image, build the initial stack, enter `exec()` | [07](07-process-loading.md) |
 | `apsim_core.c` | 3650 | the machine: guest memory (page table + accessors), the register file and condition codes, the fetch/decode/execute loop, all integer/CISC/control instruction implementations, and the scalar-FP and vector dispatch. Includes the ISA tables (`vaxisa.h`, `vaxfp.h`) — the only unit that does, so `Optab` is a single instance. | [01](01-guest-machine.md), [02](02-instruction-set.md), [03](03-floating-point-vector.md) |
 | `apsim_call.c` | 340 | the `calls`/`callg`/`ret` call-frame builder, integer condition-code helpers, packed-decimal primitives, and `editpc` | [02](02-instruction-set.md) |
-| `apsim_syscall.c` | 5130 | `do_syscall`: the `chmk` dispatcher and coordinator, one `case` per syscall number across all personalities, plus the ERESTART/restart policy and syscall tracing | [04](04-syscalls.md) |
-| `apsim_io.c` | 1575 | the kernel-side data translators: directory snapshotting, errno mapping, sockets, `termios`, `stat`/`statvfs`, `execve` argument gathering, System V IPC structure conversion, `/proc` scanning, kqueue | [08](08-io-filesystem.md) |
-| `apsim_signal.c` | 1650 | signal delivery (both ABIs), the host-signal catcher, `sigcontext`/`sigreturn`, per-LWP signal state, the NetBSD native signal trampolines, and the cooperative ptrace channel | [05](05-signals.md), [09](09-ptrace.md) |
+| `apsim_syscall.c` | 5200 | `do_syscall`: the `chmk` dispatcher and coordinator, one `case` per syscall number across all personalities, plus the ERESTART/restart policy and syscall tracing | [04](04-syscalls.md) |
+| `apsim_io.c` | 1630 | the kernel-side data translators: directory snapshotting, errno mapping, sockets, `termios`, `stat`/`statvfs`, `execve` argument gathering, System V IPC structure conversion, `/proc` scanning, kqueue | [08](08-io-filesystem.md) |
+| `apsim_signal.c` | 1900 | guest identity/root/brk globals, signal delivery (both ABIs), the host-signal catcher + self-pipe, `sigcontext`/`sigreturn`, per-LWP signal state, the NetBSD native signal trampolines, the ptrace channel, and the `_lwp` park/unpark primitives | [05](05-signals.md), [09](09-ptrace.md) |
 | `apsim_lwp.c` | 740 | the global interpreter lock (GIL) and the LWP scheduler: one host thread per guest LWP, park/unpark/wait, and LWP creation/exit | [06](06-lwp-gil-threads.md) |
-| `apsim_load.c` | 500 | `a.out` and ELF image loading, guest-stack construction (argv/envp/auxv/`ps_strings`), and the era/personality scan | [07](07-process-loading.md) |
+| `apsim_load.c` | 520 | `a.out` and ELF image loading, guest-stack construction (argv/envp/auxv/`ps_strings`), and the era/personality scan | [07](07-process-loading.md) |
 
 Shared header `apsim.h` carries the host `#include`s, the guest-machine macros
 (register indices, page geometry, type widths), the cross-module struct types

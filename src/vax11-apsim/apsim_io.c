@@ -1089,7 +1089,7 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 	if (!path)
 		return ENOMEM;
 
-	/* verify it exists and is a VAX a.out before destroying the old image */
+	/* verify it exists and is a VAX a.out or ELF before destroying the old image */
 	tf = fopen(path, "rb");
 
 	if (!tf) {

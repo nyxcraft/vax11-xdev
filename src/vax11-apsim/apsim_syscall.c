@@ -3562,7 +3562,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 		}
 
 		case 313:
-		case 314: /* _lwp_suspend / _lwp_continue -- accept (cooperative) */
+		case 314: /* _lwp_suspend / _lwp_continue -- accept as a no-op (not modelled) */
 			if (!Knetbsd) {
 				e = EINVAL;
 				break;
@@ -3722,7 +3722,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
-		case 346: /* _sched_setparam -- accept (single LWP, one priority) */
+		case 346: /* _sched_setparam -- accept as a no-op (scheduling is the host's) */
 			if (!Knetbsd) {
 				e = EINVAL;
 				break;
@@ -4726,7 +4726,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = Guid;
 			break;
 
-		case 181: /* setgid  -- accept (single-user sandbox) */
+		case 181: /* setgid  -- accept (guest identity model; see 11-threat-model) */
 		case 182: /* setegid -- accept */
 		case 183: /* seteuid -- accept */
 			if (!Knetbsd) {

@@ -345,7 +345,6 @@ char *hostpath(uint32_t gva);
 char *hostpath_nf(uint32_t gva);
 char *hostpath_s(const char *g);
 char *iov_gather(uint32_t iovp, uint32_t iovc, long int *ptotal);
-extern int main(int argc, char **argv);
 int blk_waitpid(pid_t pid, int *st, int opts);
 int do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva);
 int do_tty(int fd, uint32_t request, uint32_t argp);

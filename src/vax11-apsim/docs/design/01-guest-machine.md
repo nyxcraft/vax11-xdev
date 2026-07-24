@@ -618,7 +618,7 @@ to the softfloat unpackers must be mirrored here. F and D share one layout becau
 their first longword is identical (D just carries more fraction in the following
 longwords, all zero for a literal).
 
-### 5.7 Loading multi-longword values — and an asymmetry
+### 5.7 Loading multi-longword values
 
 Where the decoder loads a value, it uses `loadn` / `r32`:
 
@@ -641,21 +641,26 @@ How much gets loaded depends on which mode resolved the operand:
   width. (The recursive base decode also loaded a value at the *un-indexed*
   address; the reload at the indexed address overrides it.)
 - **General memory (modes 6,7,8≠PC,9,A–F):** the shared tail loads
-  `val = loadn(o->addr, nb<8?nb:4)` and — note — `val2` **only when `nb == 8`**:
+  `val = loadn(o->addr, nb<8?nb:4)`, then `val2` at `+4` for `nb >= 8` and
+  `val3`/`val4` at `+8`/`+12` for `nb == 16`:
 
   ```c
   if (access == ACCR || access == ACCM) {
       o->val = loadn(o->addr, nb < 8 ? nb : 4);
-      if (nb == 8) o->val2 = r32(o->addr + 4);
+      if (nb >= 8)  o->val2 = r32(o->addr + 4);   /* D/G/Q: second longword */
+      if (nb == 16) {                             /* H_floating / octaword */
+          o->val3 = r32(o->addr + 8);
+          o->val4 = r32(o->addr + 12);
+      }
   }
   ```
 
-  So a plain-memory operand of a 16-byte type (TYPH / octaword) gets only its
-  **first longword** loaded here; `val2`/`val3`/`val4` stay 0. The register,
-  immediate, and indexed paths load the full 16 bytes; the general-memory path
-  does not. If you add or fix an H-floating / octaword instruction that can take a
-  bare-memory read operand, this is the asymmetry to be aware of — see how the FP
-  core consumes `val..val4` (`hfp_op`, `vfp_op_g`) in
+  Full width, matching the register, immediate, and indexed paths. This tail was
+  once asymmetric — it loaded `val2` only for `nb == 8`, so a bare-memory
+  H-floating / octaword read operand was truncated to its low longword while the
+  other paths loaded all four. That is fixed (`apsim_core.c`; regression test
+  `tests/hmemop.s`); all four paths now load the full value. See how the FP core
+  consumes `val..val4` (`hfp_op`, `vfp_op_g`) in
   [03](03-floating-point-vector.md).
 
 ### 5.8 Indexed mode in detail (mode 4)

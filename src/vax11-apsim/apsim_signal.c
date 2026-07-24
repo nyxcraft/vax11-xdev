@@ -1,6 +1,16 @@
 #include "apsim.h"
 
-/* ---- syscalls (chmk) --------------------------------------------------- */
+/* apsim_signal.c -- despite the historical banner this file once carried, it
+ * owns four subsystems, banner-delimited below:
+ *   1. guest identity + address-space globals (Root, Brk, uid/gid mapping)
+ *   2. signal delivery -- both ABIs, the host-signal catcher + self-pipe,
+ *      sigcontext/sigreturn, and the NetBSD native signal trampolines
+ *   3. ptrace -- the opt-in cooperative debug channel (tracee and tracer sides)
+ *   4. LWP scheduling -- one real host thread per guest LWP behind the GIL
+ * The chmk syscall dispatcher itself lives in apsim_syscall.c, not here.
+ */
+
+/* ---- guest identity + address-space globals ---------------------------- */
 
 const char *Root;	/* guest root dir (APSIM_ROOT) */
 uint32_t Brk;		/* current guest program break */
@@ -80,7 +90,7 @@ static int SigPipe[2] = {-1, -1};   /* self-pipe: the async catcher writes each
 int Gptrace;			    /* APSIM_PTRACE: ptrace debug channel enabled */
 int Traced;			    /* this process is a tracee (parks on trace events) */
 int Nlwp;			    /* live LWP count (shared, under the GIL) */
-void exec(void);		    /* the interpreter loop (apsim_exec.h) */
+void exec(void);		    /* the interpreter loop (apsim_core.c) */
 void gil_block_enter(void);	    /* GIL drop/re-take around a blocking host call */
 void gil_block_leave(void);
 int sig_deliverable_here(void); /* a signal is pending+unblocked on this LWP */
@@ -1868,7 +1878,8 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
  * siblings get to run.  A blocking _lwp_park sleeps the calling host thread on
  * the LWP's condvar until an unpark or timeout; on wake the LWP's R[0]/carry
  * are set so it resumes past the chmk.  Single-LWP processes never contend the
- * GIL (the preemption tick stays astronomically large).
+ * GIL, so the periodic preemption yield is skipped entirely when Nlwp == 1
+ * (the PREEMPT_SLICE countdown still runs but the hand-off is a no-op).
  */
 
 _Thread_local uint32_t NB_lwp_private; /* _lwp_setprivate TCB pointer (TLS), per-LWP */

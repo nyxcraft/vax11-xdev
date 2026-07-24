@@ -11,7 +11,7 @@ instruction here are [01](01-guest-machine.md).
 The two source files are:
 
 - `apsim_core.c:exec` — the fetch/decode/execute loop. Its body is one giant
-  `switch (op)` (starting near line 835) with one `case` per opcode. Every
+  `switch (op)` with one `case` per opcode. Every
   instruction implementation in sections 1–6 and the packed-decimal ops of
   section 8 live there.
 - `apsim_call.c` — the call-frame builder (`do_call`/`do_ret`), the integer

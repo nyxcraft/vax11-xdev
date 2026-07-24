@@ -101,18 +101,22 @@ name from `getppid()` — the tracee's parent *is* its tracer, matching the real
 `PT_TRACE_ME` model — and connects:
 
 ```c
-for (;;) {                       /* stay stopped, retrying, until tracer listens */
+for (tries = 0; tries < PT_CONNECT_TRIES; tries++) {   /* bounded, ~10 s */
     fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (connect(fd, ...) == 0) { PtToTracer = pt_reserve(fd); return 0; }
+    if (connect(fd, ...) == 0) { PtToTracer = pt_reserve(fd); ...send HELLO...; return 0; }
     close(fd);
+    if (getppid() != PtTracerPid) return -1;           /* tracer died -> give up */
     nanosleep(20 ms);
 }
+return -1;                                             /* tracer never listened */
 ```
 
 The retry loop is deliberate: after `PT_TRACE_ME` the child may reach its first
 trace event (its planted `bpt`, or the exec-stop) *before* the parent has called
-`wait` and created its listener. Spinning here is the tracee "staying stopped"
-until the tracer is ready. (This same loop is the lifecycle caveat of §5.)
+`wait` and created its listener. Retrying here is the tracee "staying stopped"
+until the tracer is ready — but bounded, and abandoned the moment the tracer
+dies, so it can never spin forever (the lifecycle caveat below). On connect it
+sends the authentication preamble (see *Authenticating a connection*).
 
 ### Authenticating a connection
 
@@ -549,24 +553,25 @@ child's ptrace state — closes every reserved channel fd, clears `PtFdN`,
 nobody's tracer yet (there is no automatic `TRACEFORK`) and must not inherit a
 stale table or channel.
 
-### Lifecycle caveat: a tracee can spin forever
+### Lifecycle caveat: a tracee waiting for a tracer that never listens
 
-`pt_connect_tracer` retries `connect` indefinitely (20 ms sleeps) until the
-tracer's listener appears. This is correct while the tracer is merely slow to
-reach its first `wait`. But if the tracer **dies** before ever listening — or
-never actually acts as a tracer — a tracee that hits a trace event connects into
-the void forever. The `syscall_refactor.md` notes flag this explicitly:
+`pt_connect_tracer` retries `connect` (20 ms sleeps) until the tracer's listener
+appears — correct while the tracer is merely slow to reach its first `wait`. The
+retry is **bounded** so a tracer that dies before ever listening (or never acts
+as a tracer) cannot hang the tracee forever: it gives up after `PT_CONNECT_TRIES`
+(≈10 s), and short-circuits as soon as it notices the tracer is gone — when
+`getppid()` no longer returns the pid captured at `PT_TRACE_ME`, i.e. the tracee
+was reparented on the tracer's death. On give-up it returns -1 and `trace_stop`
+resumes the tracee untraced.
 
-> The current ptrace test can hang if a tracee retries forever after its tracer
-> dies. Fix that lifecycle issue before using the full suite as an unattended
-> refactor gate.
+Once the channel *is* established, the failure mode is likewise benign — any
+`rdall`/`wrall` error in `trace_stop` clears `Traced` and resumes the tracee
+untraced, so a tracer that dies mid-session releases its tracees.
 
-Once the channel *is* established, the failure mode is benign — any `rdall`/
-`wrall` error in `trace_stop` clears `Traced` and resumes the tracee untraced, so
-a tracer that dies mid-session releases its tracees. The unbounded wait is only
-in the pre-connection window; a future fix would bound the connect retries (give
-up and resume untraced, or notice `getppid()` has become 1) so the acceptance
-suite can run unattended.
+The fix is defensive-only (a retry bound plus tracer-death detection); it has no
+dedicated probe, because the multi-process orphan-lifecycle race it guards
+against could not be made deterministic in the `.s` harness. `tests/ptrace.s`
+exercises the normal connect path.
 
 ---
 
