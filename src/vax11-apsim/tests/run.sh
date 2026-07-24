@@ -65,7 +65,8 @@ fi
 for t in "lwp:create+exit+wait (shared memory across LWPs)" \
          "lwppark:park/unpark ping-pong (5 rounds)" \
          "lwppipe:blocking read yields to the LWP that fills the pipe" \
-         "lwpstress:park/unpark rendezvous, 200000 rounds (no lost wakeup)"; do
+         "lwpstress:park/unpark rendezvous, 200000 rounds (no lost wakeup)" \
+         "lwpkill:_lwp_kill routes to the target LWP, gated by ITS mask"; do
 	nm=${t%%:*}; desc=${t#*:}
 	"$AS" -o "$here/$nm.out" "$here/$nm.s"
 	printf '%-8s ' "$nm"
@@ -73,5 +74,14 @@ for t in "lwp:create+exit+wait (shared memory across LWPs)" \
 		echo "ok    $desc"
 	else echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1; fi
 done
+
+# WAKESIG: _lwp_kill must interrupt a target blocked in a host read (rc 137 =
+# killed by SIGKILL, promptly).  A timeout (124) would mean the read never woke.
+"$AS" -o "$here/lwpwake.out" "$here/lwpwake.s"
+printf '%-8s ' lwpwake
+rc=0; APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/lwpwake.out" >/dev/null 2>&1 || rc=$?
+if [ "$rc" = 137 ]; then
+	echo "ok    _lwp_kill(SIGKILL) interrupts a target blocked in a host read"
+else echo "FAIL  (rc=$rc; 124=timeout means the blocked read was not interrupted)"; fail=1; fi
 
 [ $fail -eq 0 ] && echo "ALL PASS" || { echo "SOME FAILED"; exit 1; }

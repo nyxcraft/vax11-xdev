@@ -418,6 +418,7 @@ static int Nlwp;			/* live LWP count (shared, under the GIL) */
 static void exec(void);			/* the interpreter loop (apsim_exec.h) */
 static void gil_block_enter(void);	/* GIL drop/re-take around a blocking host call */
 static void gil_block_leave(void);
+static int sig_deliverable_here(void);	/* a signal is pending+unblocked on this LWP */
 static int LwpDbg;			/* APSIM_LWPDBG: trace LWP/fork/ptrace lifecycle */
 #define LDBG(...) do{ if(LwpDbg){ fprintf(stderr,"[lwp pid=%d] ",(int)getpid()); fprintf(stderr,__VA_ARGS__);} }while(0)
 static __thread int TraceStep;		/* single-step armed: trap after one instruction */
@@ -527,6 +528,13 @@ static int wait_status_42(int st)
 	return 0;
 }
 
+/* A host signal used purely to interrupt (EINTR) a target LWP's thread when it
+ * is blocked in a host syscall, so a thread-directed guest signal (_lwp_kill /
+ * pthread_kill) reaches it promptly instead of only when the syscall returns on
+ * its own.  The handler does nothing; the interruption is the whole point. */
+#define WAKESIG (SIGRTMIN+2)
+static void on_wake_signal(int hs){ (void)hs; }
+
 /* Catch the async terminal/kill/timer signals we forward to the guest.
  * Deliberately NOT the CPU-fault signals (SEGV/BUS/ILL/FPE/TRAP): catching
  * those would mask genuine apsim emulation bugs -- a guest fault handler is
@@ -555,6 +563,8 @@ static void install_signal_handlers(void)
 					 * SA_SIGINFO: the host's siginfo (child pid and
 					 * status, sender pid) feeds the guest's. */
 	for(i=0;i<sizeof hs/sizeof hs[0];i++) sigaction(hs[i], &sa, 0);
+	{ struct sigaction wa; memset(&wa,0,sizeof wa);	/* WAKESIG: no-op, no SA_RESTART */
+	  wa.sa_handler=on_wake_signal; sigemptyset(&wa.sa_mask); sigaction(WAKESIG,&wa,0); }
 }
 
 /* Keep the HOST disposition of the tty job-control signals in step with a
@@ -600,10 +610,9 @@ static void susp_restore(void){ if(Susp_pending){ Gsigmask=Susp_mask; Susp_pendi
  * a just-stopped job arrived before the guest reached its wait). */
 static void sig_suspend(uint32_t newmask)
 {
-	int s;
 	Susp_mask = Gsigmask; Susp_pending = 1; Gsigmask = newmask;
 	for(;;){
-		for(s=1;s<32;s++) if(Pending[s] && !(Gsigmask & sigbit(s))) return;
+		if(sig_deliverable_here()) return;	/* process- or thread-directed, unblocked */
 		gil_block_enter(); pause(); gil_block_leave();	/* a caught host signal sets
 					 * Pending and returns us here; drop the GIL so siblings run */
 	}
@@ -1046,6 +1055,7 @@ struct glwp {
 	int detached;
 	int waitlid; uint32_t waitdep;	/* _lwp_wait: target lid (0=any, -1=plain park), &departed */
 	int wake_err;			/* park/wait result handed to the sleeping thread */
+	volatile sig_atomic_t tpending[32];	/* thread-directed pending signals (_lwp_kill) */
 	pthread_t th;			/* the host thread running this LWP */
 	pthread_cond_t cond;		/* signaled to wake this LWP (unpark / wait done) */
 	uint32_t start_R[16]; int start_cc[4];
@@ -1139,7 +1149,10 @@ static struct glwp *lwp_alloc(void){ int i;	/* called under the GIL */
  * A parked LWP that sees one wakes with EINTR so the exec loop can deliver it. */
 static int sig_deliverable_here(void){ int s;
 	if(!SigRaised) return 0;
-	for(s=1;s<32;s++) if(Pending[s] && !(Gsigmask & sigbit(s))) return 1;
+	for(s=1;s<32;s++){
+		if(Gsigmask & sigbit(s)) continue;
+		if(Pending[s] || Cur->tpending[s]) return 1;	/* process- or thread-directed */
+	}
 	return 0;
 }
 /* Block Cur until it is unparked, its timed deadline passes, or a signal is
@@ -1193,6 +1206,20 @@ static void lwp_unpark_lid(int lid){		/* wake a parked LWP, or leave a token */
 	else t->unpark=1;
 	pthread_mutex_unlock(&Gil_mtx);
 }
+/* Rouse a target LWP so it notices a thread-directed signal we just set in its
+ * tpending[].  Called holding the GIL, so the target is not running guest code:
+ * it is parked (condvar-wake it with EINTR), blocked in a host syscall
+ * (WAKESIG interrupts it), or waiting for the GIL (it will deliver when it next
+ * runs).  Its lwp_park_wait re-checks sig_deliverable_here, so a target that
+ * parks right after this still sees the pending signal -- no lost wakeup. */
+static void lwp_poke(struct glwp *t)
+{
+	if(t==Cur) return;			/* self: delivered at our own next boundary */
+	pthread_mutex_lock(&Gil_mtx);
+	if(t->state==LWP_PARK){ t->state=LWP_RUN; t->wake_err=EINTR; pthread_cond_signal(&t->cond); }
+	pthread_mutex_unlock(&Gil_mtx);
+	pthread_kill(t->th, WAKESIG);		/* interrupt a host syscall if it is in one */
+}
 /* Entry point for a freshly _lwp_create'd host thread: load the start context
  * into this thread's TLS, take the GIL, and interpret.  Never returns (the
  * guest's _lwp_exit ends the thread via pthread_exit). */
@@ -1226,28 +1253,47 @@ static void lwp_fork_child_reset(void){
 	Cur=&Lwp[0]; Nlwp=1; LidNext=2;
 }
 
-/* Deliver at most one pending, unblocked signal between instructions. */
+/* Any signal pending anywhere -- process-directed (Pending[]) or thread-directed
+ * to some live LWP (its tpending[]).  Keeps the SigRaised gate hot so a signal
+ * left pending here (blocked, or destined for another LWP) still gets delivered:
+ * two signals arriving together (a subshell's SIGCHLD racing a kill) used to
+ * orphan the second.  Called under the GIL, so reading Lwp[] is safe. */
+static int sigs_pending_any(void)
+{
+	int i, s;
+	for(s=1;s<32;s++) if(Pending[s]) return 1;
+	for(i=0;i<NLWP;i++){ if(Lwp[i].state==LWP_FREE) continue;
+		for(s=1;s<32;s++) if(Lwp[i].tpending[s]) return 1; }
+	return 0;
+}
+/* Deliver at most one pending, unblocked signal between instructions.  Thread-
+ * directed signals (_lwp_kill / pthread_kill to THIS LWP) take priority over
+ * process-directed ones, and each LWP only delivers signals its own mask leaves
+ * unblocked -- so a process-directed signal blocked here is picked up by a
+ * sibling that leaves it unblocked (POSIX per-thread masks). */
 static void deliver_signals(void)
 {
-	int s, k;
+	int s;
 	SigRaised = 0;
-	for(s=1;s<32;s++){
-		if(!Pending[s]) continue;
-		if(Gsigmask & sigbit(s)) continue;	/* blocked: leave pending */
-		Pending[s]=0;
-		if(Traced && s!=9){			/* traced: every signal but KILL becomes a
-						 * trace-stop, unless the tracer injected it */
-			if(PtInjectSig==s){ PtInjectSig=0; deliver_one(s); }
-			else trace_stop(s);
-		} else
-			deliver_one(s);			/* control now in the handler */
-		/* keep the gate hot while ANYTHING is still pending: two signals
-		 * arriving together (the subshell's SIGCHLD racing a kill) used
-		 * to orphan the second -- delivered only when some LATER signal
-		 * re-raised the flag, i.e. possibly never */
-		for(k=1;k<32;k++) if(Pending[k]){ SigRaised=1; break; }
+	for(s=1;s<32;s++){				/* thread-directed, this LWP */
+		if(!Cur->tpending[s]) continue;
+		if(Gsigmask & sigbit(s)) continue;	/* blocked here: leave pending for us */
+		Cur->tpending[s]=0;
+		if(Traced && s!=9){ if(PtInjectSig==s){ PtInjectSig=0; deliver_one(s); } else trace_stop(s); }
+		else deliver_one(s);
+		if(sigs_pending_any()) SigRaised=1;
 		return;
 	}
+	for(s=1;s<32;s++){				/* process-directed */
+		if(!Pending[s]) continue;
+		if(Gsigmask & sigbit(s)) continue;	/* blocked: a sibling will take it */
+		Pending[s]=0;
+		if(Traced && s!=9){ if(PtInjectSig==s){ PtInjectSig=0; deliver_one(s); } else trace_stop(s); }
+		else deliver_one(s);
+		if(sigs_pending_any()) SigRaised=1;
+		return;
+	}
+	if(sigs_pending_any()) SigRaised=1;		/* nothing deliverable here; keep the gate hot */
 }
 
 /* Restore the interrupted context on signal return (sentinel `ret`, or an
@@ -3144,10 +3190,18 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		Cur->waitlid=wlid; Cur->waitdep=dep;
 		{ int w=lwp_park_wait(); if(w) e=w; else rv=0; }  /* wake writes *departed */
 		break; }
-	case 318:	/* _lwp_kill(lwp, sig) -> raise(sig) on ourselves */
+	case 318: {	/* _lwp_kill(lwp, sig) -- deliver sig to a specific LWP */
+		int tl=(int)sysarg(argbase,0), gs=(int)sysarg(argbase,1);
+		struct glwp *t;
 		if(!Knetbsd){ e=EINVAL; break; }
-		{ int gs=(int)sysarg(argbase,1); if(gs>=1&&gs<32){ Pending[gs]=1; SigRaised=1; rv=0; } else e=EINVAL; }
-		break;
+		if(gs<0||gs>=32){ e=EINVAL; break; }
+		lwp_main_init();
+		t = (tl<=0) ? Cur : lwp_by_lid(tl);	/* <=0 targets the caller (lwpid 0/self) */
+		if(!t){ e=ESRCH; break; }
+		if(gs==0){ rv=0; break; }		/* sig 0: existence check only */
+		t->tpending[gs]=1; SigRaised=1;		/* thread-directed: delivered on t, its mask */
+		lwp_poke(t);				/* rouse t if parked or blocked in a syscall */
+		rv=0; break; }
 	case 323:	/* _lwp_setname -- accept */
 	case 319:	/* _lwp_detach -- accept */
 		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
@@ -3674,7 +3728,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		int never = (code==93 || code==417 || code==209 || code==29 || code==111
 			  || code==294 || code==435 || code==501);
 		for(s=1;s<32;s++){
-			if(!Pending[s] || (Gsigmask & sigbit(s))) continue;
+			if((!Pending[s] && !Cur->tpending[s]) || (Gsigmask & sigbit(s))) continue;
 			if(Gsig[s]>1){ handler=1; if(!(Gsig_flags[s]&2)) interrupts=1; }
 		}
 		if(!handler || !(never || interrupts)){

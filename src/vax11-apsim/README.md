@@ -605,12 +605,21 @@ now-working thread model, not the cooperative-scheduling wall that used to block
 it.  (The startup "OS ABI NetBSD not built in" warning -- the vax
 signal-frame/solib *osabi* tdep -- is cosmetic for the working flows.)
 
-A remaining refinement in the thread model proper: per-LWP signal *routing*.
-Blocked-signal masks are already per-LWP (`Gsigmask` is `__thread`), but a
-process-directed signal is delivered by whichever thread notices it rather than
-being steered, and `_lwp_kill` raises process-wide rather than targeting a
-specific LWP -- the harder, non-mechanical item, and not needed by anything in
-the suite today.
+**Per-LWP signal routing.**  Signals are per-thread as POSIX requires.  Masks
+were already per-LWP (`Gsigmask` is `__thread`); now dispatch is too.  Each glwp
+carries a thread-directed `tpending[]` set; `deliver_signals` delivers a thread-
+directed signal to *its* LWP first, then a process-directed one to any LWP whose
+mask leaves it unblocked (so a process signal blocked in the running thread is
+picked up by a sibling, not dropped).  `_lwp_kill(lwp, sig)` sets the target's
+`tpending` and *rouses* it (`lwp_poke`): a condvar wake if it is parked, or a
+host `pthread_kill(WAKESIG)` -- a no-op-handler signal whose only job is to
+`EINTR` a target blocked in a host syscall -- so the guest signal reaches it
+promptly instead of only when the syscall returns.  Two probes pin it down:
+`tests/lwpkill.s` (a `_lwp_kill` aimed at a thread that *blocks* the signal
+stays pending there and is **not** delivered by a sibling that leaves it
+unblocked -- it terminates the process under the old process-wide model, and is
+`ok` with routing) and `tests/lwpwake.s` (`_lwp_kill(SIGKILL)` interrupts a
+worker blocked in a `read`, killing the process in ~0.3 s rather than hanging).
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an
