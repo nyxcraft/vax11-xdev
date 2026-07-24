@@ -270,6 +270,8 @@ putins(op, ap, n)
 				     */
 				    && (feat_float_shortlit_all || (argtype != TYPD))
 				    && (feat_float_shortlit_all || (argtype != TYPF))
+				    && (feat_float_shortlit_all || (argtype != TYPG))
+				    && (feat_float_shortlit_all || (argtype != TYPH))
 				)
 						break;
 			}
@@ -303,7 +305,22 @@ putins(op, ap, n)
 					dotp->e_xvalue += ((argtype==TYPF)? 4 : 8);
 			    }
 				break;
-			case TYPQ: 
+			case TYPG:
+			case TYPH:
+				/*
+				 * G/H_floating: only the (type-independent) 6-bit
+				 * short literal is supported.  It adds no immediate
+				 * data bytes -- the specifier byte is already counted
+				 * above.  A non-short G/H immediate would need a
+				 * G/H-format conversion the lexer does not do, so it
+				 * is rejected rather than mis-emitted.
+				 */
+				if (!( ((xp->e_xtype&XTYPE)==XABS)
+				    && (!(xp->e_xtype&XFORW))
+				    && slitflt(xp) ))
+					yyerror("G/H_floating immediate must be a short-literal value");
+				break;
+			case TYPQ:
 				dotp->e_xvalue += 8;break;
 			case TYPL:
 				dotp->e_xvalue += 4;break;
@@ -423,22 +440,35 @@ PASS2:
 				    &&  (xp->e_yvalue == 0)
 				    /* see pass-1 note: pre-4.0 short-literals floats too */
 				    &&  (feat_float_shortlit_all || (argtype != TYPF))
-				    &&  (feat_float_shortlit_all || (argtype != TYPD)) ) {
+				    &&  (feat_float_shortlit_all || (argtype != TYPD))
+				    &&  (feat_float_shortlit_all || (argtype != TYPG))
+				    &&  (feat_float_shortlit_all || (argtype != TYPH)) ) {
 					ap->a_areg1 = xp->e_xvalue;
 					break;
 				}
 			}
 			ap->a_areg1 |= 0x8F;
 			reloc_how = argtype;
-			if (reloc_how == TYPD || reloc_how == TYPF){
+			if (reloc_how == TYPD || reloc_how == TYPF
+			    || reloc_how == TYPG || reloc_how == TYPH){
 				if (   ((xp->e_xtype&XTYPE)==XABS)
 				    && (!(xp->e_xtype&XFORW))
 				    && (slitflt(xp))
 				){
-					/* genuine short-literal float literal */
+					/* genuine short-literal float literal (the
+					 * 6-bit encoding is type-independent, so the
+					 * same byte serves F/D/G/H) */
 					record_slotflt(xp);
 					reloc_how = TYPNONE;
 					ap->a_areg1=extlitflt(xp);
+				}
+				else if (reloc_how == TYPG || reloc_how == TYPH){
+					/* G/H immediates need a G/H-format conversion the
+					 * lexer does not perform; only the short-literal
+					 * form is supported (see pass 1).  reloc_how set to
+					 * TYPNONE so no garbage immediate is emitted. */
+					yyerror("G/H_floating immediate must be a short-literal value");
+					reloc_how = TYPNONE;
 				}
 				else if (feat_fwdref_float_slot
 				    && (   (xp->e_xtype&XFORW)

@@ -464,7 +464,7 @@ readonly short type[] = {
 #define	BSESCAPE	04000		/* bnrtf */
 #define	STRESCAPE	010000		/* '"', '\\', '\n' */
 #define	OCTDIGIT	020000		/* '0' .. '7' */
-#define	FLOATFLAG	040000		/* 'd', 'D', 'f', 'F' */
+#define	FLOATFLAG	040000		/* 'd','D','f','F' and 'g','G','h','H' (G/H_floating) */
 						/*after leading 0*/
 
 readonly short charsets[] = {
@@ -484,8 +484,8 @@ readonly short charsets[] = {
 	ALPHA+HEXUDIGIT,ALPHA+HEXUDIGIT+SZSPECBEGIN,		     /*A..B*/
 	ALPHA+HEXUDIGIT,ALPHA+HEXUDIGIT+FLOATEXP+FLOATFLAG,	     /*C..D*/
 	ALPHA+HEXUDIGIT+FLOATEXP,ALPHA+HEXUDIGIT+FLOATFLAG,	     /*E..F*/
-	ALPHA,							     /*G*/
-	ALPHA,			ALPHA,	ALPHA, 	ALPHA,		     /*H..K*/
+	ALPHA+FLOATFLAG,					     /*G  (0g: G_floating literal)*/
+	ALPHA+FLOATFLAG,	ALPHA,	ALPHA, 	ALPHA,		     /*H..K  (0h: H_floating literal)*/
 	ALPHA+SZSPECBEGIN, 	ALPHA,	ALPHA,	ALPHA,		     /*L..O*/
 	ALPHA,			ALPHA,	ALPHA,	ALPHA,		     /*P..S*/
 	ALPHA,			ALPHA,	ALPHA,	ALPHA+SZSPECBEGIN,   /*T..W*/
@@ -495,8 +495,8 @@ readonly short charsets[] = {
 	ALPHA+HEXLDIGIT,ALPHA+HEXLDIGIT+BSESCAPE+SZSPECBEGIN,	      /*a..b*/
 	ALPHA+HEXLDIGIT,ALPHA+HEXLDIGIT+FLOATEXP+FLOATFLAG,	      /*c..d*/
 	ALPHA+HEXLDIGIT+FLOATEXP,ALPHA+HEXLDIGIT+BSESCAPE+FLOATFLAG,  /*e..f*/
-	ALPHA,							      /*g*/
-	ALPHA,			ALPHA,	ALPHA,		ALPHA,	      /*h..k*/
+	ALPHA+FLOATFLAG,					      /*g  (0g: G_floating literal)*/
+	ALPHA+FLOATFLAG,	ALPHA,	ALPHA,		ALPHA,	      /*h..k  (0h: H_floating literal)*/
 	ALPHA+SZSPECBEGIN,	ALPHA,	ALPHA+BSESCAPE,	ALPHA,	      /*l..o*/
 	ALPHA,			ALPHA,	ALPHA+BSESCAPE,	ALPHA,	      /*p..s*/
 	ALPHA+BSESCAPE,		ALPHA,	ALPHA,		ALPHA+SZSPECBEGIN,/*t..w*/

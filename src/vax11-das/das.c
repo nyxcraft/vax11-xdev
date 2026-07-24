@@ -446,16 +446,19 @@ static void fmtoperand(int access, int type, long *po, uint32_t *paddr, char *ou
 	OpLitValid=0; OpAddrValid=0; OpExtReloc=0; OpImmediate=0; OpIndexed=0; OpRegMode=0;
 	if((spec & 0xc0) == 0 && spec < 0x40){	/* short literal: byte itself is the value (0-63) */
 		OpLitValid=1; OpLitValue=spec; OpImmediate=1;
-		if(type==TYPF || type==TYPD){
+		if(type==TYPF || type==TYPD || type==TYPG || type==TYPH){
 			/* the classic 0f/0d float-literal syntax, exactly what the
 			 * original sources write (libnm sin.s: "$0d1.0e+0") -- our
 			 * as mis-assembled these until its LP64 union-aliasing bug
 			 * was fixed (slitflt/outrel, see as.h/assyms.c), which is
 			 * why this case used to be byte-spliced as unreproducible.
 			 * All 64 encodable values are N/16, so the .4f form is exact
-			 * and computed in integer arithmetic (no host float). */
+			 * and computed in integer arithmetic (no host float).  The
+			 * short-literal VALUE is type-independent, so G/H print with
+			 * the same digits and their own 0g/0h tag (as accepts them). */
 			{ long v=sfloat_x10000(spec);
-			  sprintf(out,"$0%c%ld.%04lde+0", type==TYPF?'f':'d', v/10000, v%10000); }
+			  int c = type==TYPF?'f' : type==TYPD?'d' : type==TYPG?'g' : 'h';
+			  sprintf(out,"$0%c%ld.%04lde+0", c, v/10000, v%10000); }
 		} else
 			sprintf(out,"$%d", spec);
 		return;

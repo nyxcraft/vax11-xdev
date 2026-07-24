@@ -93,6 +93,14 @@ if out=$(timeout 10 "$APSIM" "$here/fltlit.out" 2>&1) && [ "$out" = "ok" ]; then
 	echo "ok    F/D/G/H float short literals decode to the right bit pattern"
 else echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1; fi
 
+# G/H float short literals assembled via vax11-as's native $0g/$0h syntax
+# (exercises the as encode + apsim decode path end-to-end).
+"$AS" -o "$here/ghslit.out" "$here/ghslit.s"
+printf '%-8s ' ghslit
+if out=$(timeout 10 "$APSIM" "$here/ghslit.out" 2>&1) && [ "$out" = "ok" ]; then
+	echo "ok    as assembles \$0g/\$0h short literals; apsim runs them"
+else echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1; fi
+
 # WAKESIG: _lwp_kill must interrupt a target blocked in a host read (rc 137 =
 # killed by SIGKILL, promptly).  A timeout (124) would mean the read never woke.
 "$AS" -o "$here/lwpwake.out" "$here/lwpwake.s"
