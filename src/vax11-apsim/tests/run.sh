@@ -131,7 +131,7 @@ else echo "FAIL  (rc=$rc; 124=timeout means the blocked read was not interrupted
 # Each prints "ok"; on failure it exits with the failing test's id (r11), shown
 # here.  See tests/README.md for the convention and tests/opcov.sh for a report
 # of which ISA opcodes the suite exercises.
-for t in intalu intcvt fpfd fpgh cistr cidec cibit ctrl ashovf syscov regress; do
+for t in intalu intcvt fpfd fpgh cistr cidec cibit ctrl vec vecbic misc ashovf syscov regress; do
 	[ -f "$here/$t.s" ] || continue
 	"$AS" -o "$here/$t.out" "$here/$t.s"
 	out=$(APSIM_KERNEL=netbsd timeout 30 "$APSIM" "$here/$t.out" 2>&1); rc=$?

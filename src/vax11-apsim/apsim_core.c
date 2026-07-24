@@ -3320,7 +3320,14 @@ vec_dispatch(int op, struct opnd *ops)
 
 		uint64_t a = vs ? sc : Vreg[Va][i], b = Vreg[Vb][i], r;
 
-		if (dt == 0 && byte >= 0xc8) { /* longword logical/shift */
+		if (byte >= 0xc8) { /* longword logical/shift: bis/bic/xor/srl/sll.
+				     * These are always longword -- the (byte>>1)&3
+				     * "dt" is NOT a data type here (bit 2 selects
+				     * bis vs bic and srl vs sll), so it must not gate
+				     * this path.  It previously read as F for bic
+				     * (0xcc) and sll (0xe4), dropping them into the
+				     * float-divide branch below.
+				     */
 			uint32_t x = (uint32_t)a, y = (uint32_t)b, z;
 
 			switch (byte & 0xfe) {
