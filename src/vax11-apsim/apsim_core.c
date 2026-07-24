@@ -605,8 +605,17 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 	if (access == ACCR || access == ACCM) {
 		o->val = loadn(o->addr, nb < 8 ? nb : 4);
 
-		if (nb == 8)
+		if (nb >= 8) /* D/G/Q: second longword */
 			o->val2 = r32(o->addr + 4);
+
+		if (nb == 16) { /* H_floating / octaword: the upper two longwords too --
+				 * without these an H memory read operand was truncated
+				 * to its low longword (register/immediate/indexed paths
+				 * already load all four).
+				 */
+			o->val3 = r32(o->addr + 8);
+			o->val4 = r32(o->addr + 12);
+		}
 	}
 }
 
