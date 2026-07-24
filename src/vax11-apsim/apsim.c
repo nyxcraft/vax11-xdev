@@ -565,10 +565,20 @@ static void sync_sigign(int s)
 	if(s!=18 && s!=21 && s!=22) return;		/* TSTP TTIN TTOU */
 	memset(&sa,0,sizeof sa);
 	sigemptyset(&sa.sa_mask);
-	if(Gsig[s]==1){ sa.sa_handler=SIG_IGN; sa.sa_flags=0; }
+	/* Mirror the guest disposition to the host as SIG_IGN when the guest
+	 * IGNORES *or BLOCKS* the signal -- POSIX: a background process whose
+	 * SIGTTOU is ignored or blocked has tcsetpgrp/tcsetattr complete with no
+	 * signal.  Without honoring the BLOCK, a shell that blocks SIGTTOU around
+	 * tcsetpgrp (csh does) livelocks: the host keeps raising SIGTTOU on the
+	 * tty op -> EINTR -> ERESTART, and the guest can never deliver it
+	 * (blocked), so the ioctl re-issues forever. */
+	if(Gsig[s]==1 || (Gsigmask & sigbit(s))){ sa.sa_handler=SIG_IGN; sa.sa_flags=0; }
 	else { sa.sa_sigaction=on_host_signal; sa.sa_flags=SA_SIGINFO; }
 	sigaction(sig_g2h(s), &sa, 0);
 }
+/* Re-sync the tty stop signals after a mask change (sigprocmask/sigblock),
+ * since blocking one now flips its host disposition to SIG_IGN (see above). */
+static void sync_tty_sigs(void){ sync_sigign(18); sync_sigign(21); sync_sigign(22); }
 
 /* sigsuspend/sigpause state: while a guest waits with a temporary mask, the
  * ORIGINAL mask must be reinstated only after the woken signal's handler runs
@@ -2345,11 +2355,11 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			sync_sigign(sig); }
 		rv=0; break; }
 	case 109: {	/* sigblock(mask) -> old mask */
-		uint32_t old=Gsigmask; Gsigmask |= sysarg(argbase,0); rv=old; break; }
+		uint32_t old=Gsigmask; Gsigmask |= sysarg(argbase,0); rv=old; sync_tty_sigs(); break; }
 	case 110: {	/* sigsetmask(mask) -> old mask */
 		uint32_t old=Gsigmask; Gsigmask = sysarg(argbase,0); rv=old;
 		SigRaised=1;			/* unblocking may make a pending signal deliverable */
-		break; }
+		sync_tty_sigs(); break; }
 	case 103: case 139: {	/* sigreturn(scp): 103 in 4.3, 139 in 4.2 (libc trampoline) */
 		uint32_t scp=sysarg(argbase,0);
 		if(SigDepth<=0){ e=EINVAL; break; }
@@ -3359,6 +3369,8 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			else if(how==3) Gsigmask=m;		/* SIG_SETMASK */
 			else { e=EINVAL; break; }
 			Gsigmask &= ~(sigbit(9)|sigbit(17)); }	/* KILL/STOP unblockable */
+		sync_tty_sigs();		/* a (un)blocked tty stop signal flips host disposition */
+		SigRaised=1;
 		rv=0; break; }
 	case 294: {	/* __sigsuspend14(set) -- like sigpause with the new sigset */
 		uint32_t sp=sysarg(argbase,0);

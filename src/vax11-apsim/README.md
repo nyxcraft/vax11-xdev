@@ -646,16 +646,17 @@ One fidelity note: because a guest stop is realized as a host `SIGSTOP`
 guest signal can't cross the real-`fork` boundary in the wait status.  Programs
 that only test *that* a child stopped (the common case) are unaffected.
 
-The *genuine* `csh` binary now runs interactively through a pty
-(`rescue.sh`): the REPL prompt, command execution, variable expansion, and
-background job control (`sleep &`, `jobs` -> `[n] pid` / `Running`) all work.
-One csh-specific gap remains -- a foreground `^Z` does not suspend the job
-(while `ksh`'s does, and csh's *background* jobs are fine).  A trace shows
-csh, right after its `setpgid`, spinning on a tty `ioctl` that keeps coming
-back EINTR and ERESTART-re-issuing (20+ times) instead of completing -- a
-csh-specific `ioctl`/signal/ERESTART interaction, not the generic
-job-control primitives (the `jcpgrp`/`jcstop`/`jcshell` probes verify those,
-and `ksh`'s `^Z` works).  Socket options
+The *genuine* `csh` binary runs interactively through a pty (`rescue.sh`)
+with **full foreground job control**: the REPL prompt, variable expansion,
+`^Z` suspends the running job (`Suspended`), `jobs` lists it, and `fg`
+resumes it.  Getting `^Z` to work fixed a real livelock: csh *blocks*
+SIGTTOU around its `tcsetpgrp`, but `sync_sigign` only mirrored an *ignored*
+tty stop signal to the host, not a *blocked* one -- so the host kept raising
+SIGTTOU on the tty ioctl (EINTR -> ERESTART -> re-issue, millions of times)
+while the guest, having blocked it, could never deliver it.  Per POSIX a
+background process with SIGTTOU blocked *or* ignored has `tcsetpgrp` complete
+with no signal, so `sync_sigign` now mirrors the block too, and it re-runs
+after every `sigprocmask`/`sigblock`.  Socket options
 beyond `SOL_SOCKET`/TCP/IP are best-effort; `SO_ERROR` returns the host errno
 value.
 
