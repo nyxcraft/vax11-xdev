@@ -46,6 +46,7 @@
 #include <poll.h>		/* NetBSD personality: poll passthrough */
 #include <sys/syscall.h>	/* NetBSD personality: host getdents64 for __getdents30 */
 #include <sys/statvfs.h>	/* NetBSD personality: statvfs/getvfsstat */
+#include <pthread.h>		/* one host thread per guest LWP + the GIL */
 
 /* glibc no longer defines union semun; declare it for semctl(). */
 union semun_h { int val; struct semid_ds *buf; unsigned short *array; };
@@ -161,13 +162,16 @@ static void guest_read(uint32_t va, void *dst, size_t n)
 static void guest_write(uint32_t va, const void *src, size_t n)
 { const unsigned char *s=src; while(n--) wb(va++, *s++); }
 
-/* ---- CPU state --------------------------------------------------------- */
-static uint32_t R[16];			/* r0..r11, ap=12, fp=13, sp=14, pc=15 */
+/* ---- CPU state --------------------------------------------------------- *
+ * Per-LWP execution context is thread-local: one host thread runs each guest
+ * LWP (see the GIL section below), so R[]/CC and the signal-delivery state
+ * live in __thread storage instead of being swapped through a save area. */
+static __thread uint32_t R[16];		/* r0..r11, ap=12, fp=13, sp=14, pc=15 */
 #define AP 12
 #define FP 13
 #define SP 14
 #define PC 15
-static int CC_N, CC_Z, CC_V, CC_C;	/* condition codes */
+static __thread int CC_N, CC_Z, CC_V, CC_C;	/* condition codes */
 
 static int Trace, TraceSys, Dbg;
 /* APSIM_TRACEDIR: redirect the -s/-t trace to <dir>/trace.<pid> so a forked
@@ -395,16 +399,16 @@ static uint32_t Gsig_flags[32];		/* per-signal flags, NetBSD sa_flags encoding:
 					 * SA_RESTART=2 SA_RESETHAND=4 SA_NODEFER=0x10.
 					 * sigvec's SV_INTERRUPT (also bit 2, inverse
 					 * sense) is translated at the install site. */
-static uint32_t ChmkPC;			/* start address of the executing chmk: backing
+static __thread uint32_t ChmkPC;	/* start address of the executing chmk: backing
 					 * the PC up to it re-issues the syscall (the
 					 * kernel's ERESTART) */
 static uint32_t NbTramp[32];		/* NetBSD per-signal trampoline (__sigaction_sigtramp
 					 * vers 3): nonzero = deliver via the NATIVE frame */
 static int Knetbsd;			/* NetBSD ELF personality (set when an ELF loads) */
 static int ForceNetbsd;			/* APSIM_KERNEL=netbsd: keep NetBSD ABI for an a.out */
-static uint32_t Gsigmask;		/* current process blocked-signal mask */
-static int Gonstack;			/* nonzero while running on the signal stack */
-static uint32_t AltSp;			/* signal stack pointer (sigstack ss_sp), 0 = none */
+static __thread uint32_t Gsigmask;	/* current LWP blocked-signal mask (per-thread) */
+static __thread int Gonstack;		/* nonzero while running on the signal stack */
+static __thread uint32_t AltSp;		/* signal stack pointer (sigstack ss_sp), 0 = none */
 static int Gsig_onstack[32];		/* per-signal SV_ONSTACK: run this handler on AltSp */
 static volatile sig_atomic_t Pending[32];	/* per-signal pending flags (set by catcher) */
 static volatile sig_atomic_t SigRaised;		/* cheap "something may be deliverable" gate */
@@ -413,15 +417,15 @@ static int Traced;			/* this process is a tracee (parks on trace events) */
 static int Nlwp;			/* live LWP count (forward: pt_wait yields when >1) */
 static int lwp_other_runnable(void);	/* forward: another LWP ready to run? */
 static void lwp_switch(void);		/* forward: yield to the scheduler */
-static int TraceStep;			/* single-step armed: trap after one instruction */
+static __thread int TraceStep;		/* single-step armed: trap after one instruction */
 static int PtInjectSig;			/* PT_CONTINUE(sig): deliver once, don't trace-stop */
 #define SIG_MAXNEST 16
-static struct sigsave {
+static __thread struct sigsave {
 	uint32_t r[16]; int n,z,v,c;	/* full interrupted register/CC context */
 	uint32_t scp;			/* guest addr of the built sigcontext (0 = one-shot) */
 	uint32_t oldmask;		/* process mask to restore */
 } SigSave[SIG_MAXNEST];
-static int SigDepth;
+static __thread int SigDepth;
 static void do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount);
 static uint32_t pack_ps(void){ return (CC_C?1:0)|(CC_V?2:0)|(CC_Z?4:0)|(CC_N?8:0); }
 static void unpack_ps(uint32_t ps){ CC_C=ps&1; CC_V=(ps>>1)&1; CC_Z=(ps>>2)&1; CC_N=(ps>>3)&1; }
@@ -584,7 +588,7 @@ static void sync_tty_sigs(void){ sync_sigign(18); sync_sigign(21); sync_sigign(2
  * ORIGINAL mask must be reinstated only after the woken signal's handler runs
  * (not before it is even delivered) -- else the handler, delivered under the
  * restored mask, may be blocked and the guest spins re-issuing the wait. */
-static uint32_t Susp_mask; static int Susp_pending;
+static __thread uint32_t Susp_mask; static __thread int Susp_pending;
 static void susp_restore(void){ if(Susp_pending){ Gsigmask=Susp_mask; Susp_pending=0; } }
 
 /* The wait itself: begin a suspend with `newmask`, blocking until a signal
@@ -1013,7 +1017,7 @@ static int pt_tracer_op(int op,int pid,uint32_t addr,uint32_t data,long *prv){
  * Switch points are cooperative: park, exit, wait, and a preemption tick so a
  * CPU-bound LWP still yields.  Single-LWP processes never enter any of this
  * (the tick counter stays astronomically large). */
-static uint32_t NB_lwp_private;		/* _lwp_setprivate TCB pointer (TLS), per-LWP */
+static __thread uint32_t NB_lwp_private;	/* _lwp_setprivate TCB pointer (TLS), per-LWP */
 static uint32_t NB_lwpctl;		/* _lwp_ctl per-LWP fast-info area (guest addr) */
 #define NLWP 64
 #define LWP_FREE 0
@@ -1036,7 +1040,61 @@ struct glwp {
 static struct glwp Lwp[NLWP];
 static struct glwp *Cur;
 static int LidNext=1;
-static int PreemptCtr=1000000000;		/* instructions until the next yield tick */
+static __thread int PreemptCtr=1000000000;	/* instructions until the next yield tick */
+
+/* ---- the GIL (global interpreter lock) --------------------------------- *
+ * One host thread runs each guest LWP, but exactly one thread interprets guest
+ * code at any instant: the one holding the GIL.  A thread holds it while it
+ * touches guest memory, the fd table, or any shared simulator state, and drops
+ * it only while parked or blocked in a host syscall on the guest's behalf.
+ * That single serialization keeps the interpreter's own data race-free without
+ * per-structure locks, and a thread blocked in the kernel (GIL dropped) lets a
+ * sibling run -- which is exactly what the old cooperative scheduler could not
+ * do across a blocking syscall.
+ *
+ * gil_take/gil_drop are the raw acquire/release; gil_yield is the preemption
+ * hand-off (drop so a waiter runs, then re-acquire -- but only once the waiter
+ * has actually taken it, via the generation counter, so a CPU-bound LWP can't
+ * starve its siblings).  pthread_cond_wait on Gil_mtx is also how a parked LWP
+ * blocks (see lwp_park_wait), so all three share one mutex + condvar. */
+static pthread_mutex_t Gil_mtx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  Gil_cond = PTHREAD_COND_INITIALIZER;
+static int Gil_held = 0;			/* a thread currently holds the GIL */
+static int Gil_want = 0;			/* threads blocked trying to take it */
+static unsigned long Gil_gen = 0;	/* bumped on every acquire (hand-off proof) */
+
+static void gil_take(void){
+	pthread_mutex_lock(&Gil_mtx);
+	while(Gil_held){ Gil_want++; pthread_cond_wait(&Gil_cond,&Gil_mtx); Gil_want--; }
+	Gil_held=1; Gil_gen++;
+	pthread_cond_broadcast(&Gil_cond);
+	pthread_mutex_unlock(&Gil_mtx);
+}
+static void gil_drop(void){
+	pthread_mutex_lock(&Gil_mtx);
+	Gil_held=0;
+	pthread_cond_broadcast(&Gil_cond);
+	pthread_mutex_unlock(&Gil_mtx);
+}
+static void gil_yield(void) __attribute__((unused));	/* wired into exec() in stage 2 */
+static void gil_yield(void){
+	pthread_mutex_lock(&Gil_mtx);
+	if(Gil_want){				/* someone is waiting: hand off */
+		unsigned long g=Gil_gen;
+		Gil_held=0; pthread_cond_broadcast(&Gil_cond);
+		while(Gil_gen==g) pthread_cond_wait(&Gil_cond,&Gil_mtx);	/* they took it */
+		while(Gil_held){ Gil_want++; pthread_cond_wait(&Gil_cond,&Gil_mtx); Gil_want--; }
+		Gil_held=1; Gil_gen++; pthread_cond_broadcast(&Gil_cond);
+	}
+	pthread_mutex_unlock(&Gil_mtx);
+}
+/* Drop the GIL around a host call that may block indefinitely on the guest's
+ * behalf, so siblings run meanwhile.  No-op when this is the only LWP.
+ * (Wired into the blocking syscalls in stage 2.) */
+static void gil_block_enter(void) __attribute__((unused));
+static void gil_block_leave(void) __attribute__((unused));
+static void gil_block_enter(void){ if(Nlwp>1) gil_drop(); }
+static void gil_block_leave(void){ if(Nlwp>1) gil_take(); }
 
 static int64_t lwp_now_ms(void){ struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t);
 	return (int64_t)t.tv_sec*1000 + t.tv_nsec/1000000; }
@@ -4225,7 +4283,7 @@ static int Knetbsd;			/* NetBSD ELF personality (set when an ELF loads) */
 /* ELF facts stashed for the NetBSD process-start stack (auxv) */
 static uint32_t NB_phdr_va, NB_phent, NB_phnum, NB_entry;
 static uint32_t NB_mmap_next=0x40000000;	/* bump allocator for anonymous mmap */
-static uint32_t NB_lwp_private;			/* _lwp_setprivate TCB pointer (TLS) */
+/* NB_lwp_private is declared __thread near the LWP scheduler (per-LWP TLS). */
 
 static uint32_t rd32le(const unsigned char *p){ return p[0]|p[1]<<8|p[2]<<16|(uint32_t)p[3]<<24; }
 static uint32_t rd16le(const unsigned char *p){ return p[0]|p[1]<<8; }
@@ -4537,6 +4595,7 @@ int main(int argc, char **argv)
 	R[PC]=entry;			/* load_image already applied the a.out entry-mask skip */
 	if(Knetbsd){ R[9]=NB_ps_strings; R[7]=0; }	/* NetBSD crt0: r9=ps_strings, r7=cleanup */
 	(void)i;
+	gil_take();			/* the initial thread (LWP 1) holds the GIL to run */
 	exec();
 	return 0;
 }
