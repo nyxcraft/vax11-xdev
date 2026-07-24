@@ -414,9 +414,10 @@ static volatile sig_atomic_t Pending[32];	/* per-signal pending flags (set by ca
 static volatile sig_atomic_t SigRaised;		/* cheap "something may be deliverable" gate */
 static int Gptrace;			/* APSIM_PTRACE: ptrace debug channel enabled */
 static int Traced;			/* this process is a tracee (parks on trace events) */
-static int Nlwp;			/* live LWP count (forward: pt_wait yields when >1) */
-static int lwp_other_runnable(void);	/* forward: another LWP ready to run? */
-static void lwp_switch(void);		/* forward: yield to the scheduler */
+static int Nlwp;			/* live LWP count (shared, under the GIL) */
+static void exec(void);			/* the interpreter loop (apsim_exec.h) */
+static void gil_block_enter(void);	/* GIL drop/re-take around a blocking host call */
+static void gil_block_leave(void);
 static __thread int TraceStep;		/* single-step armed: trap after one instruction */
 static int PtInjectSig;			/* PT_CONTINUE(sig): deliver once, don't trace-stop */
 #define SIG_MAXNEST 16
@@ -754,6 +755,7 @@ static void deliver_one(int s)
 #define PT_CH_IOW 0x101			/* channel-only: bulk write to tracee mem */
 
 static int PtToTracer=-1;		/* tracee's connection to its tracer */
+static int PtTracerPid=-1;		/* pid of our tracer (its channel host pid) */
 static int PtListen=-1;			/* tracer's abstract listening socket */
 #define PT_TRACEES 16
 static struct tracee { int pid, fd, stopped, stopsig, stopcode, stepping; } Tracee[PT_TRACEES];
@@ -787,7 +789,8 @@ static void pt_setregs(const uint32_t *g){ int i; for(i=0;i<16;i++) R[i]=g[i]; u
 static int pt_connect_tracer(void){
 	struct sockaddr_un sa; socklen_t len;
 	if(PtToTracer>=0) return 0;
-	len=pt_addr(&sa,(int)getppid());
+	PtTracerPid=(int)getppid();
+	len=pt_addr(&sa,PtTracerPid);
 	for(;;){				/* stay stopped, retrying, until the tracer listens */
 		int fd=socket(AF_UNIX,SOCK_STREAM,0);
 		if(fd<0) return -1;
@@ -801,6 +804,8 @@ static void trace_stop(int gsig){
 	if(pt_connect_tracer()<0){ Traced=0; return; }
 	msg[0]=PT_MSG_STOP; msg[1]=(int)getpid(); msg[2]=gsig; msg[3]=GSI[gsig].code;
 	if(wrall(PtToTracer,msg,sizeof msg)<0){ Traced=0; return; }
+	if(PtTracerPid>1) kill(PtTracerPid,SIGCHLD);	/* real ptrace SIGCHLDs the tracer on
+					 * every stop; gdb's async event loop waits on it */
 	for(;;){
 		int req[3], op, rep[2]; uint32_t addr, data;
 		if(rdall(PtToTracer,req,sizeof req)<0){ Traced=0; return; }	/* tracer gone: resume */
@@ -910,12 +915,12 @@ static int pt_wait(int wpid,int *hst,int opts,int *rpid){
 		if(r<0 && pt_ntracees()==0){ *rpid=-1; return -2; }	/* genuine ECHILD */
 		if(opts&WNOHANG){ *rpid=0; *hst=0; return 1; }
 		if(pt_deliverable_pending()) return -1;			/* interrupted by a caught signal */
-		if(lwp_other_runnable()) return -3;	/* another LWP can run: yield instead of
-					 * freezing it here (the caller re-issues the wait) */
-		{ struct pollfd pfd[PT_TRACEES+1]; int n=0;	/* alone: bounded block, then re-probe */
+		{ struct pollfd pfd[PT_TRACEES+1]; int n=0;	/* block on channels + SIGCHLD;
+					 * drop the GIL so a sibling LWP (e.g. gdb's event thread)
+					 * runs while this one waits.  200 ms cap re-probes. */
 		  if(PtListen>=0){ pfd[n].fd=PtListen; pfd[n].events=POLLIN; pfd[n].revents=0; n++; }
 		  for(i=0;i<PT_TRACEES;i++) if(Tracee[i].fd>=0){ pfd[n].fd=Tracee[i].fd; pfd[n].events=POLLIN; pfd[n].revents=0; n++; }
-		  poll(pfd,n,Nlwp>1?20:200); }		/* SIGCHLD interrupts; short slice while threaded */
+		  gil_block_enter(); poll(pfd,n,200); gil_block_leave(); }
 	}
 }
 /* tracer-side ptrace op on a stopped tracee: relay over its channel. */
@@ -1024,23 +1029,30 @@ static uint32_t NB_lwpctl;		/* _lwp_ctl per-LWP fast-info area (guest addr) */
 #define LWP_RUN  1
 #define LWP_PARK 2
 #define LWP_ZOMB 3
+/* Each guest LWP is a real host thread; its live execution context (R[]/CC and
+ * the per-LWP signal state) lives in that thread's __thread storage, so glwp
+ * holds only the scheduling bookkeeping and the wake condvar.  start_* is the
+ * one-shot machine context a freshly _lwp_create'd thread copies into its TLS
+ * before it starts interpreting. */
 struct glwp {
 	int lid, state;
-	uint32_t R[16]; int cc[4];
-	uint32_t sigmask, priv;
-	int unpark; int64_t deadline;		/* park token; timed-park wake (ms), -1 none */
-	int detached; uint32_t exitval;
-	int waitlid; uint32_t waitdep;		/* _lwp_wait: target lid, &departed */
-	int polling; int64_t poll_deadline;	/* cooperative select/poll: absolute wake (ms) */
-	/* per-LWP signal-delivery + misc exec state */
-	int sigdepth, gonstack, susp_pending, tracestep;
-	uint32_t altsp, susp_mask, chmkpc;
-	struct sigsave sigsave[SIG_MAXNEST];
+	int unpark;			/* unpark token: an unpark arrived before the park */
+	int64_t deadline;		/* timed-park absolute wake (ms), -1 = none */
+	int detached;
+	int waitlid; uint32_t waitdep;	/* _lwp_wait: target lid (0=any, -1=plain park), &departed */
+	int wake_err;			/* park/wait result handed to the sleeping thread */
+	pthread_t th;			/* the host thread running this LWP */
+	pthread_cond_t cond;		/* signaled to wake this LWP (unpark / wait done) */
+	uint32_t start_R[16]; int start_cc[4];
+	uint32_t start_priv, start_sigmask;
 };
 static struct glwp Lwp[NLWP];
-static struct glwp *Cur;
+static __thread struct glwp *Cur;	/* the LWP this host thread runs (per-thread) */
 static int LidNext=1;
-static __thread int PreemptCtr=1000000000;	/* instructions until the next yield tick */
+#define PREEMPT_SLICE 20000		/* instructions between GIL hand-off checks */
+static __thread int PreemptCtr=PREEMPT_SLICE;	/* countdown to the next yield tick */
+static int LwpDbg;			/* APSIM_LWPDBG: trace LWP/fork lifecycle to stderr */
+#define LDBG(...) do{ if(LwpDbg){ fprintf(stderr,"[lwp pid=%d] ",(int)getpid()); fprintf(stderr,__VA_ARGS__);} }while(0)
 
 /* ---- the GIL (global interpreter lock) --------------------------------- *
  * One host thread runs each guest LWP, but exactly one thread interprets guest
@@ -1076,7 +1088,6 @@ static void gil_drop(void){
 	pthread_cond_broadcast(&Gil_cond);
 	pthread_mutex_unlock(&Gil_mtx);
 }
-static void gil_yield(void) __attribute__((unused));	/* wired into exec() in stage 2 */
 static void gil_yield(void){
 	pthread_mutex_lock(&Gil_mtx);
 	if(Gil_want){				/* someone is waiting: hand off */
@@ -1089,118 +1100,127 @@ static void gil_yield(void){
 	pthread_mutex_unlock(&Gil_mtx);
 }
 /* Drop the GIL around a host call that may block indefinitely on the guest's
- * behalf, so siblings run meanwhile.  No-op when this is the only LWP.
- * (Wired into the blocking syscalls in stage 2.) */
-static void gil_block_enter(void) __attribute__((unused));
-static void gil_block_leave(void) __attribute__((unused));
+ * behalf, so siblings run meanwhile.  No-op when this is the only LWP. */
 static void gil_block_enter(void){ if(Nlwp>1) gil_drop(); }
 static void gil_block_leave(void){ if(Nlwp>1) gil_take(); }
+/* Blocking waitpid with the GIL dropped: a caught signal interrupts it (EINTR),
+ * which the generic ERESTART filter then handles like any other blocking call. */
+static int blk_waitpid(pid_t pid, int *st, int opts){
+	int r, se; gil_block_enter(); r=(int)waitpid(pid,st,opts); se=errno; gil_block_leave();
+	errno=se; return r;
+}
+
+static pthread_condattr_t Cond_attr;		/* monotonic-clock condvars (park deadlines) */
+static void lwp_cond_init(pthread_cond_t *c){ pthread_cond_init(c,&Cond_attr); }
 
 static int64_t lwp_now_ms(void){ struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t);
 	return (int64_t)t.tv_sec*1000 + t.tv_nsec/1000000; }
 static struct glwp *lwp_by_lid(int lid){ int i;
 	for(i=0;i<NLWP;i++) if(Lwp[i].state && Lwp[i].lid==lid) return &Lwp[i]; return 0; }
-static void lwp_main_init(void){		/* make the running context LWP 1 */
+static void lwp_main_init(void){		/* adopt the running thread as LWP 1 */
 	if(Cur) return;
+	pthread_condattr_init(&Cond_attr); pthread_condattr_setclock(&Cond_attr,CLOCK_MONOTONIC);
 	memset(&Lwp[0],0,sizeof Lwp[0]);
-	Lwp[0].lid=1; Lwp[0].state=LWP_RUN; Lwp[0].deadline=-1;
+	Lwp[0].lid=1; Lwp[0].state=LWP_RUN; Lwp[0].deadline=-1; Lwp[0].waitlid=-1;
+	lwp_cond_init(&Lwp[0].cond); Lwp[0].th=pthread_self();
 	Cur=&Lwp[0]; Nlwp=1; LidNext=2;
 }
-static struct glwp *lwp_alloc(void){ int i;
+static struct glwp *lwp_alloc(void){ int i;	/* called under the GIL */
 	for(i=0;i<NLWP;i++) if(Lwp[i].state==LWP_FREE){
 		memset(&Lwp[i],0,sizeof Lwp[i]);
-		Lwp[i].lid=LidNext++; Lwp[i].deadline=-1; return &Lwp[i]; }
+		Lwp[i].lid=LidNext++; Lwp[i].deadline=-1; Lwp[i].waitlid=-1;
+		lwp_cond_init(&Lwp[i].cond); return &Lwp[i]; }
 	return 0;
 }
-static void lwp_save(struct glwp *l){ int i;
-	for(i=0;i<16;i++) l->R[i]=R[i];
-	l->cc[0]=CC_N; l->cc[1]=CC_Z; l->cc[2]=CC_V; l->cc[3]=CC_C;
-	l->sigmask=Gsigmask; l->priv=NB_lwp_private;
-	l->sigdepth=SigDepth; l->gonstack=Gonstack; l->altsp=AltSp;
-	l->susp_pending=Susp_pending; l->susp_mask=Susp_mask; l->chmkpc=ChmkPC; l->tracestep=TraceStep;
-	memcpy(l->sigsave,SigSave,sizeof SigSave);
-}
-static void lwp_load(struct glwp *l){ int i;
-	for(i=0;i<16;i++) R[i]=l->R[i];
-	CC_N=l->cc[0]; CC_Z=l->cc[1]; CC_V=l->cc[2]; CC_C=l->cc[3];
-	Gsigmask=l->sigmask; NB_lwp_private=l->priv;
-	SigDepth=l->sigdepth; Gonstack=l->gonstack; AltSp=l->altsp;
-	Susp_pending=l->susp_pending; Susp_mask=l->susp_mask; ChmkPC=l->chmkpc; TraceStep=l->tracestep;
-	memcpy(SigSave,l->sigsave,sizeof SigSave);
-}
-/* choose the next runnable LWP after Cur (round robin), waking expired timed
- * parks; sleep if nothing runs yet but a deadline is pending; return Cur when
- * a signal arrives (deliver it there).  Returns 0 only on a true deadlock. */
-static struct glwp *lwp_pick(void){
-	int idx=(int)(Cur-Lwp), i, k;
-	for(;;){
-		int64_t now=lwp_now_ms(), soonest=-1; int any_park=0;
-		for(k=1;k<=NLWP;k++){ struct glwp *l=&Lwp[(idx+k)%NLWP];
-			if(l->state==LWP_RUN) return l; }
-		for(i=0;i<NLWP;i++){ struct glwp *l=&Lwp[i];
-			if(l->state!=LWP_PARK) continue; any_park=1;
-			if(l->deadline>=0){ if(l->deadline<=now){ l->state=LWP_RUN; l->R[0]=ETIMEDOUT; l->cc[3]=1; return l; }
-				if(soonest<0 || l->deadline<soonest) soonest=l->deadline; } }
-		if(SigRaised){		/* a caught signal: wake Cur (EINTR out of its park) to deliver */
-			if(Cur->state==LWP_PARK){ Cur->state=LWP_RUN; Cur->R[0]=EINTR; Cur->cc[3]=1; }
-			return Cur; }
-		if(!any_park) return 0;			/* nothing to run and nothing to wake */
-		if(soonest<0){ pause(); }		/* all parked, no deadline: await a signal */
-		else { int64_t d=soonest-now; struct timespec ts; if(d<0)d=0;
-			ts.tv_sec=d/1000; ts.tv_nsec=(d%1000)*1000000L; nanosleep(&ts,0); }
-	}
-}
-static int lwp_other_runnable(void){		/* another LWP ready to run right now? */
-	int i;
-	if(Nlwp<=1) return 0;
-	for(i=0;i<NLWP;i++) if(&Lwp[i]!=Cur && Lwp[i].state==LWP_RUN) return 1;
+/* Is a signal deliverable on THIS LWP right now (pending and not blocked here)?
+ * A parked LWP that sees one wakes with EINTR so the exec loop can deliver it. */
+static int sig_deliverable_here(void){ int s;
+	if(!SigRaised) return 0;
+	for(s=1;s<32;s++) if(Pending[s] && !(Gsigmask & sigbit(s))) return 1;
 	return 0;
 }
-static void lwp_switch(void){			/* Cur yielded/blocked: run someone else */
-	struct glwp *n;
-	lwp_save(Cur);
-	n=lwp_pick();
-	if(!n){ fprintf(stderr,"apsim: all LWPs blocked with no waker (deadlock)\n"); exit(1); }
-	if(n!=Cur){ Cur=n; lwp_load(Cur); }
-}
-/* periodic preemption: yield to another runnable LWP so CPU-bound threads
- * round-robin.  Rearms the counter; astronomically large while single-LWP. */
-static void lwp_tick(void){
-	int i, other=0;
-	PreemptCtr = (Nlwp>1) ? 20000 : 1000000000;
-	if(Nlwp<=1) return;
-	for(i=0;i<NLWP;i++) if(&Lwp[i]!=Cur && Lwp[i].state==LWP_RUN){ other=1; break; }
-	if(other) lwp_switch();
-}
-/* Cooperative host waitpid: never freeze the other LWPs on a blocking wait.
- * Returns the waitpid result (>0 pid, 0 with WNOHANG, -1 errno), or -2 =
- * "yield" (the caller re-issues the wait syscall).  When alone it blocks
- * normally.  Used only on the non-ptrace wait path (pt_wait yields already). */
-static int coop_waitpid(pid_t pid, int *st, int opts){
-	if(Nlwp<=1) return (int)waitpid(pid,st,opts);
+/* Block Cur until it is unparked, its timed deadline passes, or a signal is
+ * deliverable here.  Entered holding the GIL; returns holding it.  Result: 0 on
+ * unpark/wait-done, else errno (ETIMEDOUT / EINTR).  The GIL is dropped while
+ * asleep so siblings run; a 50 ms poll cap re-checks SigRaised (async handlers
+ * cannot signal a condvar) so an all-parked process still wakes to deliver. */
+static int lwp_park_wait(void){
+	int err=0;
+	pthread_mutex_lock(&Gil_mtx);
+	Gil_held=0; pthread_cond_broadcast(&Gil_cond);		/* release the GIL */
 	for(;;){
-		pid_t r=waitpid(pid,st,opts|WNOHANG);
-		if(r!=0) return (int)r;			/* a child changed state (or error) */
-		if(opts&WNOHANG) return 0;		/* caller wanted non-blocking */
-		if(SigRaised){ errno=EINTR; return -1; }
-		if(lwp_other_runnable()) return -2;	/* another LWP can run: yield */
-		{ struct timespec ts={0,20*1000*1000}; nanosleep(&ts,0); }	/* alone: poll */
+		struct timespec ts; int64_t now, wake;
+		if(Cur->state!=LWP_PARK){ err=Cur->wake_err; break; }	/* unparked / wait satisfied */
+		if(sig_deliverable_here()){ Cur->state=LWP_RUN; err=EINTR; break; }
+		now=lwp_now_ms(); wake=now+50;
+		if(Cur->deadline>=0){
+			if(Cur->deadline<=now){ Cur->state=LWP_RUN; err=ETIMEDOUT; break; }
+			if(Cur->deadline<wake) wake=Cur->deadline; }
+		ts.tv_sec=wake/1000; ts.tv_nsec=(wake%1000)*1000000L;
+		pthread_cond_timedwait(&Cur->cond,&Gil_mtx,&ts);
 	}
+	while(Gil_held){ Gil_want++; pthread_cond_wait(&Gil_cond,&Gil_mtx); Gil_want--; }
+	Gil_held=1; Gil_gen++; pthread_cond_broadcast(&Gil_cond);	/* re-take the GIL */
+	pthread_mutex_unlock(&Gil_mtx);
+	return err;
+}
+/* Wake a specific parked LWP with a result.  Safe to call holding the GIL flag
+ * (it takes Gil_mtx, which the sleeper releases inside its timedwait). */
+static void lwp_wake(struct glwp *t, int err){
+	pthread_mutex_lock(&Gil_mtx);
+	if(t->state==LWP_PARK){ t->state=LWP_RUN; t->wake_err=err; pthread_cond_signal(&t->cond); }
+	pthread_mutex_unlock(&Gil_mtx);
 }
 static void lwp_wake_waiters(int dead_lid){	/* an LWP exited: wake _lwp_wait blockers */
 	int i;
+	pthread_mutex_lock(&Gil_mtx);
 	for(i=0;i<NLWP;i++){ struct glwp *l=&Lwp[i];
 		if(l->state==LWP_PARK && l->waitlid>=0 && (l->waitlid==0 || l->waitlid==dead_lid)){
 			if(l->waitdep) w32(l->waitdep,(uint32_t)dead_lid);
-			l->R[0]=0; l->cc[3]=0; l->waitlid=-1; l->state=LWP_RUN;
+			l->state=LWP_RUN; l->wake_err=0; l->waitlid=-1; pthread_cond_signal(&l->cond);
 		}
 	}
+	pthread_mutex_unlock(&Gil_mtx);
 }
 static void lwp_unpark_lid(int lid){		/* wake a parked LWP, or leave a token */
 	struct glwp *t=lwp_by_lid(lid);
 	if(!t) return;
-	if(t->state==LWP_PARK && t->waitlid<0){ t->state=LWP_RUN; t->R[0]=0; t->cc[3]=0; }
+	pthread_mutex_lock(&Gil_mtx);
+	if(t->state==LWP_PARK && t->waitlid<0){ t->state=LWP_RUN; t->wake_err=0; pthread_cond_signal(&t->cond); }
 	else t->unpark=1;
+	pthread_mutex_unlock(&Gil_mtx);
+}
+/* Entry point for a freshly _lwp_create'd host thread: load the start context
+ * into this thread's TLS, take the GIL, and interpret.  Never returns (the
+ * guest's _lwp_exit ends the thread via pthread_exit). */
+static void *lwp_thread_main(void *arg){
+	struct glwp *l=arg; int i;
+	for(i=0;i<16;i++) R[i]=l->start_R[i];
+	CC_N=l->start_cc[0]; CC_Z=l->start_cc[1]; CC_V=l->start_cc[2]; CC_C=l->start_cc[3];
+	NB_lwp_private=l->start_priv; Gsigmask=l->start_sigmask;
+	Cur=l;
+	LDBG("thread start lid=%d\n", l->lid);
+	gil_take();
+	exec();
+	return 0;
+}
+/* fork() duplicates only the calling thread; the child inherits a stale LWP
+ * table and a GIL that vanished siblings may have left mid-operation.  Rebuild
+ * the child's world as a single LWP (this thread = the sole LWP, keeping its
+ * TLS context) with a fresh GIL it already holds.  Safe because every apsim
+ * touch of shared state happens under the GIL, so at fork no sibling is inside
+ * malloc/guest-memory -- they are only in a kernel block or a condvar wait. */
+static void lwp_fork_child_reset(void){
+	int i; struct glwp keep=*Cur;
+	pthread_mutex_init(&Gil_mtx,0); pthread_cond_init(&Gil_cond,0);
+	Gil_held=1; Gil_want=0; Gil_gen=0;
+	for(i=0;i<NLWP;i++){ Lwp[i].state=LWP_FREE; }
+	memset(&Lwp[0],0,sizeof Lwp[0]);
+	Lwp[0]=keep;
+	Lwp[0].lid=1; Lwp[0].state=LWP_RUN; Lwp[0].deadline=-1; Lwp[0].waitlid=-1;
+	Lwp[0].unpark=0; Lwp[0].detached=0; Lwp[0].th=pthread_self();
+	lwp_cond_init(&Lwp[0].cond);
+	Cur=&Lwp[0]; Nlwp=1; LidNext=2;
 }
 
 /* Deliver at most one pending, unblocked signal between instructions. */
@@ -2069,21 +2089,19 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	/* argbase points at ap+NBPW (first arg word), per kernel trap.c */
 	int e=0; long rv=0, rv2=0;
 	if(code==0){ code=r32(argbase); argbase+=4; }	/* indirect */
-	if(TraceSys) fprintf(stderr,"[sys %u]", code);
+	if(TraceSys) fprintf(stderr,"[L%d sys %u]", Cur?Cur->lid:0, code);
 	switch(code){
 	case 1:	/* exit */
 		exit(sysarg(argbase,0)&0xff);
 	case 4: {	/* write(fd,buf,n) */
 		uint32_t fd=sysarg(argbase,0), buf=sysarg(argbase,1), n=sysarg(argbase,2);
 		char *tmp;
-		if(Nlwp>1 && lwp_other_runnable()){	/* cooperative: a write to a full pipe/
-				 * socket would block -- yield rather than freeze the other
-				 * LWPs; the write re-issues when this LWP is rescheduled */
-			struct pollfd p; p.fd=(int)fd; p.events=POLLOUT; p.revents=0;
-			if(poll(&p,1,0)==0){ R[PC]=ChmkPC; lwp_switch(); return; }
-		}
 		tmp=malloc(n?n:1); guest_read(buf,tmp,n);
-		rv=write(fd,tmp,n); if(rv<0)e=errno; free(tmp); break; }
+		gil_block_enter();			/* a write to a full pipe/socket blocks;
+					 * drop the GIL so siblings run meanwhile */
+		rv=write(fd,tmp,n); if(rv<0)e=errno;
+		gil_block_leave();
+		free(tmp); break; }
 	case 3: {	/* read(fd,buf,n) */
 		uint32_t fd=sysarg(argbase,0), buf=sysarg(argbase,1), n=sysarg(argbase,2);
 		char *tmp; struct dirsnap *ds=dir_find(fd);
@@ -2091,18 +2109,13 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			long avail=ds->len-ds->off; if((long)n>avail) n=avail; if((long)n<0) n=0;
 			guest_write(buf, ds->buf+ds->off, n); ds->off+=n; rv=n; break; }
 		if(n>16*1024*1024) n=16*1024*1024;
-		if(Nlwp>1 && lwp_other_runnable()){	/* cooperative: if this read would
-				 * block and another LWP can run, yield rather than freeze
-				 * the whole process in a host read().  A regular file always
-				 * polls ready, so only pipes/sockets/ttys yield; the read
-				 * re-issues (args unchanged) when this LWP is rescheduled. */
-			struct pollfd p; p.fd=(int)fd; p.events=POLLIN; p.revents=0;
-			if(poll(&p,1,0)==0){ R[PC]=ChmkPC; lwp_switch(); return; }
-		}
 		tmp=malloc(n?n:1); if(!tmp){ e=ENOMEM; break; }
-		rv=read(fd,tmp,n);
+		gil_block_enter();			/* a read on a pipe/socket/tty blocks;
+					 * drop the GIL so a sibling can fill it */
+		rv=read(fd,tmp,n); if(rv<0)e=errno;
+		gil_block_leave();
 		if(Dbg) fprintf(stderr,"[read fd=%u n=%u -> %ld]\n",fd,n,rv);
-		if(rv<0)e=errno; else guest_write(buf,tmp,rv); free(tmp); break; }
+		if(rv>=0) guest_write(buf,tmp,rv); free(tmp); break; }
 	case 5: {	/* open(path,flags[,mode]) -- v7/4.1 use flags 0/1/2 with a
 			 * separate creat(2); 4.2+ fold O_CREAT/O_TRUNC/... into
 			 * open via the high bits below, which we translate. */
@@ -2158,37 +2171,11 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		if(ep){ for(i=0;i<(int)nfds;i++) if(r32(ep+(i/32)*4)&(1u<<(i%32))) FD_SET(i,&eset); epp=&eset; }
 		if(tp){ tv.tv_sec=(int32_t)r32(tp+0);
 			tv.tv_usec=(int32_t)r32(tp + (code==417?8:4)); tvp=&tv; }
-		if(Nlwp>1){
-			/* Cooperative: never block the whole process while another LWP
-			 * could run.  Probe non-blocking; if empty and someone else is
-			 * runnable, back the PC to the chmk and yield (the select
-			 * re-issues when this LWP is next scheduled -- args are unchanged
-			 * in guest memory).  When nobody else can run, block for a bounded
-			 * slice so deadlines/signals still wake us.  The absolute deadline
-			 * is latched once so re-issues don't restart the timeout. */
-			int64_t now=lwp_now_ms(); struct timeval slice; int timedout;
-			if(!Cur->polling){ Cur->polling=1;
-				Cur->poll_deadline = tvp ? now + (int64_t)tv.tv_sec*1000 + tv.tv_usec/1000 : -1; }
-			timedout = (Cur->poll_deadline>=0 && now>=Cur->poll_deadline);
-			if(!timedout && !lwp_other_runnable()){		/* bounded real block */
-				int64_t rem = Cur->poll_deadline<0 ? 50 : Cur->poll_deadline-now;
-				if(rem>50) rem=50; if(rem<0) rem=0;
-				slice.tv_sec=rem/1000; slice.tv_usec=(rem%1000)*1000;
-			} else { slice.tv_sec=0; slice.tv_usec=0; }	/* probe only */
-			rv=select((int)nfds, rpp, wpp, epp, &slice);
-			if(rv<0){ Cur->polling=0; e=errno; break; }
-			if(rv==0 && !timedout){				/* nothing ready yet */
-				if(SigRaised){ Cur->polling=0; e=EINTR; break; }
-				R[PC]=ChmkPC;				/* re-issue the select */
-				if(lwp_other_runnable()) lwp_switch();	/* ...after running others */
-				return;
-			}
-			Cur->polling=0;					/* ready, or timed out */
-		} else {
-			rv=select((int)nfds, rpp, wpp, epp, tvp);	/* single-LWP: EINTR handled
-					 * by the generic ERESTART filter below */
-			if(rv<0){ e=errno; break; }
-		}
+		gil_block_enter();		/* drop the GIL so siblings run while we block;
+					 * EINTR is handled by the generic ERESTART filter below */
+		rv=select((int)nfds, rpp, wpp, epp, tvp); if(rv<0)e=errno;
+		gil_block_leave();
+		if(rv<0) break;
 		nw=(nfds+31)/32;	/* write the ready masks back (cleared on timeout) */
 		if(rp) for(i=0;i<(int)nw;i++){ uint32_t w=0; for(b=0;b<32;b++){ fd=i*32+b; if(fd<(int)nfds&&FD_ISSET(fd,&rset)) w|=(1u<<b);} w32(rp+i*4,w); }
 		if(wp) for(i=0;i<(int)nw;i++){ uint32_t w=0; for(b=0;b<32;b++){ fd=i*32+b; if(fd<(int)nfds&&FD_ISSET(fd,&wset)) w|=(1u<<b);} w32(wp+i*4,w); }
@@ -2336,9 +2323,12 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		rv=setpgid((pid_t)sysarg(argbase,0),(pid_t)sysarg(argbase,1)); if(rv<0)e=errno; break;
 	case 2: case 66: case 282: {	/* fork / vfork(66) / NetBSD __vfork14(282) --
 				 * real host fork; r1 flags parent(0)/child(1) */
+		int mt = Nlwp>1;
 		pid_t pid=fork();
 		if(pid<0){ syscall_ret(0,0,errno); if(TraceSys)fprintf(stderr," -> err\n"); return; }
-		if(pid==0){ R[0]=getppid(); R[1]=1; trace_reopen();	/* child: own trace file */
+		if(pid==0){ if(mt) lwp_fork_child_reset();	/* survive a multithreaded fork */
+			LDBG("fork child (mt=%d) Nlwp=%d\n", mt, Nlwp);
+			R[0]=getppid(); R[1]=1; trace_reopen();	/* child: own trace file */
 			if(Gptrace){		/* a forked child is untraced and is nobody's tracer
 					 * yet: drop inherited channels/table (real ptrace has
 					 * no TRACEFORK here) so it starts clean */
@@ -2354,11 +2344,9 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 7: {	/* old (4.1) wait(&status) -- blocking, any child */
 		int st; pid_t pid;
 		if(Gptrace){ int rp,rc=pt_wait(-1,&st,0,&rp);
-			if(rc==-3){ R[PC]=ChmkPC; lwp_switch(); return; }
 			if(rc==-1){ e=EINTR; break; } if(rc==-2){ e=ECHILD; break; }
 			if(rc==1){ R[0]=rp; R[1]=wait_status_42(st); CC_C=0; return; } }
-		pid=coop_waitpid(-1,&st,0);
-		if(pid==-2){ R[PC]=ChmkPC; lwp_switch(); return; }	/* yield to another LWP */
+		pid=blk_waitpid(-1,&st,0);
 		if(pid<0){ e=errno; break; }
 		R[0]=pid; R[1]=wait_status_42(st); CC_C=0;
 		if(TraceSys) fprintf(stderr," -> pid %d st %x\n", pid, R[1]);
@@ -2369,12 +2357,10 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		int st, opts=0; uint32_t rup=0; pid_t pid;
 		if(CC_N&&CC_Z&&CC_V&&CC_C){ opts=(int)R[0] & (WNOHANG|WUNTRACED); rup=R[1]; }
 		if(Gptrace){ int rp,rc=pt_wait(-1,&st,opts,&rp);
-			if(rc==-3){ R[PC]=ChmkPC; lwp_switch(); return; }
 			if(rc==-1){ e=EINTR; break; } if(rc==-2){ e=ECHILD; break; }
 			if(rc==1){ if(rup){ char z[72]; memset(z,0,sizeof z); guest_write(rup,z,sizeof z); }
 				R[0]=rp; R[1]=(rp==0)?0:wait_status_42(st); CC_C=0; return; } }
-		pid=coop_waitpid(-1,&st,opts);
-		if(pid==-2){ R[PC]=ChmkPC; lwp_switch(); return; }	/* yield to another LWP */
+		pid=blk_waitpid(-1,&st,opts);
 		if(pid<0){ e=errno; break; }
 		if(rup){ char z[72]; memset(z,0,sizeof z); guest_write(rup,z,sizeof z); }	/* rusage: zeroed */
 		R[0]=pid; R[1]=(pid==0)?0:wait_status_42(st); CC_C=0;	/* WNOHANG: pid 0 = none ready */
@@ -3111,10 +3097,9 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		if(Cur->unpark){ Cur->unpark=0; rv=0; break; }	/* a token was waiting */
 		Cur->state=LWP_PARK; Cur->waitlid=-1;
 		Cur->deadline = (ms>=0)? lwp_now_ms()+ms : -1;
-		lwp_switch();			/* runs others; this frame continues as the NEW Cur.
-					 * the parking LWP's R[0]/carry are set at its wake and
-					 * it resumes past the chmk then. */
-		return; }
+		{ int w=lwp_park_wait(); if(w) e=w; else rv=0; }  /* blocks this thread; EINTR
+					 * flows through the ERESTART filter (re-park or deliver) */
+		break; }
 	case 321: {	/* _lwp_unpark(lwp, hint) */
 		if(!Knetbsd){ e=EINVAL; break; }
 		lwp_main_init(); lwp_unpark_lid((int)sysarg(argbase,0)); rv=0; break; }
@@ -3126,14 +3111,17 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		rv=n; break; }
 	case 313: case 314:	/* _lwp_suspend / _lwp_continue -- accept (cooperative) */
 		if(!Knetbsd){ e=EINVAL; break; } rv=0; break;
-	case 310:	/* _lwp_exit -- terminate the current LWP */
+	case 310:	/* _lwp_exit -- terminate the current LWP (this host thread ends) */
 		if(!Knetbsd){ e=EINVAL; break; }
 		lwp_main_init();
 		if(Nlwp<=1) exit(0);			/* last LWP: the process exits */
+		Nlwp--;
 		Cur->state = Cur->detached ? LWP_FREE : LWP_ZOMB;
-		Nlwp--; lwp_wake_waiters(Cur->lid);
-		lwp_switch();				/* never resumes this LWP */
-		return;
+		LDBG("exit lid=%d Nlwp=%d\n", Cur->lid, Nlwp);
+		lwp_wake_waiters(Cur->lid);
+		gil_drop();				/* release the GIL, then leave the thread */
+		pthread_exit(0);
+		/* NOTREACHED */
 	case 312: {	/* _lwp_wait(lid, &departed) -- reap/await a departed LWP */
 		int wlid=(int)sysarg(argbase,0); uint32_t dep=sysarg(argbase,1); int i;
 		struct glwp *z=0;
@@ -3144,8 +3132,8 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		if(wlid && !lwp_by_lid(wlid)){ e=ESRCH; break; }
 		Cur->state=LWP_PARK; Cur->deadline=-1;	/* block until one exits */
 		Cur->waitlid=wlid; Cur->waitdep=dep;
-		lwp_switch();
-		return; }
+		{ int w=lwp_park_wait(); if(w) e=w; else rv=0; }  /* wake writes *departed */
+		break; }
 	case 318:	/* _lwp_kill(lwp, sig) -> raise(sig) on ourselves */
 		if(!Knetbsd){ e=EINVAL; break; }
 		{ int gs=(int)sysarg(argbase,1); if(gs>=1&&gs<32){ Pending[gs]=1; SigRaised=1; rv=0; } else e=EINVAL; }
@@ -3179,17 +3167,21 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		if(!Knetbsd){ e=EINVAL; break; }
 		lwp_main_init();
 		l=lwp_alloc(); if(!l){ e=EAGAIN; break; }
-		for(i=0;i<12;i++) l->R[i]=r32(ucp+36+4*i);
-		l->R[12]=r32(ucp+36+48); l->R[13]=r32(ucp+36+52);
-		l->R[14]=r32(ucp+36+56); l->R[15]=r32(ucp+36+60);
+		for(i=0;i<12;i++) l->start_R[i]=r32(ucp+36+4*i);
+		l->start_R[12]=r32(ucp+36+48); l->start_R[13]=r32(ucp+36+52);
+		l->start_R[14]=r32(ucp+36+56); l->start_R[15]=r32(ucp+36+60);
 		psl=r32(ucp+36+64);
-		l->cc[0]=(psl>>3)&1; l->cc[1]=(psl>>2)&1; l->cc[2]=(psl>>1)&1; l->cc[3]=psl&1;
+		l->start_cc[0]=(psl>>3)&1; l->start_cc[1]=(psl>>2)&1; l->start_cc[2]=(psl>>1)&1; l->start_cc[3]=psl&1;
 		fl=r32(ucp+0);
-		if(fl & 0x00080000){ l->priv=r32(l->R[14]); l->R[14]+=4; }	/* _UC_TLSBASE */
-		l->sigmask=Gsigmask; l->waitlid=-1;
+		if(fl & 0x00080000){ l->start_priv=r32(l->start_R[14]); l->start_R[14]+=4; }	/* _UC_TLSBASE */
+		l->start_sigmask=Gsigmask; l->waitlid=-1;
 		l->detached=(flags&1)?1:0;		/* LWP_DETACHED */
 		l->state=LWP_RUN; Nlwp++;
 		if(nlp) w32(nlp,(uint32_t)l->lid);
+		if(pthread_create(&l->th,0,lwp_thread_main,l)!=0){	/* spawn the host thread */
+			l->state=LWP_FREE; Nlwp--; e=EAGAIN; break; }
+		pthread_detach(l->th);			/* never joined; LWP lifecycle is via glwp */
+		LDBG("create lid=%d Nlwp=%d\n", l->lid, Nlwp);
 		rv=0; break; }
 	case 418: {	/* __gettimeofday50(tv, tz) -- 64-bit time_t */
 		uint32_t tvp=sysarg(argbase,0); struct timeval tv;
@@ -3405,13 +3397,11 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		pid=(int)sysarg(argbase,0); stp=sysarg(argbase,1);
 		opts=(int)sysarg(argbase,2)&(WNOHANG|WUNTRACED); rup=sysarg(argbase,3);
 		if(Gptrace){ int rp,rc=pt_wait(pid,&st,opts,&rp);
-			if(rc==-3){ R[PC]=ChmkPC; lwp_switch(); return; }
 			if(rc==-1){ e=EINTR; break; } if(rc==-2){ e=ECHILD; break; }
 			if(rc==1){ if(stp) w32(stp, rp? wait_status_42(st):0);
 				if(rup){ char z[80]; memset(z,0,sizeof z); guest_write(rup,z,sizeof z); }
 				rv=rp; break; } }
-		r=coop_waitpid(pid,&st,opts);
-		if(r==-2){ R[PC]=ChmkPC; lwp_switch(); return; }	/* yield to another LWP */
+		r=blk_waitpid(pid,&st,opts);
 		if(r<0){ e=errno; break; }
 		if(stp) w32(stp, r? wait_status_42(st):0);
 		if(rup){ char z[80]; memset(z,0,sizeof z); guest_write(rup,z,sizeof z); }  /* rusage50: 2 tv + 14 longs */
@@ -3502,28 +3492,10 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		if(nf>256){ e=EINVAL; break; }
 		pf=malloc(nf*sizeof *pf);
 		for(i=0;i<nf;i++){ pf[i].fd=(int32_t)r32(gp+i*8); pf[i].events=r16(gp+i*8+4); pf[i].revents=0; }
-		if(Nlwp>1){	/* cooperative: yield rather than freeze the other LWPs (see select) */
-			int64_t now=lwp_now_ms(); int slice, timedout;
-			if(!Cur->polling){ Cur->polling=1; Cur->poll_deadline = tmo<0 ? -1 : now+tmo; }
-			timedout = (Cur->poll_deadline>=0 && now>=Cur->poll_deadline);
-			slice = (!timedout && !lwp_other_runnable())
-				? (int)(Cur->poll_deadline<0 ? 50 : (Cur->poll_deadline-now>50?50:Cur->poll_deadline-now)) : 0;
-			rv=poll(pf,nf,slice);
-			if(rv<0){ Cur->polling=0; e=errno; free(pf); break; }
-			if(rv==0 && !timedout){
-				free(pf);
-				if(SigRaised){ Cur->polling=0; e=EINTR; break; }
-				R[PC]=ChmkPC;
-				if(lwp_other_runnable()) lwp_switch();
-				return;
-			}
-			Cur->polling=0;
-			for(i=0;i<nf;i++) w16(gp+i*8+6, pf[i].revents);
-			free(pf); break;
-		}
-		rv=poll(pf,nf,tmo);
-		if(rv<0) e=errno;
-		else for(i=0;i<nf;i++) w16(gp+i*8+6, pf[i].revents);
+		gil_block_enter();		/* drop the GIL so siblings run while we block */
+		rv=poll(pf,nf,tmo); if(rv<0)e=errno;
+		gil_block_leave();
+		if(rv>=0) for(i=0;i<nf;i++) w16(gp+i*8+6, pf[i].revents);
 		free(pf); break; }
 	case 25:	/* geteuid [NetBSD] */
 		if(!Knetbsd){ e=EINVAL; break; } rv=Guid; break;
@@ -4568,6 +4540,7 @@ int main(int argc, char **argv)
 	  else Dir42 = (Kern>=42); }		/* era default; "auto" refines it at load */
 	Gnet = getenv("APSIM_NET") != 0;	/* opt-in: enable BSD sockets */
 	Gptrace = getenv("APSIM_PTRACE") != 0;	/* opt-in: enable ptrace debug channel */
+	LwpDbg = getenv("APSIM_LWPDBG") != 0;	/* opt-in: trace LWP/fork lifecycle */
 	pt_init_tracer_state();
 	lwp_main_init();			/* the running context is LWP 1 */
 	Progname = argv[ai];

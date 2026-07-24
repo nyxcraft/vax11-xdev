@@ -43,8 +43,14 @@ static void exec(void)
 {
 	struct opnd ops[6];
 	for(;;){
-		if(--PreemptCtr<=0) lwp_tick();			/* cooperative yield among LWPs
-					 * (counter stays astronomically large single-LWP) */
+		if(--PreemptCtr<=0){				/* preemption point: hand the GIL
+					 * to a waiting sibling LWP so CPU-bound threads share.
+					 * Always a small slice so a freshly created 2nd LWP starts
+					 * getting turns within one slice; gil_yield is a no-op when
+					 * nobody is waiting, so single-LWP pays only the counter. */
+			PreemptCtr = PREEMPT_SLICE;
+			if(Nlwp>1) gil_yield();
+		}
 		if(R[PC]==SIG_RET_MAGIC)			/* handler returned (sentinel) */
 			do_sigreturn(SigDepth>0 ? SigSave[SigDepth-1].scp : 0);
 		if(SigRaised) deliver_signals();		/* sendsig() between instructions */
