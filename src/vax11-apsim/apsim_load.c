@@ -17,6 +17,7 @@ text_uses_42_syscall(const unsigned char *b, uint32_t n)
 	for (i = 0; i + 1 < n; i++) {
 		if (b[i] != 0xbc)
 			continue; /* chmk */
+
 		{
 			int c = b[i + 1], num;
 
@@ -26,10 +27,12 @@ text_uses_42_syscall(const unsigned char *b, uint32_t n)
 				num = b[i + 2] | (b[i + 3] << 8); /* word immediate */
 			else
 				continue;
+
 			if (num >= 64 || num == 38 || num == 40)
 				return 1; /* 4.2-only */
 		}
 	}
+
 	return 0;
 }
 
@@ -76,15 +79,20 @@ load_elf_obj(const char *path, uint32_t base, char *interp,
 
 	if (!f)
 		die("%s: cannot open", path);
+
 	fseek(f, 0, SEEK_END);
 	flen = ftell(f);
 	fseek(f, 0, SEEK_SET);
+
 	if (fread(eh, 1, 52, f) != 52)
 		die("%s: short ELF header", path);
+
 	if (eh[4] != 1 || eh[5] != 1)
 		die("%s: not ELF32 little-endian", path);
+
 	if (rd16le(eh + 18) != 75)
 		die("%s: not EM_VAX (e_machine=%u)", path, rd16le(eh + 18));
+
 	entry = rd32le(eh + 24);
 	phoff = rd32le(eh + 28);
 	phentsize = rd16le(eh + 42);
@@ -101,8 +109,10 @@ load_elf_obj(const char *path, uint32_t base, char *interp,
 		uint32_t ptype, poff, pvaddr, pfilesz, pmemsz;
 
 		fseek(f, phoff + i * phentsize, SEEK_SET);
+
 		if (fread(ph, 1, 32, f) != 32)
 			die("%s: short program header", path);
+
 		ptype = rd32le(ph + 0);
 		poff = rd32le(ph + 4);
 		pvaddr = rd32le(ph + 8) + base;
@@ -114,12 +124,16 @@ load_elf_obj(const char *path, uint32_t base, char *interp,
 
 			if (n > 255)
 				n = 255;
+
 			fseek(f, poff, SEEK_SET);
+
 			if (fread(interp, 1, n, f) != n)
 				die("%s: short PT_INTERP", path);
+
 			interp[n] = 0;
 			continue;
 		}
+
 		if (ptype != 1)
 			continue; /* PT_LOAD only */
 
@@ -128,26 +142,35 @@ load_elf_obj(const char *path, uint32_t base, char *interp,
 
 			if (flen < 0 || (uint64_t)poff + pfilesz > (uint64_t)flen) /* must fit the file */
 				die("%s: PT_LOAD off/filesz (0x%x/0x%x) exceed the %ld-byte file", path, poff, pfilesz, flen);
+
 			seg = malloc(pfilesz);
+
 			if (!seg)
 				die("%s: out of memory loading segment", path);
+
 			fseek(f, poff, SEEK_SET);
 
 			if (fread(seg, 1, pfilesz, f) != pfilesz) {
 				free(seg);
 				die("%s: short PT_LOAD read", path);
 			}
+
 			guest_write(pvaddr, seg, pfilesz);
 			free(seg);
 		}
+
 		if (is_main && poff <= phoff && phoff < poff + pfilesz) /* segment holding the phdrs */
 			NB_phdr_va = pvaddr + (phoff - poff);
+
 		if (pvaddr + pmemsz > top)
 			top = pvaddr + pmemsz; /* bss reads as 0 (calloc'd pages) */
 	}
+
 	fclose(f);
+
 	if (ptop)
 		*ptop = top;
+
 	return entry + base;
 }
 
@@ -170,13 +193,17 @@ load_elf(const char *path)
 		 * The interp path is a guest path -- map it under APSIM_ROOT. */
 		NB_interp_base = RTLD_BASE;
 		start = load_elf_obj(hostpath_s(interp), RTLD_BASE, 0, 0, 0);
+
 		if (Dbg || Trace)
 			fprintf(stderr, "apsim: interp %s at 0x%08x\n", interp, RTLD_BASE);
 	}
+
 	Knetbsd = 1;
 	KernAuto = 0; /* ELF VAX == NetBSD personality */
+
 	if (Dbg || Trace)
 		fprintf(stderr, "apsim: loaded ELF32-VAX, entry=0x%08x brk=0x%08x\n", start, Brk);
+
 	/* NetBSD/vax setregs starts a process at e_entry + 2: the entry symbol
 	 * begins with a 2-byte procedure register-save mask.  Static crt0 pads
 	 * the slot with `nop;nop` (why entering at +0 used to work) but
@@ -200,6 +227,7 @@ load_image(const char *path)
 		fclose(f);
 		die("%s: short header", path);
 	}
+
 	fclose(f);
 	/* publish the guest program name as this host process's comm: it is
 	 * where KERN_PROC2 (guest ps) reads p_comm back from, and it survives
@@ -209,10 +237,13 @@ load_image(const char *path)
 
 		prctl(PR_SET_NAME, b ? b + 1 : path);
 	}
+
 	if (m[0] == 0x7f && m[1] == 'E' && m[2] == 'L' && m[3] == 'F')
 		return load_elf(path);
+
 	if (!ForceNetbsd)
 		Knetbsd = 0; /* a.out is BSD unless APSIM_KERNEL=netbsd forced it */
+
 	return load_aout(path) + 2;
 }
 
@@ -228,8 +259,10 @@ load_aout(const char *path)
 
 	if (!f)
 		die("%s: cannot open", path);
+
 	if (fread(hdr, 1, 32, f) != 32)
 		die("%s: short header", path);
+
 	magic = hdr[0] | hdr[1] << 8 | hdr[2] << 16 | (uint32_t)hdr[3] << 24;
 	text = hdr[4] | hdr[5] << 8 | hdr[6] << 16 | (uint32_t)hdr[7] << 24;
 	data = hdr[8] | hdr[9] << 8 | hdr[10] << 16 | (uint32_t)hdr[11] << 24;
@@ -241,19 +274,25 @@ load_aout(const char *path)
 	(void)syms;
 	(void)trsize;
 	(void)drsize;
+
 	if (magic != OMAGIC && magic != NMAGIC && magic != ZMAGIC)
 		die("%s: not a VAX a.out (magic 0%o)", path, magic);
+
 	toff = (magic == ZMAGIC) ? 1024 : 32;
 	fseek(f, 0, SEEK_END);
 	flen = ftell(f);
 	fseek(f, toff, SEEK_SET);
 	{
 		uint64_t need = (uint64_t)text + data; /* checked: no 32-bit wrap, must fit the file */
+
 		if (flen < 0 || (uint64_t)toff + need > (uint64_t)flen)
 			die("%s: header text/data (0x%x/0x%x) exceed the %ld-byte file", path, text, data, flen);
+
 		buf = malloc(need ? need : 1);
+
 		if (!buf)
 			die("%s: out of memory loading image", path);
+
 		if (fread(buf, 1, need, f) != need)
 			die("%s: short read", path);
 	}
@@ -261,23 +300,30 @@ load_aout(const char *path)
 
 	if (KernAuto) { /* re-detect the era for each loaded image */
 		Kern = text_uses_42_syscall(buf, text) ? 42 : 41;
+
 		if (!DirfmtExplicit)
 			Dir42 = (Kern >= 42);
+
 		if (Dbg || Trace)
 			fprintf(stderr, "apsim: kernel auto-detected %s (%s dirs)\n",
 				Kern >= 42 ? "4.2+" : "<=4.1", Dir42 ? "FFS" : "16-byte");
 	}
+
 	/* text at VA 0; data follows (NMAGIC/ZMAGIC page-align data start) */
 	va = 0;
+
 	for (i = 0; i < text; i++)
 		wb(va + i, buf[i]);
+
 	{
 		uint32_t datava = (magic == OMAGIC) ? text : ((text + PGSZ - 1) & ~(PGSZ - 1));
 
 		/* 4.1 rounds to NBPG=512, not host PGSZ; data VA = round(text,512) */
 		datava = (magic == OMAGIC) ? text : ((text + 511) & ~511u);
+
 		for (i = 0; i < data; i++)
 			wb(datava + i, buf[text + i]);
+
 		Brk = datava + data + bss;
 	}
 	free(buf);
@@ -297,8 +343,10 @@ setup_stack(int argc, char **argv, char **envp)
 
 	for (i = 0; i < argc; i++)
 		nc += strlen(argv[i]) + 1, na++;
+
 	for (i = 0; envp && envp[i]; i++)
 		nc += strlen(envp[i]) + 1, na++, ne++, envc++;
+
 	/* string area just below USRSTACK */
 	ucp = USRSTACK - nc - 4;
 	/* pointer array: argc word + na ptrs + null + null */
@@ -315,6 +363,7 @@ setup_stack(int argc, char **argv, char **envp)
 			guest_write(strp, argv[i], strlen(argv[i]) + 1);
 			strp += strlen(argv[i]) + 1;
 		}
+
 		w32(ap, 0);
 		ap += 4; /* argv null */
 
@@ -324,6 +373,7 @@ setup_stack(int argc, char **argv, char **envp)
 			guest_write(strp, envp[i], strlen(envp[i]) + 1);
 			strp += strlen(envp[i]) + 1;
 		}
+
 		w32(ap, 0);
 		ap += 4; /* envp null */
 	}
@@ -360,6 +410,7 @@ setup_stack_nb(int argc, char **argv, char **envp)
 	unsigned na = 0;
 	uint32_t nc = 0, ps, strbase, arr, p, strp, argv_arr, env_arr, words;
 	int envc = 0, i;
+
 	for (i = 0; i < argc; i++)
 		nc += strlen(argv[i]) + 1;
 
@@ -367,6 +418,7 @@ setup_stack_nb(int argc, char **argv, char **envp)
 		nc += strlen(envp[i]) + 1;
 		envc++;
 	}
+
 	aux[na++] = NB_AT_PHDR;
 	aux[na++] = NB_phdr_va;
 	aux[na++] = NB_AT_PHENT;
@@ -409,6 +461,7 @@ setup_stack_nb(int argc, char **argv, char **envp)
 		guest_write(strp, argv[i], strlen(argv[i]) + 1);
 		strp += strlen(argv[i]) + 1;
 	}
+
 	w32(p, 0);
 	p += 4;
 	env_arr = p;
@@ -419,6 +472,7 @@ setup_stack_nb(int argc, char **argv, char **envp)
 		guest_write(strp, envp[i], strlen(envp[i]) + 1);
 		strp += strlen(envp[i]) + 1;
 	}
+
 	w32(p, 0);
 	p += 4;
 
@@ -426,6 +480,7 @@ setup_stack_nb(int argc, char **argv, char **envp)
 		w32(p, aux[i]);
 		p += 4;
 	}
+
 	w32(ps + 0, argv_arr);
 	w32(ps + 4, argc);
 	w32(ps + 8, env_arr);

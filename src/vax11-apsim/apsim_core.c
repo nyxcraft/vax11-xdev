@@ -28,6 +28,7 @@ pageptr(uint32_t va, int alloc)
 	if (!l2) {
 		if (!alloc)
 			return 0;
+
 		l2 = calloc(1u << L2BITS, sizeof *l2);
 		L1[i1] = l2;
 	}
@@ -35,8 +36,10 @@ pageptr(uint32_t va, int alloc)
 	if (!l2[i2]) {
 		if (!alloc)
 			return 0;
+
 		l2[i2] = calloc(PGSZ, 1);
 	}
+
 	return l2[i2];
 }
 
@@ -60,8 +63,10 @@ shm_att_of(uint32_t va) /* attachment covering va, or -1 */
 	int i;
 
 	for (i = 0; i < SHMATT_MAX; i++)
+
 		if (Shmatt[i].host && va - Shmatt[i].gva < Shmatt[i].npg * PGSZ)
 			return i;
+
 	return -1;
 }
 
@@ -79,11 +84,14 @@ set_page(uint32_t va, unsigned char *p)
 	if (!l2) {
 		if (!p)
 			return;
+
 		l2 = calloc(1u << L2BITS, sizeof *l2);
 		L1[i1] = l2;
 	}
+
 	if (p && l2[i2] && shm_att_of(va) < 0)
 		free(l2[i2]);
+
 	l2[i2] = p;
 }
 
@@ -106,10 +114,13 @@ mem_reset(void)
 			if (l2[j] && shm_att_of(va) < 0)
 				free(l2[j]); /* skip foreign */
 		}
+
 		free(l2);
 		L1[i] = 0;
 	}
+
 	for (k = 0; k < SHMATT_MAX; k++) /* exec detaches every attachment */
+
 		if (Shmatt[k].host) {
 			shmdt(Shmatt[k].host);
 			Shmatt[k].host = 0;
@@ -124,8 +135,10 @@ rb(uint32_t va)
 	/* an unmapped page reads as zero: bss and fresh stack are
 	 * zero-filled memory in a real address space, and the guest never
 	 * sees a fault for touching them.  (Writes allocate on demand.) */
+
 	if (!p)
 		return 0;
+
 	return p[va & PGMASK];
 }
 
@@ -139,6 +152,7 @@ wb(uint32_t va, unsigned char v)
 
 	if (g_watch && va >= g_watch && va < g_watch + 4)
 		fprintf(stderr, "[watch %08x <- %02x @pc=%08x  (was %02x)]\n", va, v, g_pc, p[va & PGMASK]);
+
 	p[va & PGMASK] = v;
 }
 
@@ -211,6 +225,7 @@ trace_reopen(void)
 
 	if (!d || !(Trace || TraceSys))
 		return;
+
 	snprintf(path, sizeof path, "%s/trace.%d", d, (int)getpid());
 	freopen(path, "w", stderr);
 	setvbuf(stderr, 0, _IOLBF, 0);
@@ -237,9 +252,12 @@ pcring_dump(void)
 
 	if (cnt == 0)
 		return; /* nothing executed yet */
+
 	fprintf(stderr, "apsim: recent PCs (oldest..newest):");
+
 	for (k = 0; k < cnt; k++)
 		fprintf(stderr, " %08x", g_pcring[(first + k) % PCRING_N]);
+
 	fprintf(stderr, "\n");
 }
 
@@ -322,9 +340,11 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 			d = (int8_t)rb(*pc), *pc += 1;
 		else
 			d = (int16_t)r16(*pc), *pc += 2;
+
 		o->addr = *pc + d; /* target (pc already past displacement) */
 		return;
 	}
+
 	spec = rb((*pc)++);
 	mode = (spec >> 4) & 0xf;
 	reg = spec & 0xf;
@@ -346,10 +366,12 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 				o->val = (f << 16);
 				o->val2 = 0;
 			} /* D low word carries the F-ish bits swapped */
+
 			/* NB: exact D short-literal layout handled where used */
 			o->val = f;
 			o->val2 = 0;
 		}
+
 		return;
 	}
 
@@ -365,6 +387,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 		if (!o->isreg) {
 			if (access == ACCR || access == ACCM) {
 				o->val = loadn(o->addr, nb);
+
 				if (nb >= 8)
 					o->val2 = r32(o->addr + 4);
 
@@ -374,6 +397,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 				}
 			}
 		}
+
 		return;
 	}
 
@@ -384,6 +408,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 
 		if (access == ACCR || access == ACCM) {
 			o->val = R[reg];
+
 			if (nb >= 8)
 				o->val2 = R[(reg + 1) & 15];
 
@@ -392,6 +417,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 				o->val4 = R[(reg + 3) & 15];
 			}
 		}
+
 		return;
 	case 6: /* (Rn) */
 		o->addr = R[reg];
@@ -405,6 +431,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 			o->lit = 1;
 			o->addr = *pc;
 			o->val = loadn(*pc, nb < 8 ? nb : 4);
+
 			if (nb >= 8)
 				o->val2 = r32(*pc + 4);
 
@@ -412,9 +439,11 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 				o->val3 = r32(*pc + 8);
 				o->val4 = r32(*pc + 12);
 			}
+
 			*pc += nb;
 			return;
 		}
+
 		o->addr = R[reg];
 		R[reg] += nb;
 		break;
@@ -427,6 +456,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 			o->addr = r32(R[reg]);
 			R[reg] += 4;
 		}
+
 		break;
 	case 10:
 	case 11: /* byte displacement (deferred if 11) */
@@ -438,24 +468,30 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 								 : 4;
 		int32_t d;
 		uint32_t ea;
+
 		if (dn == 1)
 			d = (int8_t)rb(*pc), *pc += 1;
 		else if (dn == 2)
 			d = (int16_t)r16(*pc), *pc += 2;
 		else
 			d = (int32_t)r32(*pc), *pc += 4;
+
 		ea = (reg == PC ? *pc : R[reg]) + d;
+
 		if (mode & 1)
 			ea = r32(ea); /* deferred: one more indirection */
+
 		o->addr = ea;
 		break;
 	}
+
 	default:
 		die("bad addressing mode %d (pc=0x%08x)", mode, R[PC]);
 	}
 
 	if (access == ACCR || access == ACCM) {
 		o->val = loadn(o->addr, nb < 8 ? nb : 4);
+
 		if (nb == 8)
 			o->val2 = r32(o->addr + 4);
 	}
@@ -516,8 +552,10 @@ sext(uint32_t v, int type)
 {
 	if (type == TYPB)
 		return (int8_t)v;
+
 	if (type == TYPW)
 		return (int16_t)v;
+
 	return (int32_t)v;
 }
 

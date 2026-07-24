@@ -14,10 +14,13 @@ fl_g2h(int gf)
 
 	if (gf & 0x04)
 		hf |= O_NONBLOCK;
+
 	if (gf & 0x08)
 		hf |= O_APPEND;
+
 	if (gf & 0x40)
 		hf |= O_ASYNC;
+
 	return hf;
 }
 
@@ -25,12 +28,16 @@ int
 fl_h2g(int hf)
 {
 	int gf = hf & 3; /* access mode matches */
+
 	if (hf & O_NONBLOCK)
 		gf |= 0x04;
+
 	if (hf & O_APPEND)
 		gf |= 0x08;
+
 	if (hf & O_ASYNC)
 		gf |= 0x40;
+
 	return gf;
 }
 
@@ -45,6 +52,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 		code = r32(argbase);
 		argbase += 4;
 	} /* indirect */
+
 	if (TraceSys)
 		fprintf(stderr, "[L%d sys %u]", Cur ? Cur->lid : 0, code);
 
@@ -57,22 +65,27 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		if (n > GIOMAX)
 			n = GIOMAX; /* clamp: a short write is legal */
+
 		tmp = malloc(n ? n : 1);
 
 		if (!tmp) {
 			e = ENOMEM;
 			break;
 		}
+
 		guest_read(buf, tmp, n);
 		gil_block_enter(); /* a write to a full pipe/socket blocks;
 				    * drop the GIL so siblings run meanwhile */
 		rv = write(fd, tmp, n);
+
 		if (rv < 0)
 			e = errno;
+
 		gil_block_leave();
 		free(tmp);
 		break;
 	}
+
 	case 3: { /* read(fd,buf,n) */
 		uint32_t fd = sysarg(argbase, 0), buf = sysarg(argbase, 1), n = sysarg(argbase, 2);
 		char *tmp;
@@ -83,21 +96,26 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			if ((long)n > avail)
 				n = avail;
+
 			if ((long)n < 0)
 				n = 0;
+
 			guest_write(buf, ds->buf + ds->off, n);
 			ds->off += n;
 			rv = n;
 			break;
 		}
+
 		if (n > 16 * 1024 * 1024)
 			n = 16 * 1024 * 1024;
+
 		tmp = malloc(n ? n : 1);
 
 		if (!tmp) {
 			e = ENOMEM;
 			break;
 		}
+
 		if (LwpDbg && n <= 4) { /* guest backtrace via the VAX frame chain (fp -> saved
 					 * pc@+16, saved fp@+12): small reads are the interesting
 					 * ones (event pipes, single-byte drains).  Symbolize the
@@ -111,20 +129,27 @@ do_syscall(uint32_t code, uint32_t argbase)
 				fprintf(stderr, " %08x", r32(f + 16));
 				f = r32(f + 12);
 			}
+
 			fprintf(stderr, "\n");
 		}
 		gil_block_enter(); /* a read on a pipe/socket/tty blocks;
 				    * drop the GIL so a sibling can fill it */
 		rv = read(fd, tmp, n);
+
 		if (rv < 0)
 			e = errno;
+
 		gil_block_leave();
+
 		if (LwpDbg && n <= 4)
 			LDBG("read exit  fd=%u -> %ld\n", fd, rv);
+
 		if (Dbg)
 			fprintf(stderr, "[read fd=%u n=%u -> %ld]\n", fd, n, rv);
+
 		if (rv >= 0)
 			guest_write(buf, tmp, rv);
+
 		free(tmp);
 		break;
 	}
@@ -135,26 +160,36 @@ do_syscall(uint32_t code, uint32_t argbase)
 		int fl = sysarg(argbase, 1);
 		int hf = (fl & 3) == 0 ? O_RDONLY : (fl & 3) == 1 ? O_WRONLY
 								  : O_RDWR;
+
 		if (fl & 0004)
 			hf |= O_NONBLOCK; /* FNDELAY */
+
 		if (fl & 0010)
 			hf |= O_APPEND; /* FAPPEND */
+
 		if (fl & 01000)
 			hf |= O_CREAT; /* FCREAT  */
+
 		if (fl & 02000)
 			hf |= O_TRUNC; /* FTRUNC  */
+
 		if (fl & 04000)
 			hf |= O_EXCL; /* FEXCL   */
+
 		rv = open(p, hf, sysarg(argbase, 2) & 0777);
+
 		if (rv < 0)
 			e = errno;
 		else {
 			struct stat st; /* snapshot directories for read() */
+
 			if (fstat(rv, &st) == 0 && S_ISDIR(st.st_mode))
 				dir_open((int)rv, p);
 		}
+
 		if (TraceSys || Dbg)
 			fprintf(stderr, "{open %s = %ld}\n", p, rv);
+
 		break;
 	}
 	case 6: /* close */
@@ -166,15 +201,19 @@ do_syscall(uint32_t code, uint32_t argbase)
 				q->fd = 0;
 		}
 		rv = close(sysarg(argbase, 0));
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	case 8: { /* creat(path,mode) */
 		char *p = hostpath(sysarg(argbase, 0));
 
 		rv = open(p, O_WRONLY | O_CREAT | O_TRUNC, sysarg(argbase, 1) & 0777);
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	}
 	case 19: { /* lseek(fd,off,whence) */
@@ -186,17 +225,23 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			long no = wh == 0 ? o : wh == 1 ? ds->off + o
 							: ds->len + o;
+
 			if (no < 0)
 				no = 0;
+
 			if (no > ds->len)
 				no = ds->len;
+
 			ds->off = no;
 			rv = no;
 			break;
 		}
+
 		rv = lseek(sysarg(argbase, 0), (int32_t)sysarg(argbase, 1), sysarg(argbase, 2));
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	}
 	case 20: /* getpid */
@@ -227,30 +272,38 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		if (nfds > 256)
 			nfds = 256;
+
 		FD_ZERO(&rset);
 		FD_ZERO(&wset);
 		FD_ZERO(&eset);
 
 		if (rp) {
 			for (i = 0; i < (int)nfds; i++)
+
 				if (r32(rp + (i / 32) * 4) & (1u << (i % 32)))
 					FD_SET(i, &rset);
+
 			rpp = &rset;
 		}
 
 		if (wp) {
 			for (i = 0; i < (int)nfds; i++)
+
 				if (r32(wp + (i / 32) * 4) & (1u << (i % 32)))
 					FD_SET(i, &wset);
+
 			wpp = &wset;
 		}
 
 		if (ep) {
 			for (i = 0; i < (int)nfds; i++)
+
 				if (r32(ep + (i / 32) * 4) & (1u << (i % 32)))
 					FD_SET(i, &eset);
+
 			epp = &eset;
 		}
 
@@ -259,48 +312,66 @@ do_syscall(uint32_t code, uint32_t argbase)
 			tv.tv_usec = (int32_t)r32(tp + (code == 417 ? 8 : 4));
 			tvp = &tv;
 		}
+
 		gil_block_enter(); /* drop the GIL so siblings run while we block;
 				    * EINTR is handled by the generic ERESTART filter below */
 		rv = select((int)nfds, rpp, wpp, epp, tvp);
+
 		if (rv < 0)
 			e = errno;
+
 		gil_block_leave();
+
 		if (rv < 0)
 			break;
+
 		nw = (nfds + 31) / 32; /* write the ready masks back (cleared on timeout) */
+
 		if (rp)
+
 			for (i = 0; i < (int)nw; i++) {
 				uint32_t w = 0;
 
 				for (b = 0; b < 32; b++) {
 					fd = i * 32 + b;
+
 					if (fd < (int)nfds && FD_ISSET(fd, &rset))
 						w |= (1u << b);
 				}
+
 				w32(rp + i * 4, w);
 			}
+
 		if (wp)
+
 			for (i = 0; i < (int)nw; i++) {
 				uint32_t w = 0;
 
 				for (b = 0; b < 32; b++) {
 					fd = i * 32 + b;
+
 					if (fd < (int)nfds && FD_ISSET(fd, &wset))
 						w |= (1u << b);
 				}
+
 				w32(wp + i * 4, w);
 			}
+
 		if (ep)
+
 			for (i = 0; i < (int)nw; i++) {
 				uint32_t w = 0;
 
 				for (b = 0; b < 32; b++) {
 					fd = i * 32 + b;
+
 					if (fd < (int)nfds && FD_ISSET(fd, &eset))
 						w |= (1u << b);
 				}
+
 				w32(ep + i * 4, w);
 			}
+
 		break;
 	}
 	case 116: { /* gettimeofday(tvp, tzp) */
@@ -333,6 +404,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			memset(b, 0, 8);
 			guest_write(tzp, (char *)b, 8);
 		}
+
 		rv = 0;
 		break;
 	}
@@ -352,8 +424,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 		if (Knetbsd) {
 			if (fchdir(sysarg(argbase, 0)) < 0)
 				e = errno;
+
 			break;
 		}
+
 		ep = getenv("APSIM_EPOCH");
 		rv = ep ? strtoul(ep, 0, 0) : (getenv("APSIM_DET") ? 1000000000 : time(0));
 		break;
@@ -382,6 +456,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = errno;
 		else
 			put_guest_stat(sysarg(argbase, 1), &st);
+
 		break;
 	}
 	case 28: { /* fstat(fd, buf) */
@@ -391,31 +466,38 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = errno;
 		else
 			put_guest_stat(sysarg(argbase, 1), &st);
+
 		break;
 	}
 	case 10: /* unlink(path) */
 		if (unlink(hostpath_nf(sysarg(argbase, 0))) < 0)
 			e = errno;
+
 		break;
 	case 12: /* chdir(path) */
 		if (chdir(hostpath(sysarg(argbase, 0))) < 0)
 			e = errno;
+
 		break;
 	case 33: /* access(path, mode) */
 		if (access(hostpath(sysarg(argbase, 0)), sysarg(argbase, 1)) < 0)
 			e = errno;
+
 		break;
 	case 15: /* chmod(path, mode) */
 		if (chmod(hostpath(sysarg(argbase, 0)), sysarg(argbase, 1) & 07777) < 0)
 			e = errno;
+
 		break;
 	case 9: /* link(name1, name2) */
 		if (link(hostpath(sysarg(argbase, 0)), hostpath_nf(sysarg(argbase, 1))) < 0)
 			e = errno;
+
 		break;
 	case 128: /* rename(from, to) */
 		if (rename(hostpath_nf(sysarg(argbase, 0)), hostpath_nf(sysarg(argbase, 1))) < 0)
 			e = errno;
+
 		break;
 	case 41: { /* dup(oldfd) or dup2 when the 0100 bit is set on oldfd */
 		uint32_t of = sysarg(argbase, 0);
@@ -424,19 +506,24 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = dup2(of & ~0100, sysarg(argbase, 1)); /* dup2(old,new) */
 		else
 			rv = dup(of);
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	}
 	case 90: /* dup2(oldd, newd) -- 4.2/4.3 real dup2 (sh pipe fd wiring) */
 		rv = dup2(sysarg(argbase, 0), sysarg(argbase, 1));
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	case 92: { /* fcntl(fd, cmd, arg) -- cmds 0..4 (F_DUPFD/GETFD/SETFD/
 		    * GETFL/SETFL) share numbers with the host; FD_CLOEXEC==1
 		    * both.  Used by sh/cc for close-on-exec + fd duplication. */
 		int fd = sysarg(argbase, 0), cmd = sysarg(argbase, 1), arg = sysarg(argbase, 2);
+
 		if (Knetbsd) { /* NetBSD's higher fcntl cmds diverge from the host's --
 				* notably F_DUPFD_CLOEXEC=12 (Linux F_SETLEASE!), which
 				* ksh uses to stash /dev/tty at a high fd; passing it raw
@@ -454,8 +541,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			case 3:
 				rv = fcntl(fd, F_GETFL);
+
 				if (rv >= 0)
 					rv = fl_h2g(rv);
+
 				break;
 			case 4:
 				rv = fcntl(fd, F_SETFL, fl_g2h(arg));
@@ -471,19 +560,26 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 				if (mx < 0 || mx > 4096)
 					mx = 4096;
+
 				for (i = fd; i < mx; i++)
+
 					if (!pt_is_internal(i))
 						close(i); /* keep our channels */
+
 				rv = 0;
 				break;
 			}
+
 			case 11: { /* F_MAXFD: highest open fd */
 				int i;
 
 				rv = -1;
+
 				for (i = 0; i < 256; i++)
+
 					if (fcntl(i, F_GETFD) >= 0)
 						rv = i;
+
 				break;
 			}
 			case 12:
@@ -493,13 +589,16 @@ do_syscall(uint32_t code, uint32_t argbase)
 				rv = fcntl(fd, cmd, arg);
 				break;
 			}
+
 			if (rv < 0)
 				e = errno;
+
 			break;
 		}
 
 		if (cmd == 3) {
 			rv = fcntl(fd, F_GETFL);
+
 			if (rv >= 0)
 				rv = fl_h2g(rv);
 		} /* 4.2 F_GETFL */
@@ -507,8 +606,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = fcntl(fd, F_SETFL, fl_g2h(arg)); /* 4.2 F_SETFL (FNDELAY=04) */
 		else
 			rv = fcntl(fd, cmd, arg);
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	}
 	case 60: /* umask(mask) */
@@ -539,13 +640,16 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 				if (len > GIOMAX)
 					len = GIOMAX;
+
 				tmp = malloc(len);
 
 				if (!tmp) {
 					if (tot == 0)
 						e = ENOMEM;
+
 					break;
 				}
+
 				guest_read(base, tmp, len);
 				long w = write(fd, tmp, len);
 				free(tmp);
@@ -553,13 +657,17 @@ do_syscall(uint32_t code, uint32_t argbase)
 				if (w < 0) {
 					if (tot == 0)
 						e = errno;
+
 					break;
 				}
+
 				tot += w;
+
 				if (w < (long)len)
 					break;
 			}
 		}
+
 		rv = tot;
 		break;
 	}
@@ -583,6 +691,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 		}
 		else
 			e = EINVAL;
+
 		break;
 	}
 	case 37: { /* kill(pid,sig) */
@@ -607,9 +716,11 @@ do_syscall(uint32_t code, uint32_t argbase)
 			int hs = (gsig >= 1 && gsig < 32) ? sig_g2h(gsig) : gsig;
 
 			rv = kill(pid, hs ? hs : gsig);
+
 			if (rv < 0)
 				e = errno;
 		}
+
 		break;
 	}
 	case 29: /* pause */
@@ -626,28 +737,38 @@ do_syscall(uint32_t code, uint32_t argbase)
 		  * reach getpgid() -- doing so returned ESRCH and made ksh
 		  * disable job control ("j_init: getpgrp() failed"). */
 		rv = getpgid(Knetbsd ? 0 : (pid_t)sysarg(argbase, 0));
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	case 207: /* getpgid(pid) [NetBSD] */
 		rv = getpgid((pid_t)sysarg(argbase, 0));
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	case 286: /* getsid(pid) [NetBSD] */
 		rv = getsid((pid_t)sysarg(argbase, 0));
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	case 147: /* setsid(void) [NetBSD] -- new session/pgrp */
 		rv = setsid();
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	case 82: /* setpgrp(pid, pgrp) / NetBSD setpgid(pid, pgrp) */
 		rv = setpgid((pid_t)sysarg(argbase, 0), (pid_t)sysarg(argbase, 1));
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	case 2:
 	case 66:
@@ -658,24 +779,30 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		if (pid < 0) {
 			syscall_ret(0, 0, errno);
+
 			if (TraceSys)
 				fprintf(stderr, " -> err\n");
+
 			return;
 		}
 
 		if (pid == 0) {
 			if (mt)
 				lwp_fork_child_reset(); /* survive a multithreaded fork */
+
 			LDBG("fork child (mt=%d) Nlwp=%d\n", mt, Nlwp);
 			R[0] = getppid();
 			R[1] = 1;
 			trace_reopen(); /* child: own trace file */
+
 			if (Gptrace) {	/* a forked child is untraced and is nobody's tracer
 					 * yet: drop inherited channels/table (real ptrace has
 					 * no TRACEFORK here) so it starts clean */
 				int fi;
+
 				for (fi = 0; fi < PtFdN; fi++)
 					close(PtFd[fi]);
+
 				PtFdN = 0;
 				PtListen = -1;
 				PtToTracer = -1;
@@ -688,9 +815,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 			R[0] = pid;
 			R[1] = 0;
 		} /* parent: child pid */
+
 		CC_C = 0;
+
 		if (TraceSys)
 			fprintf(stderr, " -> fork %s\n", pid == 0 ? "child" : "parent");
+
 		return;
 	}
 	case 7: { /* old (4.1) wait(&status) -- blocking, any child */
@@ -717,17 +847,21 @@ do_syscall(uint32_t code, uint32_t argbase)
 				return;
 			}
 		}
+
 		pid = blk_waitpid(-1, &st, 0);
 
 		if (pid < 0) {
 			e = errno;
 			break;
 		}
+
 		R[0] = pid;
 		R[1] = wait_status_42(st);
 		CC_C = 0;
+
 		if (TraceSys)
 			fprintf(stderr, " -> pid %d st %x\n", pid, R[1]);
+
 		return;
 	}
 	case 84: { /* wait(&status) / wait3(&status, options, &rusage).  The 4.2/4.3
@@ -762,12 +896,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 					memset(z, 0, sizeof z);
 					guest_write(rup, z, sizeof z);
 				}
+
 				R[0] = rp;
 				R[1] = (rp == 0) ? 0 : wait_status_42(st);
 				CC_C = 0;
 				return;
 			}
 		}
+
 		pid = blk_waitpid(-1, &st, opts);
 
 		if (pid < 0) {
@@ -781,11 +917,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 			memset(z, 0, sizeof z);
 			guest_write(rup, z, sizeof z);
 		} /* rusage: zeroed */
+
 		R[0] = pid;
 		R[1] = (pid == 0) ? 0 : wait_status_42(st);
 		CC_C = 0; /* WNOHANG: pid 0 = none ready */
+
 		if (TraceSys)
 			fprintf(stderr, " -> pid %d st %x\n", pid, R[1]);
+
 		return;
 	}
 	case 42: { /* pipe -> r0=readfd, r1=writefd */
@@ -795,22 +934,29 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = errno;
 			break;
 		}
+
 		R[0] = fds[0];
 		R[1] = fds[1];
 		CC_C = 0;
+
 		if (TraceSys)
 			fprintf(stderr, " -> pipe %d,%d\n", fds[0], fds[1]);
+
 		return;
 	}
 	case 11: /* exec(path, argv) -- envp inherited (kept as current) */
 		e = do_execve(sysarg(argbase, 0), sysarg(argbase, 1), 0);
+
 		if (e == 0)
 			return; /* new image running */
+
 		break;
 	case 59: /* execve(path, argv, envp) */
 		e = do_execve(sysarg(argbase, 0), sysarg(argbase, 1), sysarg(argbase, 2));
+
 		if (e == 0)
 			return;
+
 		break;
 	case 43: { /* times(buf) [V7..4.3]  /  getegid [NetBSD] */
 		uint32_t buf;
@@ -820,6 +966,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = Ggid;
 			break;
 		}
+
 		buf = sysarg(argbase, 0);
 		c = clock();
 		w32(buf + 0, (uint32_t)c);
@@ -856,6 +1003,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 								   * = 4.2 default: restart */
 			sync_sigign(sig);
 		}
+
 		rv = 0;
 		break;
 	}
@@ -884,9 +1032,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		do_sigreturn(scp); /* context fully replaced -- no syscall_ret */
+
 		if (TraceSys)
 			fprintf(stderr, " -> sigreturn\n");
+
 		return;
 	}
 	case 111: /* sigpause(mask): unblock per mask and wait for a signal.  The
@@ -907,6 +1058,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 		if (ss) {
 			AltSp = r32(ss + 0);
 		} /* new signal stack pointer */
+
 		rv = 0;
 		break;
 	}
@@ -919,6 +1071,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = errno;
 		else
 			put_guest_stat42(sysarg(argbase, 1), &st);
+
 		break;
 	}
 	case 40: { /* lstat(path, buf) */
@@ -929,6 +1082,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = errno;
 		else
 			put_guest_stat42(sysarg(argbase, 1), &st);
+
 		break;
 	}
 	case 62: { /* fstat(fd,buf) [BSD]  /  fcntl(fd,cmd,arg) [System III] */
@@ -936,14 +1090,18 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		if (Ksys3) {
 			rv = fcntl(sysarg(argbase, 0), sysarg(argbase, 1), sysarg(argbase, 2));
+
 			if (rv < 0)
 				e = errno;
+
 			break;
 		}
+
 		if (fstat(sysarg(argbase, 0), &st) < 0)
 			e = errno;
 		else
 			put_guest_stat42(sysarg(argbase, 1), &st);
+
 		break;
 	}
 	case 63: { /* ulimit(cmd, newlimit) -- System III user limits (BSD leaves 63 unused) */
@@ -957,6 +1115,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = 64; /* max open files */
 		else
 			e = EINVAL;
+
 		break;
 	}
 	/* ---- System V IPC (APSIM_KERNEL=svr2): all reserved/nosys in BSD ---- */
@@ -965,6 +1124,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		e = EPERM;
 		break; /* faithful: unprivileged guest can't lock */
 	case 52: {     /* shmsys(id, ...) : calls[] = {shmat, shmctl, shmdt, shmget} */
@@ -974,12 +1134,15 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		id = (int)sysarg(argbase, 0);
 
 		if (id == 3) { /* shmget(key, size, shmflg) */
 			rv = shmget((key_t)sysarg(argbase, 1), (size_t)sysarg(argbase, 2), (int)sysarg(argbase, 3));
+
 			if (rv < 0)
 				e = errno;
+
 			break;
 		}
 
@@ -996,9 +1159,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 				e = errno;
 				break;
 			}
+
 			npg = ((uint32_t)hs.shm_segsz + PGMASK) >> PGBITS;
+
 			if (!npg)
 				npg = 1;
+
 			for (slot = 0; slot < SHMATT_MAX && Shmatt[slot].host; slot++)
 				;
 
@@ -1014,13 +1180,16 @@ do_syscall(uint32_t code, uint32_t argbase)
 					e = EINVAL;
 					break;
 				}
+
 				gva = addr;
 			}
 			else {
 				gva = Shm_next;
 				Shm_next += (npg << PGBITS) + PGSZ;
 			}
+
 			for (k = 0; k < npg; k++) /* refuse overlap with a live attachment */
+
 				if (shm_att_of(gva + (k << PGBITS)) >= 0)
 					break;
 
@@ -1028,6 +1197,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				e = EINVAL;
 				break;
 			}
+
 			/* Always attach the HOST side read-write: apsim has no per-page
 			 * protection, and a host-RO page would turn a guest store into a
 			 * host SIGSEGV.  SHM_RDONLY thus reads correctly but does not
@@ -1038,8 +1208,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 				e = errno;
 				break;
 			}
+
 			for (k = 0; k < npg; k++)
 				set_page(gva + (k << PGBITS), (unsigned char *)hp + (k << PGBITS));
+
 			Shmatt[slot].gva = gva;
 			Shmatt[slot].npg = npg;
 			Shmatt[slot].host = (unsigned char *)hp;
@@ -1057,8 +1229,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 				e = EINVAL;
 				break;
 			}
+
 			for (k = 0; k < Shmatt[a].npg; k++)
 				set_page(Shmatt[a].gva + (k << PGBITS), 0);
+
 			shmdt(Shmatt[a].host);
 			Shmatt[a].host = 0;
 			rv = 0;
@@ -1075,8 +1249,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 					e = errno;
 					break;
 				}
+
 				if (bp)
 					shmid_h2g(bp, &hs);
+
 				rv = 0;
 				break;
 			}
@@ -1086,6 +1262,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 					e = errno;
 					break;
 				} /* seed */
+
 				if (bp)
 					ipcperm_g2h(bp + 0, &hs.shm_perm);
 
@@ -1093,6 +1270,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 					e = errno;
 					break;
 				}
+
 				rv = 0;
 				break;
 			}
@@ -1102,6 +1280,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 					e = errno;
 					break;
 				}
+
 				rv = 0;
 				break;
 			}
@@ -1110,9 +1289,11 @@ do_syscall(uint32_t code, uint32_t argbase)
 				rv = 0;
 				break;
 			} /* SHM_LOCK/UNLOCK */
+
 			e = EINVAL;
 			break;
 		}
+
 		e = EINVAL;
 		break;
 	}
@@ -1123,12 +1304,15 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		id = (int)sysarg(argbase, 0);
 
 		if (id == 0) { /* msgget(key, msgflg) */
 			rv = msgget((key_t)sysarg(argbase, 1), (int)sysarg(argbase, 2));
+
 			if (rv < 0)
 				e = errno;
+
 			break;
 		}
 
@@ -1143,15 +1327,20 @@ do_syscall(uint32_t code, uint32_t argbase)
 				e = EINVAL;
 				break;
 			}
+
 			hb = malloc(sizeof(long) + sz);
 			*(long *)hb = (int32_t)r32(mp); /* mtype (guest 4-byte long) */
+
 			if (sz)
 				guest_read(mp + 4, hb + sizeof(long), sz);
+
 			gil_block_enter();
+
 			if (msgsnd(qid, hb, sz, fl) < 0)
 				e = errno;
 			else
 				rv = 0;
+
 			gil_block_leave();
 			free(hb);
 			break;
@@ -1169,20 +1358,26 @@ do_syscall(uint32_t code, uint32_t argbase)
 				e = EINVAL;
 				break;
 			}
+
 			hb = malloc(sizeof(long) + sz);
 			gil_block_enter();
 			n = msgrcv(qid, hb, sz, typ, fl);
+
 			if (n < 0)
 				e = errno;
+
 			gil_block_leave();
 
 			if (n < 0) {
 				free(hb);
 				break;
 			}
+
 			w32(mp, (uint32_t) * (long *)hb); /* mtype back into guest */
+
 			if (n)
 				guest_write(mp + 4, hb + sizeof(long), n);
+
 			rv = n;
 			free(hb);
 			break;
@@ -1198,8 +1393,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 					e = errno;
 					break;
 				}
+
 				if (bp)
 					msqid_h2g(bp, &m);
+
 				rv = 0;
 				break;
 			}
@@ -1209,6 +1406,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 					e = errno;
 					break;
 				} /* seed */
+
 				if (bp)
 					msqid_g2h(bp, &m);
 
@@ -1216,6 +1414,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 					e = errno;
 					break;
 				}
+
 				rv = 0;
 				break;
 			}
@@ -1225,11 +1424,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 					e = errno;
 				else
 					rv = 0;
+
 				break;
 			}
+
 			e = EINVAL;
 			break;
 		}
+
 		e = EINVAL;
 		break;
 	}
@@ -1240,12 +1442,15 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		id = (int)sysarg(argbase, 0);
 
 		if (id == 1) { /* semget(key, nsems, semflg) */
 			rv = semget((key_t)sysarg(argbase, 1), (int)sysarg(argbase, 2), (int)sysarg(argbase, 3));
+
 			if (rv < 0)
 				e = errno;
+
 			break;
 		}
 
@@ -1260,6 +1465,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				rv = 0;
 				break;
 			}
+
 			hb = malloc(n * sizeof *hb); /* guest sembuf = 6 bytes each */
 
 			for (i = 0; i < n; i++) {
@@ -1267,10 +1473,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 				hb[i].sem_op = (int16_t)r16(sp + i * 6 + 2);
 				hb[i].sem_flg = (int16_t)r16(sp + i * 6 + 4);
 			}
+
 			if (semop(sid, hb, n) < 0)
 				e = errno;
 			else
 				rv = 0;
+
 			free(hb);
 			break;
 		}
@@ -1297,8 +1505,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 					e = errno;
 					break;
 				}
+
 				if (arg)
 					semid_h2g(arg, &sd);
+
 				rv = 0;
 				break;
 			}
@@ -1319,6 +1529,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 					e = errno;
 					break;
 				}
+
 				rv = 0;
 				break;
 			}
@@ -1328,15 +1539,18 @@ do_syscall(uint32_t code, uint32_t argbase)
 					e = errno;
 				else
 					rv = 0;
+
 				break;
 			}
 
 			if (cmd == 8) { /* SETVAL: arg = int value */
 				su.val = (int)arg;
+
 				if (semctl(sid, num, SETVAL, su) < 0)
 					e = errno;
 				else
 					rv = 0;
+
 				break;
 			}
 
@@ -1350,6 +1564,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 					e = errno;
 					break;
 				}
+
 				ns = (int)sd.sem_nsems;
 				arr = malloc((ns ? ns : 1) * sizeof(short));
 
@@ -1357,6 +1572,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 					for (k = 0; k < ns; k++)
 						arr[k] = r16(arg + k * 2);
 				}
+
 				su.array = arr;
 
 				if (semctl(sid, 0, hc, su) < 0) {
@@ -1369,12 +1585,15 @@ do_syscall(uint32_t code, uint32_t argbase)
 					for (k = 0; k < ns; k++)
 						w16(arg + k * 2, arr[k]);
 				}
+
 				free(arr);
 				rv = 0;
 				break;
 			}
+
 			{
 				int r = semctl(sid, num, hc, su); /* GETVAL/GETPID/GETNCNT/GETZCNT */
+
 				if (r < 0)
 					e = errno;
 				else
@@ -1382,6 +1601,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 			break;
 		}
+
 		e = EINVAL;
 		break;
 	}
@@ -1391,9 +1611,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EAFNOSUPPORT;
 			break;
 		}
+
 		rv = socket(sysarg(argbase, 0), sysarg(argbase, 1), sysarg(argbase, 2));
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	case 135: { /* socketpair(domain, type, protocol, sv[2]) */
 		int sv[2];
@@ -1407,6 +1630,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = errno;
 			break;
 		}
+
 		{
 			uint32_t p = sysarg(argbase, 3);
 
@@ -1424,8 +1648,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EAFNOSUPPORT;
 			break;
 		}
+
 		if (bind(sysarg(argbase, 0), (struct sockaddr *)&ss, hl) < 0)
 			e = errno;
+
 		break;
 	}
 	case 98: { /* connect(fd, addr, addrlen) */
@@ -1436,15 +1662,19 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EAFNOSUPPORT;
 			break;
 		}
+
 		gil_block_enter();
+
 		if (connect(sysarg(argbase, 0), (struct sockaddr *)&ss, hl) < 0)
 			e = errno;
+
 		gil_block_leave();
 		break;
 	}
 	case 106: /* listen(fd, backlog) */
 		if (listen(sysarg(argbase, 0), sysarg(argbase, 1)) < 0)
 			e = errno;
+
 		break;
 	case 99: { /* accept(fd, addr, addrlen) */
 		struct sockaddr_storage ss;
@@ -1452,13 +1682,16 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		gil_block_enter();
 		rv = accept(sysarg(argbase, 0), (struct sockaddr *)&ss, &sl);
+
 		if (rv < 0)
 			e = errno;
+
 		gil_block_leave();
 
 		if (rv < 0) {
 			break;
 		}
+
 		sockaddr_h2g((struct sockaddr *)&ss, sysarg(argbase, 1), sysarg(argbase, 2));
 		break;
 	}
@@ -1468,16 +1701,20 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		if (n > GIOMAX)
 			n = GIOMAX;
+
 		t = malloc(n ? n : 1);
 
 		if (!t) {
 			e = ENOMEM;
 			break;
 		}
+
 		guest_read(b, t, n);
 		rv = send(fd, t, n, fl);
+
 		if (rv < 0)
 			e = errno;
+
 		free(t);
 		break;
 	}
@@ -1487,19 +1724,25 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		if (n > GIOMAX)
 			n = GIOMAX;
+
 		t = malloc(n ? n : 1);
 
 		if (!t) {
 			e = ENOMEM;
 			break;
 		}
+
 		gil_block_enter();
 		rv = recv(fd, t, n, fl);
+
 		if (rv < 0)
 			e = errno;
+
 		gil_block_leave();
+
 		if (rv >= 0)
 			guest_write(b, t, rv);
+
 		free(t);
 		break;
 	}
@@ -1511,16 +1754,20 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		if (n > GIOMAX)
 			n = GIOMAX;
+
 		t = malloc(n ? n : 1);
 
 		if (!t) {
 			e = ENOMEM;
 			break;
 		}
+
 		guest_read(b, t, n);
 		rv = sendto(fd, t, n, fl, (to && hl >= 0) ? (struct sockaddr *)&ss : 0, hl > 0 ? hl : 0);
+
 		if (rv < 0)
 			e = errno;
+
 		free(t);
 		break;
 	}
@@ -1532,29 +1779,36 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		if (n > GIOMAX)
 			n = GIOMAX;
+
 		t = malloc(n ? n : 1);
 
 		if (!t) {
 			e = ENOMEM;
 			break;
 		}
+
 		gil_block_enter();
 		rv = recvfrom(fd, t, n, fl, (struct sockaddr *)&ss, &sl);
+
 		if (rv < 0)
 			e = errno;
+
 		gil_block_leave();
 
 		if (rv >= 0) {
 			guest_write(b, t, rv);
+
 			if (from)
 				sockaddr_h2g((struct sockaddr *)&ss, from, flp);
 		}
+
 		free(t);
 		break;
 	}
 	case 134: /* shutdown(fd, how) */
 		if (shutdown(sysarg(argbase, 0), sysarg(argbase, 1)) < 0)
 			e = errno;
+
 		break;
 	case 150: { /* getsockname(fd, addr, addrlen) */
 		struct sockaddr_storage ss;
@@ -1564,6 +1818,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = errno;
 			break;
 		}
+
 		sockaddr_h2g((struct sockaddr *)&ss, sysarg(argbase, 1), sysarg(argbase, 2));
 		break;
 	}
@@ -1575,6 +1830,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = errno;
 			break;
 		}
+
 		sockaddr_h2g((struct sockaddr *)&ss, sysarg(argbase, 1), sysarg(argbase, 2));
 		break;
 	}
@@ -1587,11 +1843,15 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = 0;
 			break;
 		}
+
 		if (len > sizeof buf)
 			len = sizeof buf;
+
 		guest_read(val, buf, len);
+
 		if (setsockopt(fd, hl, ho, buf, len) < 0)
 			e = errno;
+
 		break;
 	}
 	case 118: { /* getsockopt(fd, level, optname, optval, optlenp) */
@@ -1607,10 +1867,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 				guest_write(val, z, l > 4 ? 4 : l);
 			}
+
 			rv = 0;
 			break;
 		}
+
 		sl = lp ? r32(lp) : 0;
+
 		if (sl > sizeof buf)
 			sl = sizeof buf;
 
@@ -1618,10 +1881,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = errno;
 			break;
 		}
+
 		if (val)
 			guest_write(val, buf, sl);
+
 		if (lp)
 			w32(lp, sl);
+
 		break;
 	}
 	case 114: { /* sendmsg(fd, msghdr, flags) -- iov gathered; msg_name + msg_accrights (SCM_RIGHTS) */
@@ -1658,18 +1924,23 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			if (nfds > 16)
 				nfds = 16;
+
 			mh.msg_control = cbuf;
 			mh.msg_controllen = CMSG_SPACE(nfds * sizeof(int));
 			c->cmsg_level = SOL_SOCKET;
 			c->cmsg_type = SCM_RIGHTS;
 			c->cmsg_len = CMSG_LEN(nfds * sizeof(int));
 			fds = (int *)CMSG_DATA(c);
+
 			for (k = 0; k < nfds; k++)
 				fds[k] = (int)r32(arp + k * 4);
 		} /* guest fd == host fd */
+
 		rv = sendmsg(fd, &mh, fl);
+
 		if (rv < 0)
 			e = errno;
+
 		free(gb);
 		break;
 	}
@@ -1685,11 +1956,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		char cbuf[CMSG_SPACE(16 * sizeof(int))];
 		memset(&mh, 0, sizeof mh);
+
 		if (iovc > 1024)
 			iovc = 1024;
 
 		for (i = 0; i < iovc; i++) {
 			int32_t l = (int32_t)r32(iovp + i * 8 + 4); /* checked, capped sum */
+
 			if (l <= 0)
 				continue;
 
@@ -1697,14 +1970,17 @@ do_syscall(uint32_t code, uint32_t argbase)
 				total = GIOMAX;
 				break;
 			}
+
 			total += (size_t)l;
 		}
+
 		rb = malloc(total ? total : 1);
 
 		if (!rb) {
 			e = ENOMEM;
 			break;
 		}
+
 		iv.iov_base = rb;
 		iv.iov_len = total;
 		mh.msg_iov = &iv;
@@ -1719,18 +1995,23 @@ do_syscall(uint32_t code, uint32_t argbase)
 			mh.msg_control = cbuf;
 			mh.msg_controllen = sizeof cbuf;
 		}
+
 		gil_block_enter();
 		rv = recvmsg(fd, &mh, fl);
+
 		if (rv < 0)
 			e = errno;
+
 		gil_block_leave();
 
 		if (rv < 0) {
 			free(rb);
 			break;
 		}
+
 		iov_scatter(iovp, iovc, rb, rv);
 		free(rb);
+
 		if (np)
 			sockaddr_h2g((struct sockaddr *)&ss, np, mp + 4); /* addr + msg_namelen */
 
@@ -1738,7 +2019,9 @@ do_syscall(uint32_t code, uint32_t argbase)
 			int got = 0;
 
 			struct cmsghdr *c; /* received fds -> msg_accrights */
+
 			for (c = CMSG_FIRSTHDR(&mh); c; c = CMSG_NXTHDR(&mh, c))
+
 				if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS) {
 					int n = (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int)), k;
 					int *fds = (int *)CMSG_DATA(c);
@@ -1748,18 +2031,22 @@ do_syscall(uint32_t code, uint32_t argbase)
 						got++;
 					}
 				}
+
 			w32(mp + 20, got * 4);
 		}
+
 		break;
 	}
 	/* ---- 4.2BSD filesystem / process syscalls (host passthrough) ---- */
 	case 14: /* mknod(path, mode, dev) */
 		if (mknod(hostpath(sysarg(argbase, 0)), sysarg(argbase, 1), sysarg(argbase, 2)) < 0)
 			e = errno;
+
 		break;
 	case 16: /* chown(name, uid, gid) */
 		if (chown(hostpath(sysarg(argbase, 0)), (uid_t)sysarg(argbase, 1), (gid_t)sysarg(argbase, 2)) < 0)
 			e = errno;
+
 		break;
 	case 30: { /* utime(file, time_t timep[2]) -- {actime, modtime}, or 0 = now */
 		uint32_t tp = sysarg(argbase, 1);
@@ -1772,11 +2059,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 			tv[0].tv_usec = 0;
 			tv[1].tv_sec = (int32_t)r32(tp + 4);
 			tv[1].tv_usec = 0;
+
 			if (utimes(p, tv) < 0)
 				e = errno;
 		}
 		else if (utimes(p, 0) < 0)
 			e = errno;
+
 		break;
 	}
 	case 35: { /* ftime(struct timeb *) -- {time, millitm, timezone, dstflag} */
@@ -1801,6 +2090,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			w16(tp + 6, 0);
 			w16(tp + 8, 0);
 		}
+
 		rv = 0;
 		break;
 	}
@@ -1824,6 +2114,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				}
 				else
 					memcpy(u + 9, "apsim", 5);
+
 				memcpy(u + 18, "3.0", 3);
 				memcpy(u + 27, "1", 1);
 				guest_write(cb, u, sizeof u);
@@ -1831,10 +2122,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 			else
 				e = EINVAL;
+
 			break;
 		}
+
 		if (symlink(gstr(sysarg(argbase, 0)), hostpath_nf(sysarg(argbase, 1))) < 0)
 			e = errno;
+
 		break;
 	case 58: { /* readlink(path, buf, bufsiz) -> byte count */
 		char tmp[1024];
@@ -1845,8 +2139,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = errno;
 			break;
 		}
+
 		if ((uint32_t)n > bs)
 			n = bs;
+
 		guest_write(sysarg(argbase, 1), tmp, n);
 		rv = n;
 		break;
@@ -1854,18 +2150,22 @@ do_syscall(uint32_t code, uint32_t argbase)
 	case 129: /* truncate(path, length) */
 		if (truncate(hostpath(sysarg(argbase, 0)), (off_t)(int32_t)sysarg(argbase, 1)) < 0)
 			e = errno;
+
 		break;
 	case 130: /* ftruncate(fd, length) */
 		if (ftruncate(sysarg(argbase, 0), (off_t)(int32_t)sysarg(argbase, 1)) < 0)
 			e = errno;
+
 		break;
 	case 136: /* mkdir(path, mode) */
 		if (mkdir(hostpath(sysarg(argbase, 0)), sysarg(argbase, 1) & 07777) < 0)
 			e = errno;
+
 		break;
 	case 137: /* rmdir(path) */
 		if (rmdir(hostpath(sysarg(argbase, 0))) < 0)
 			e = errno;
+
 		break;
 	case 120: { /* readv(fd, iov, iovcnt) -- mirror of writev */
 		uint32_t fd = sysarg(argbase, 0), iovp = sysarg(argbase, 1), n = sysarg(argbase, 2), i;
@@ -1884,13 +2184,16 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 				if (len > GIOMAX)
 					len = GIOMAX;
+
 				t = malloc(len);
 
 				if (!t) {
 					if (tot == 0)
 						e = ENOMEM;
+
 					break;
 				}
+
 				gil_block_enter();
 				rd = read(fd, t, len);
 				se = errno;
@@ -1898,17 +2201,22 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 				if (rd < 0) {
 					free(t);
+
 					if (tot == 0)
 						e = se;
+
 					break;
 				}
+
 				guest_write(base, t, rd);
 				free(t);
 				tot += rd;
+
 				if (rd < (long)len)
 					break;
 			}
 		}
+
 		rv = tot;
 		break;
 	}
@@ -1917,8 +2225,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 		char z[72];
 
 		memset(z, 0, sizeof z);
+
 		if (rp)
 			guest_write(rp, z, sizeof z);
+
 		rv = 0;
 		break;
 	}
@@ -1931,6 +2241,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = 0;
 			break;
 		} /* VIRTUAL/PROF: accept as no-op */
+
 		memset(&nv, 0, sizeof nv);
 
 		if (np) {
@@ -1951,6 +2262,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			w32(op + 8, ov.it_value.tv_sec);
 			w32(op + 12, ov.it_value.tv_usec);
 		}
+
 		rv = 0;
 		break;
 	}
@@ -1966,6 +2278,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				for (k = 0; k < 16; k += 4)
 					w32(vp + k, 0);
 			}
+
 			rv = 0;
 			break;
 		}
@@ -1981,6 +2294,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			w32(vp + 8, ov.it_value.tv_sec);
 			w32(vp + 12, ov.it_value.tv_usec);
 		}
+
 		rv = 0;
 		break;
 	}
@@ -1988,19 +2302,24 @@ do_syscall(uint32_t code, uint32_t argbase)
 	case 95: /* fsync(fd) */
 		if (fsync(sysarg(argbase, 0)) < 0)
 			e = errno;
+
 		break;
 	case 123: /* fchown(fd, uid, gid) */
 		if (fchown(sysarg(argbase, 0), (uid_t)sysarg(argbase, 1), (gid_t)sysarg(argbase, 2)) < 0)
 			e = errno;
+
 		break;
 	case 124: /* fchmod(fd, mode) */
 		if (fchmod(sysarg(argbase, 0), sysarg(argbase, 1) & 07777) < 0)
 			e = errno;
+
 		break;
 	case 131: /* flock(fd, op) -- BSD LOCK_SH/EX/NB/UN match Linux */
 		gil_block_enter();
+
 		if (flock(sysarg(argbase, 0), sysarg(argbase, 1)) < 0)
 			e = errno;
+
 		gil_block_leave();
 		break;
 	case 138: { /* utimes(file, struct timeval[2]) -- microsecond file times */
@@ -2014,11 +2333,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 			tv[0].tv_usec = (int32_t)r32(tp + 4);
 			tv[1].tv_sec = (int32_t)r32(tp + 8);
 			tv[1].tv_usec = (int32_t)r32(tp + 12);
+
 			if (utimes(p, tv) < 0)
 				e = errno;
 		}
 		else if (utimes(p, 0) < 0)
 			e = errno;
+
 		break;
 	}
 	case 146: { /* killpg(pgrp, sig) */
@@ -2027,23 +2348,28 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		if (killpg(pg, hs ? hs : gsig) < 0)
 			e = errno;
+
 		break;
 	}
 	case 96: /* setpriority(which, who, prio) */
 		if (setpriority(sysarg(argbase, 0), sysarg(argbase, 1), (int)(int32_t)sysarg(argbase, 2)) < 0)
 			e = errno;
+
 		break;
 	case 100: /* getpriority(which, who) */
 		errno = 0;
 		rv = getpriority(sysarg(argbase, 0), sysarg(argbase, 1));
+
 		if (rv == -1 && errno)
 			e = errno;
+
 		break;
 	case 79: { /* getgroups(gidsetsize, gidset) -- one group (the guest gid) */
 		uint32_t sz = sysarg(argbase, 0), gp = sysarg(argbase, 1);
 
 		if (sz > 0 && gp)
 			w32(gp, Ggid);
+
 		rv = 1;
 		break;
 	}
@@ -2057,6 +2383,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			w32(rlp + 0, 0x7fffffff);
 			w32(rlp + 4, 0x7fffffff);
 		}
+
 		rv = 0;
 		break;
 	}
@@ -2072,12 +2399,16 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = errno;
 			break;
 		}
+
 		h[sizeof h - 1] = 0;
 		l = strlen(h) + 1;
+
 		if (l > nl)
 			l = nl;
+
 		if (np)
 			guest_write(np, h, l);
+
 		rv = 0;
 		break;
 	}
@@ -2104,6 +2435,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		len = (len + PGMASK) & ~PGMASK;
 
 		if (alog) {
@@ -2116,23 +2448,28 @@ do_syscall(uint32_t code, uint32_t argbase)
 				e = ENOMEM;
 				break;
 			} /* >256MB alignment: refuse */
+
 			align = 1u << alog;
 			NB_mmap_next = (NB_mmap_next + align - 1) & ~(align - 1);
+
 			if (Dbg)
 				fprintf(stderr, "{mmap MAP_ALIGNED(%u) -> 0x%08x}\n", alog, NB_mmap_next);
 		}
+
 		/* Address selection and content population are independent:
 		 * MAP_FIXED picks the caller's address but the file (or the
 		 * zero-fill for MAP_ANON) must still land there -- ld.elf_so
 		 * maps every library's data segment MAP_FIXED inside the range
 		 * it reserved, and the old "honor the address, load nothing"
 		 * handed rtld an image whose data segment read as zeros. */
+
 		if (flags & 0x10)
 			rv = addr; /* MAP_FIXED */
 		else {
 			rv = NB_mmap_next;
 			NB_mmap_next += len;
 		}
+
 		if (flags & 0x1000) { /* MAP_ANON: zero-fill.
 				       * Fresh pages are calloc'd, but a re-mapped range
 				       * (rtld's bss overlay on the tail of a file map)
@@ -2161,6 +2498,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				free(tmp);
 				break;
 			}
+
 			if (got > 0)
 				guest_write(rv, (char *)tmp, got);
 
@@ -2168,10 +2506,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 				n = len - o > 4096 ? 4096 : len - o;
 				guest_write(rv + o, zpg, n);
 			}
+
 			free(tmp);
 		}
 		else
 			e = EINVAL;
+
 		break;
 	}
 	case 73: /* munmap -- accept (sparse VA is not reclaimed) */
@@ -2179,6 +2519,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = 0;
 		break;
 	case 74: /* mprotect -- accept (no per-page protection emulated) */
@@ -2186,6 +2527,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = 0;
 		break;
 	case 75: /* madvise -- accept */
@@ -2193,6 +2535,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = 0;
 		break;
 	case 273: /* minherit -- accept */
@@ -2200,6 +2543,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = 0;
 		break;
 	case 202: { /* __sysctl(name,namelen,old,oldlenp,new,newlen) */
@@ -2212,6 +2556,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		top = nlen >= 1 ? r32(namep) : 0;
 		sub = nlen >= 2 ? r32(namep + 4) : 0;
 		want = oldlenp ? r32(oldlenp) : 0;
@@ -2221,8 +2566,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 				sctl_seed = sctl_seed * 1103515245u + 12345u;
 				wb(oldp + i, (sctl_seed >> 16) & 0xff);
 			}
+
 			if (oldlenp)
 				w32(oldlenp, want);
+
 			rv = 0;
 			break;
 		}
@@ -2230,19 +2577,25 @@ do_syscall(uint32_t code, uint32_t argbase)
 		if (top == 6 && sub == 7) { /* CTL_HW.HW_PAGESIZE */
 			if (oldp && want >= 4)
 				w32(oldp, PGSZ);
+
 			if (oldlenp)
 				w32(oldlenp, 4);
+
 			rv = 0;
 			break;
 		}
+
 		if (top == 6 && (sub == 3 || sub == 16)) { /* CTL_HW.HW_NCPU / HW_NCPUONLINE:
 							    * exactly one CPU everywhere, so libc's
 							    * hardware_concurrency() is 1 and thread pools
 							    * (gdb's DWARF workers) don't fan out */
+
 			if (oldp && want >= 4)
 				w32(oldp, 1);
+
 			if (oldlenp)
 				w32(oldlenp, 4);
+
 			rv = 0;
 			break;
 		}
@@ -2260,6 +2613,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				e = EINVAL;
 				break;
 			}
+
 			n = hostproc_scan(hp, 128);
 
 			for (k = 0; k < n; k++) {
@@ -2287,24 +2641,32 @@ do_syscall(uint32_t code, uint32_t argbase)
 				default:
 					break; /* ALL */
 				}
+
 				if (!keep)
 					continue;
+
 				if (oldp && (uint32_t)(m + 1) * esz <= want && (!cnt || (uint32_t)m < cnt))
 					kp2_fill(oldp + (uint32_t)m * esz, h, esz);
+
 				m++;
 			}
+
 			if (oldp && cnt && (uint32_t)m > cnt)
 				m = cnt;
+
 			/* the count limit caps the copy-out only; the
 			 * SIZING call (kvm_getproc2 passes count 0 with
 			 * a null buffer) must still report everything */
+
 			if (oldlenp)
 				w32(oldlenp, (uint32_t)m * esz + (oldp ? 0 : esz));
+
 			/* sizing call: pad by one entry, as the kernel
 			 * does, so ps's buffer absorbs new arrivals */
 			rv = 0;
 			break;
 		}
+
 		if (top == 1 && sub == 64) { /* KERN_LWP: {pid, elemsz, count} -- one LWP
 					      * per process in apsim; ps cross-checks these
 					      * against KERN_PROC2 and rejects a process
@@ -2319,6 +2681,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				e = EINVAL;
 				break;
 			}
+
 			n = hostproc_scan(hp, 128);
 
 			for (k = 0; k < n; k++) {
@@ -2350,26 +2713,37 @@ do_syscall(uint32_t code, uint32_t argbase)
 						st = 3;
 						break;
 					}
+
 					if (32 + 4 <= esz)
 						w32(gl + 32, 1); /* l_lid */
+
 					if (36 + 4 <= esz)
 						w32(gl + 36, 0x80); /* l_flag: L_SINTR */
+
 					if (58 < esz)
 						wb(gl + 58, st); /* l_stat */
+
 					if (64 + 5 <= esz && st == 3)
 						guest_write(gl + 64, "wait", 5); /* l_wmesg */
+
 					if (104 + 4 <= esz)
 						w32(gl + 104, (uint32_t)h->pid);
+
 					cl = (uint32_t)strlen(h->comm);
+
 					if (cl > 19)
 						cl = 19;
+
 					if (108 + cl <= esz)
 						guest_write(gl + 108, h->comm, cl);
 				}
+
 				m++;
 			}
+
 			if (oldlenp)
 				w32(oldlenp, (uint32_t)m * esz + (oldp ? 0 : esz));
+
 			rv = 0;
 			break;
 		}
@@ -2383,6 +2757,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			if (qpid < 0)
 				qpid = getpid();
+
 			snprintf(cm, sizeof cm, "/proc/%d/comm", qpid);
 			cf = fopen(cm, "r");
 			cm[0] = 0;
@@ -2394,18 +2769,23 @@ do_syscall(uint32_t code, uint32_t argbase)
 					if (nl)
 						*nl = 0;
 				}
+
 				fclose(cf);
 			}
 
 			if (op == 2 || op == 4) { /* NARGV/NENV: an int */
 				if (oldp && want >= 4)
 					w32(oldp, op == 2 ? 1 : 0);
+
 				if (oldlenp)
 					w32(oldlenp, 4);
+
 				rv = 0;
 				break;
 			}
+
 			l = strlen(cm) + 1; /* ARGV/PATHNAME: one string */
+
 			if (op == 3)
 				l = 0; /* ENV: empty */
 
@@ -2414,8 +2794,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 				guest_write(oldp, cm, nn);
 			}
+
 			if (oldlenp)
 				w32(oldlenp, l);
+
 			rv = 0;
 			break;
 		}
@@ -2428,8 +2810,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 			if (uf) {
 				if (fscanf(uf, "%lf", &up) != 1)
 					up = 0;
+
 				fclose(uf);
 			}
+
 			bt = (int64_t)time(0) - (int64_t)up;
 
 			if (oldp && want >= 12) {
@@ -2437,11 +2821,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 				w32(oldp + 4, (uint32_t)(bt >> 32));
 				w32(oldp + 8, 0);
 			}
+
 			if (oldlenp)
 				w32(oldlenp, 12);
+
 			rv = 0;
 			break;
 		}
+
 		{ /* string nodes: hostname + the uname family */
 			const char *s = 0;
 			char hn[256];
@@ -2449,6 +2836,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			if (top == 1 && sub == 10) { /* KERN_HOSTNAME */
 				if (gethostname(hn, sizeof hn))
 					strcpy(hn, "apsim");
+
 				hn[sizeof hn - 1] = 0;
 				s = hn;
 			}
@@ -2473,14 +2861,18 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 					guest_write(oldp, s, n);
 				}
+
 				if (oldlenp)
 					w32(oldlenp, l);
+
 				rv = 0;
 				break;
 			}
 		}
+
 		if (oldlenp)
 			w32(oldlenp, 0);
+
 		rv = 0;
 		break;
 	} /* unknown: empty result, succeed */
@@ -2502,12 +2894,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = 0;
 			break;
 		} /* tracee declares itself */
+
 		er = pt_tracer_op(req, pid, addr, data, &prv);
 
 		if (er) {
 			e = er;
 			break;
 		}
+
 		rv = prv;
 		break;
 	}
@@ -2519,6 +2913,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		for (i = 0; i < KQ_MAX && Kq[i].fd > 0; i++)
 			;
 
@@ -2526,12 +2921,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EMFILE;
 			break;
 		}
+
 		rv = open("/dev/null", O_RDONLY | (code == 455 && (sysarg(argbase, 0) & 0x400000) ? O_CLOEXEC : 0));
 
 		if (rv < 0) {
 			e = errno;
 			break;
 		}
+
 		Kq[i].fd = (int)rv;
 		memset(Kq[i].ev, 0, sizeof Kq[i].ev);
 		break;
@@ -2546,12 +2943,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		q = kq_find((int)sysarg(argbase, 0));
 
 		if (!q) {
 			e = EBADF;
 			break;
 		}
+
 		chg = sysarg(argbase, 1);
 		nchg = sysarg(argbase, 2);
 		evl = sysarg(argbase, 3);
@@ -2562,6 +2961,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		if (tsp)
 			deadline = now_ms() + (int64_t)(int32_t)r32(tsp) * 1000 + (int32_t)r32(tsp + 8) / 1000000;
 
@@ -2579,13 +2979,18 @@ do_syscall(uint32_t code, uint32_t argbase)
 			if (fl & 0x0002) {
 				if (found >= 0)
 					q->ev[found].live = 0;
+
 				continue;
 			} /* EV_DELETE */
+
 			if (!(fl & 0x0001))
 				continue; /* !EV_ADD */
+
 			k = found >= 0 ? found : free_;
+
 			if (k < 0)
 				continue;
+
 			q->ev[k].live = 1;
 			q->ev[k].ident = id;
 			q->ev[k].filter = fil;
@@ -2605,6 +3010,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			if (fil == 6) {
 				int64_t iv = (int64_t)(int32_t)r32(c + 16); /* TIMER: ms */
+
 				q->ev[k].tival_ms = iv > 0 ? iv : 1;
 				q->ev[k].tnext_ms = now_ms() + q->ev[k].tival_ms;
 			}
@@ -2680,15 +3086,20 @@ do_syscall(uint32_t code, uint32_t argbase)
 					w32(o + 16, (uint32_t)data);
 					w32(o + 20, (uint32_t)(data >> 32));
 					w32(o + 24, v->udata);
+
 					if (v->flags & 0x0010)
 						v->live = 0; /* EV_ONESHOT */
+
 					nout++;
 				}
 			}
+
 			if (nout || nev == 0)
 				break;
+
 			if (deadline >= 0 && now_ms() >= deadline)
 				break;
+
 			{
 				struct timespec del = {0, 100000000};
 
@@ -2709,8 +3120,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 		}
+
 		if (!e)
 			rv = nout;
+
 		break;
 	}
 	case 305: /* issetugid -> 0 (not set-id) */
@@ -2718,6 +3131,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = 0;
 		break;
 	case 311: /* _lwp_self -> current lwp id */
@@ -2725,6 +3139,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = Cur ? Cur->lid : 1;
 		break;
 	case 316: /* _lwp_getprivate -> stored TCB pointer */
@@ -2732,6 +3147,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = NB_lwp_private;
 		break;
 	case 317: /* _lwp_setprivate(ptr) -- store TLS/TCB pointer */
@@ -2739,6 +3155,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		NB_lwp_private = sysarg(argbase, 0);
 		rv = 0;
 		break;
@@ -2761,20 +3178,24 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		lwp_main_init();
 
 		if (code == 478) {
 			tsp = sysarg(argbase, 2);
 			uarg = sysarg(argbase, 3);
+
 			if (tsp)
 				ms = (int64_t)(int32_t)r32(tsp) * 1000 + (int32_t)r32(tsp + 8) / 1000000;
 		}
 		else {
 			tsp = sysarg(argbase, 0);
 			uarg = sysarg(argbase, 1);
+
 			if (tsp)
 				ms = (int64_t)(int32_t)r32(tsp) * 1000 + (int32_t)r32(tsp + (code == 434 ? 8 : 4)) / 1000000;
 		}
+
 		if (uarg)
 			lwp_unpark_lid((int)uarg);
 
@@ -2783,6 +3204,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = 0;
 			break;
 		} /* a token was waiting */
+
 		Cur->state = LWP_PARK;
 		Cur->waitlid = -1;
 		Cur->deadline = (ms >= 0) ? lwp_now_ms() + ms : -1;
@@ -2802,6 +3224,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		lwp_main_init();
 		lwp_unpark_lid((int)sysarg(argbase, 0));
 		rv = 0;
@@ -2814,10 +3237,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		lwp_main_init();
+
 		if (lp)
+
 			for (i = 0; i < n && i < 1024; i++)
 				lwp_unpark_lid((int)r32(lp + i * 4));
+
 		rv = n;
 		break;
 	}
@@ -2827,6 +3254,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = 0;
 		break;
 	case 310: /* _lwp_exit -- terminate the current LWP (this host thread ends) */
@@ -2834,9 +3262,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		lwp_main_init();
+
 		if (Nlwp <= 1)
 			exit(0); /* last LWP: the process exits */
+
 		Nlwp--;
 		Cur->state = Cur->detached ? LWP_FREE : LWP_ZOMB;
 		LDBG("exit lid=%d Nlwp=%d\n", Cur->lid, Nlwp);
@@ -2854,8 +3285,11 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		lwp_main_init();
+
 		for (i = 0; i < NLWP; i++)
+
 			if (Lwp[i].state == LWP_ZOMB && (wlid == 0 || Lwp[i].lid == wlid)) {
 				z = &Lwp[i];
 				break;
@@ -2864,6 +3298,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 		if (z) {
 			if (dep)
 				w32(dep, (uint32_t)z->lid);
+
 			z->state = LWP_FREE;
 			rv = 0;
 			break;
@@ -2873,6 +3308,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = ESRCH;
 			break;
 		}
+
 		Cur->state = LWP_PARK;
 		Cur->deadline = -1; /* block until one exits */
 		Cur->waitlid = wlid;
@@ -2900,6 +3336,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		lwp_main_init();
 		t = (tl <= 0) ? Cur : lwp_by_lid(tl); /* <=0 targets the caller (lwpid 0/self) */
 
@@ -2912,6 +3349,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = 0;
 			break;
 		} /* sig 0: existence check only */
+
 		t->tpending[gs] = 1;
 		SigRaised = 1; /* thread-directed: delivered on t, its mask */
 		lwp_poke(t);   /* rouse t if parked or blocked in a syscall */
@@ -2924,6 +3362,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = 0;
 		break;
 	case 324: /* _lwp_getname(lwp, name, len) -> "" */
@@ -2931,6 +3370,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		{
 			uint32_t nb = sysarg(argbase, 1), nl = sysarg(argbase, 2);
 
@@ -2955,8 +3395,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 			w32(NB_lwpctl, 0);
 			w32(NB_lwpctl + 4, 0);
 		}
+
 		if (ap2)
 			w32(ap2, NB_lwpctl);
+
 		rv = 0;
 		break;
 	}
@@ -2965,6 +3407,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = 0;
 		break;
 	case 416: /* __posix_fadvise50(fd, PAD, off64, len64, advice) -- advisory
@@ -2974,6 +3417,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = 0;
 		break;
 	case 309: { /* _lwp_create(ucontext, flags, &new_lwp) -- spawn a green LWP
@@ -2989,6 +3433,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		lwp_main_init();
 		l = lwp_alloc();
 
@@ -2996,8 +3441,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EAGAIN;
 			break;
 		}
+
 		for (i = 0; i < 12; i++)
 			l->start_R[i] = r32(ucp + 36 + 4 * i);
+
 		l->start_R[12] = r32(ucp + 36 + 48);
 		l->start_R[13] = r32(ucp + 36 + 52);
 		l->start_R[14] = r32(ucp + 36 + 56);
@@ -3013,11 +3460,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 			l->start_priv = r32(l->start_R[14]);
 			l->start_R[14] += 4;
 		} /* _UC_TLSBASE */
+
 		l->start_sigmask = Gsigmask;
 		l->waitlid = -1;
 		l->detached = (flags & 1) ? 1 : 0; /* LWP_DETACHED */
 		l->state = LWP_RUN;
 		Nlwp++;
+
 		if (nlp)
 			w32(nlp, (uint32_t)l->lid);
 
@@ -3027,6 +3476,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EAGAIN;
 			break;
 		}
+
 		pthread_detach(l->th); /* never joined; LWP lifecycle is via glwp */
 		LDBG("create lid=%d Nlwp=%d\n", l->lid, Nlwp);
 		rv = 0;
@@ -3040,6 +3490,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		gettimeofday(&tv, 0);
 
 		if (tvp) {
@@ -3047,6 +3498,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			w32(tvp + 4, (uint32_t)((uint64_t)tv.tv_sec >> 32));
 			w32(tvp + 8, tv.tv_usec);
 		}
+
 		rv = 0;
 		break;
 	}
@@ -3058,6 +3510,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		req.tv_sec = (int32_t)r32(rq + 0);
 		req.tv_nsec = (int32_t)r32(rq + 8);
 		{
@@ -3076,6 +3529,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				w32(rm + 8, rem.tv_nsec);
 			}
 		}
+
 		break;
 	}
 	case 425:
@@ -3094,6 +3548,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		hw = which == 0 ? ITIMER_REAL : which == 1 ? ITIMER_VIRTUAL
 					: which == 2	   ? ITIMER_PROF
 							   : -1;
@@ -3102,6 +3557,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		memset(&ov, 0, sizeof ov);
 
 		if (code == 426) {
@@ -3120,6 +3576,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				e = EFAULT;
 				break;
 			}
+
 			memset(&nv, 0, sizeof nv);
 			nv.it_interval.tv_sec = (int32_t)r32(np + 0);
 			nv.it_interval.tv_usec = (int32_t)r32(np + 8);
@@ -3140,6 +3597,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			w32(op + 16, 0);
 			w32(op + 20, (uint32_t)ov.it_value.tv_usec);
 		}
+
 		rv = 0;
 		break;
 	}
@@ -3152,6 +3610,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		clock_gettime(clk == 3 ? CLOCK_MONOTONIC : CLOCK_REALTIME, &ts);
 
 		if (tsp) {
@@ -3159,6 +3618,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			w32(tsp + 4, (uint32_t)((uint64_t)ts.tv_sec >> 32));
 			w32(tsp + 8, ts.tv_nsec);
 		}
+
 		rv = 0;
 		break;
 	}
@@ -3177,12 +3637,15 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		n1 = strdup(hostpath(sysarg(argbase, 1)));
 		n2 = strdup(hostpath(sysarg(argbase, 3)));
 		rv = linkat(f1 == -100 ? AT_FDCWD : f1, n1, f2 == -100 ? AT_FDCWD : f2, n2,
 			    AT_G2H(sysarg(argbase, 4)) & AT_SYMLINK_FOLLOW);
+
 		if (rv < 0)
 			e = errno;
+
 		free(n1);
 		free(n2);
 		break;
@@ -3195,11 +3658,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		n1 = strdup(hostpath_nf(sysarg(argbase, 1)));
 		n2 = strdup(hostpath_nf(sysarg(argbase, 3)));
 		rv = renameat(f1 == -100 ? AT_FDCWD : f1, n1, f2 == -100 ? AT_FDCWD : f2, n2);
+
 		if (rv < 0)
 			e = errno;
+
 		free(n1);
 		free(n2);
 		break;
@@ -3211,9 +3677,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = mkdirat(fd == -100 ? AT_FDCWD : fd, hostpath(sysarg(argbase, 1)), sysarg(argbase, 2) & 07777);
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	}
 	case 462: { /* faccessat(fd, path, mode, flag) */
@@ -3223,10 +3692,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = faccessat(fd == -100 ? AT_FDCWD : fd, hostpath(sysarg(argbase, 1)),
 			       sysarg(argbase, 2), AT_G2H(sysarg(argbase, 3)));
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	}
 	case 463: { /* fchmodat(fd, path, mode, flag) */
@@ -3242,9 +3714,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = 0;
 			break;
 		} /* NOFOLLOW = lchmod: symlink modes are a no-op */
+
 		rv = fchmodat(fd == -100 ? AT_FDCWD : fd, hostpath(sysarg(argbase, 1)), sysarg(argbase, 2) & 07777, 0);
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	}
 	case 464: { /* fchownat(fd, path, uid, gid, flag) */
@@ -3254,11 +3729,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = fchownat(fd == -100 ? AT_FDCWD : fd, hostpath(sysarg(argbase, 1)),
 			      (uid_t)sysarg(argbase, 2), (gid_t)sysarg(argbase, 3),
 			      AT_G2H(sysarg(argbase, 4)) & AT_SYMLINK_NOFOLLOW);
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	}
 	case 466: { /* fstatat(fd, path, buf, flag) */
@@ -3269,11 +3747,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		if (fstatat(fd == -100 ? AT_FDCWD : fd, hostpath(sysarg(argbase, 1)), &st,
 			    AT_G2H(sysarg(argbase, 3)) & AT_SYMLINK_NOFOLLOW) < 0)
 			e = errno;
 		else
 			put_guest_stat_nb(sysarg(argbase, 2), &st);
+
 		break;
 	}
 	case 467: { /* utimensat(fd, path, ts[2], flag) -- timespec {sec64, nsec}
@@ -3293,10 +3773,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 			ts[1].tv_sec = (int32_t)r32(tp + 12);
 			ts[1].tv_nsec = (int32_t)r32(tp + 20);
 		}
+
 		rv = utimensat(fd == -100 ? AT_FDCWD : fd, hostpath(sysarg(argbase, 1)), tp ? ts : 0,
 			       AT_G2H(sysarg(argbase, 3)) & AT_SYMLINK_NOFOLLOW);
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	}
 	case 468: { /* openat(fd, path, flags, mode) -- same flag bits as open(5) */
@@ -3310,31 +3793,44 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		p = hostpath(sysarg(argbase, 1));
+
 		if (fl & 0x000004)
 			hf |= O_NONBLOCK;
+
 		if (fl & 0x000008)
 			hf |= O_APPEND;
+
 		if (fl & 0x000200)
 			hf |= O_CREAT;
+
 		if (fl & 0x000400)
 			hf |= O_TRUNC;
+
 		if (fl & 0x000800)
 			hf |= O_EXCL;
+
 		if (fl & 0x000100)
 			hf |= O_NOFOLLOW;
+
 		if (fl & 0x200000)
 			hf |= O_DIRECTORY;
+
 		if (fl & 0x400000)
 			hf |= O_CLOEXEC;
+
 		rv = openat(fd == -100 ? AT_FDCWD : fd, p, hf, sysarg(argbase, 3) & 07777);
+
 		if (rv < 0)
 			e = errno;
 		else {
 			struct stat st; /* snapshot directories for read() */
+
 			if (fstat(rv, &st) == 0 && S_ISDIR(st.st_mode))
 				dir_open((int)rv, p);
 		}
+
 		break;
 	}
 	case 469: { /* readlinkat(fd, path, buf, bufsiz) */
@@ -3347,14 +3843,17 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		if (gl > sizeof hb)
 			gl = sizeof hb;
+
 		n = readlinkat(fd == -100 ? AT_FDCWD : fd, hostpath_nf(sysarg(argbase, 1)), hb, gl);
 
 		if (n < 0) {
 			e = errno;
 			break;
 		}
+
 		guest_write(gb, hb, n);
 		rv = n;
 		break;
@@ -3367,11 +3866,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		t = strdup(gstr(sysarg(argbase, 0))); /* target is NOT root-mapped */
 		l = strdup(hostpath_nf(sysarg(argbase, 2)));
 		rv = symlinkat(t, fd == -100 ? AT_FDCWD : fd, l);
+
 		if (rv < 0)
 			e = errno;
+
 		free(t);
 		free(l);
 		break;
@@ -3383,10 +3885,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = unlinkat(fd == -100 ? AT_FDCWD : fd, hostpath_nf(sysarg(argbase, 1)),
 			      AT_G2H(sysarg(argbase, 2)) & AT_REMOVEDIR);
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	}
 	case 477: { /* clock_nanosleep(clock, flags, rqtp, rmtp) -- sleep(1) uses
@@ -3399,6 +3904,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		req.tv_sec = (int32_t)r32(rq + 0);
 		req.tv_nsec = (int32_t)r32(rq + 8);
 		memset(&rem, 0, sizeof rem);
@@ -3416,6 +3922,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 		}
 		else
 			rv = 0;
+
 		break;
 	}
 	case 439: { /* __stat50(path, buf) */
@@ -3425,10 +3932,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		if (stat(hostpath(sysarg(argbase, 0)), &st) < 0)
 			e = errno;
 		else
 			put_guest_stat_nb(sysarg(argbase, 1), &st);
+
 		break;
 	}
 	case 440: { /* __fstat50(fd, buf) */
@@ -3438,10 +3947,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		if (fstat(sysarg(argbase, 0), &st) < 0)
 			e = errno;
 		else
 			put_guest_stat_nb(sysarg(argbase, 1), &st);
+
 		break;
 	}
 	case 441: { /* __lstat50(path, buf) */
@@ -3451,10 +3962,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		if (lstat(hostpath_nf(sysarg(argbase, 0)), &st) < 0)
 			e = errno;
 		else
 			put_guest_stat_nb(sysarg(argbase, 1), &st);
+
 		break;
 	}
 	case 390: { /* __getdents30(fd, buf, count) -- modern NetBSD dirent:
@@ -3472,6 +3985,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		before = lseek(fd, 0, SEEK_CUR);
 		n = syscall(SYS_getdents64, fd, hb, sizeof hb);
 
@@ -3498,22 +4012,28 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			if (out + rl > cnt) { /* push unconsumed entries back to the kernel */
 				lseek(fd, resume >= 0 ? (off_t)resume : before, SEEK_SET);
+
 				if (out == 0)
 					e = EINVAL;
+
 				break;
 			}
+
 			w32(gbuf + out + 0, (uint32_t)ino);
 			w32(gbuf + out + 4, (uint32_t)(ino >> 32));
 			w16(gbuf + out + 8, (uint16_t)rl);
 			w16(gbuf + out + 10, (uint16_t)nl);
 			wb(gbuf + out + 12, typ);
 			guest_write(gbuf + out + 13, nm, nl + 1);
+
 			for (z = out + 13 + nl + 1; z < out + rl; z++)
 				wb(gbuf + z, 0);
+
 			out += rl;
 			resume = doff;
 			off += hrl;
 		}
+
 		rv = out;
 		break;
 	}
@@ -3526,6 +4046,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		pid = (int)sysarg(argbase, 0);
 		stp = sysarg(argbase, 1);
 		opts = (int)sysarg(argbase, 2) & (WNOHANG | WUNTRACED);
@@ -3554,16 +4075,19 @@ do_syscall(uint32_t code, uint32_t argbase)
 					memset(z, 0, sizeof z);
 					guest_write(rup, z, sizeof z);
 				}
+
 				rv = rp;
 				break;
 			}
 		}
+
 		r = blk_waitpid(pid, &st, opts);
 
 		if (r < 0) {
 			e = errno;
 			break;
 		}
+
 		if (stp)
 			w32(stp, r ? wait_status_42(st) : 0);
 
@@ -3573,6 +4097,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			memset(z, 0, sizeof z);
 			guest_write(rup, z, sizeof z);
 		} /* rusage50: 2 tv + 14 longs */
+
 		rv = r;
 		break;
 	}
@@ -3584,6 +4109,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		how = (int)sysarg(argbase, 0);
 		us = sysarg(argbase, 1);
 		uo = sysarg(argbase, 2);
@@ -3608,8 +4134,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 				e = EINVAL;
 				break;
 			}
+
 			Gsigmask &= ~(sigbit(9) | sigbit(17));
 		} /* KILL/STOP unblockable */
+
 		sync_tty_sigs(); /* a (un)blocked tty stop signal flips host disposition */
 		SigRaised = 1;
 		rv = 0;
@@ -3622,6 +4150,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		sig_suspend(sp ? r32(sp) : 0);
 		SigRaised = 1;
 		e = EINTR;
@@ -3639,6 +4168,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		s = (int)sysarg(argbase, 0);
 		nsa = sysarg(argbase, 1);
 		osa = sysarg(argbase, 2);
@@ -3668,9 +4198,11 @@ do_syscall(uint32_t code, uint32_t argbase)
 			NbTramp[s] = (vers == 3 && Gsig[s] > 1) ? tramp : 0;
 			sync_sigign(s);
 		}
+
 		if (TraceSys)
 			fprintf(stderr, " [sig %d h=0x%08x fl=0x%x tramp=0x%08x v%u]",
 				s, nsa ? Gsig[s] : 0xffffffffu, nsa ? Gsig_flags[s] : 0, tramp, vers);
+
 		rv = 0;
 		break;
 	}
@@ -3689,26 +4221,34 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		fl = r32(ucp + 0);
 
 		if (fl & 0x04) { /* _UC_CPU */
 			for (k = 0; k < 12; k++)
 				R[k] = r32(ucp + 36 + 4 * k);
+
 			R[AP] = r32(ucp + 36 + 48);
 			R[FP] = r32(ucp + 36 + 52);
 			R[SP] = r32(ucp + 36 + 56);
 			R[PC] = r32(ucp + 36 + 60);
 			unpack_ps(r32(ucp + 36 + 64));
 		}
+
 		if (fl & 0x01)
 			Gsigmask = r32(ucp + 8) & ~(sigbit(9) | sigbit(17)); /* _UC_SIGMASK */
+
 		if (fl & 0x00010000)
 			Gonstack = 1; /* _UC_SETSTACK */
+
 		if (fl & 0x00020000)
 			Gonstack = 0; /* _UC_CLRSTACK */
+
 		SigRaised = 1;	      /* mask change may free a pending signal */
+
 		if (TraceSys)
 			fprintf(stderr, " -> setcontext pc=0x%08x\n", R[PC]);
+
 		return;
 	} /* context fully replaced -- no syscall_ret */
 	case 307: { /* getcontext(ucp) -- resuming the stored context re-returns
@@ -3720,6 +4260,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		w32(ucp + 0, 0x01 | 0x02 | 0x04); /* _UC_SIGMASK|_UC_STACK|_UC_CPU */
 		w32(ucp + 4, 0);
 		w32(ucp + 8, Gsigmask);
@@ -3730,8 +4271,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 		w32(ucp + 28, 0);
 		w32(ucp + 32, AltSp ? 0 : 4); /* SS_DISABLE */
 		w32(ucp + 36 + 0, 0);	      /* r0: success on resume */
+
 		for (k = 1; k < 12; k++)
 			w32(ucp + 36 + 4 * k, R[k]);
+
 		w32(ucp + 36 + 48, R[AP]);
 		w32(ucp + 36 + 52, R[FP]);
 		w32(ucp + 36 + 56, R[SP]);
@@ -3748,10 +4291,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		gp = sysarg(argbase, 0);
 		gfl = sysarg(argbase, 1);
+
 		if (gfl & 4)
 			hf |= O_NONBLOCK;
+
 		if (gfl & 0x400000)
 			hf |= O_CLOEXEC;
 
@@ -3759,6 +4305,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = errno;
 			break;
 		}
+
 		w32(gp, fds[0]);
 		w32(gp + 4, fds[1]);
 		rv = 0;
@@ -3778,6 +4325,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		pf = malloc(nf * sizeof *pf);
 
 		for (i = 0; i < nf; i++) {
@@ -3785,14 +4333,20 @@ do_syscall(uint32_t code, uint32_t argbase)
 			pf[i].events = r16(gp + i * 8 + 4);
 			pf[i].revents = 0;
 		}
+
 		gil_block_enter(); /* drop the GIL so siblings run while we block */
 		rv = poll(pf, nf, tmo);
+
 		if (rv < 0)
 			e = errno;
+
 		gil_block_leave();
+
 		if (rv >= 0)
+
 			for (i = 0; i < nf; i++)
 				w16(gp + i * 8 + 6, pf[i].revents);
+
 		free(pf);
 		break;
 	}
@@ -3801,6 +4355,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = Guid;
 		break;
 	case 181: /* setgid  -- accept (single-user sandbox) */
@@ -3810,6 +4365,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = 0;
 		break;
 	case 194: { /* getrlimit(res, rlp) -- NetBSD rlim_t is 64-bit: 2 x u64.
@@ -3845,6 +4401,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			w32(rlp + 8, ml);
 			w32(rlp + 12, mh);
 		}
+
 		rv = 0;
 		break;
 	}
@@ -3853,6 +4410,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = 0;
 		break;
 	case 485: { /* __fstatvfs190(fd, buf, flags) -- opendir() gates on this
@@ -3863,8 +4421,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		if (bp)
 			e = put_guest_statvfs(bp, 0, (int)sysarg(argbase, 0));
+
 		break;
 	}
 	case 484: { /* __statvfs190(path, buf, flags) */
@@ -3874,8 +4434,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		if (bp)
 			e = put_guest_statvfs(bp, hostpath(sysarg(argbase, 0)), -1);
+
 		break;
 	}
 	case 483: { /* __getvfsstat90(buf, bufsize, flags) -> number of mounts.
@@ -3896,9 +4458,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = 0;
 			break;
 		} /* no room for any entry */
+
 		e = put_guest_statvfs(bp, Root ? Root : "/", -1);
+
 		if (!e)
 			rv = 1;
+
 		break;
 	}
 	case 199: { /* lseek(fd, pad, off_t offset, whence) -- NetBSD 64-bit off_t;
@@ -3911,6 +4476,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		fd = (int)sysarg(argbase, 0);
 		off = (int64_t)(((uint64_t)sysarg(argbase, 3) << 32) | sysarg(argbase, 2));
 		wh = (int)sysarg(argbase, 4);
@@ -3920,6 +4486,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = errno;
 			break;
 		}
+
 		rv = (uint32_t)r;
 		rv2 = (uint32_t)((uint64_t)r >> 32);
 		break;
@@ -3929,6 +4496,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		{
 			struct stat lst;
 			char *p = hostpath_nf(sysarg(argbase, 0));
@@ -3937,6 +4505,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				rv = 0;
 				break;
 			} /* modes on symlinks: no-op */
+
 			if (chmod(p, sysarg(argbase, 1) & 07777) < 0)
 				e = errno;
 		}
@@ -3946,8 +4515,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		if (lchown(hostpath_nf(sysarg(argbase, 0)), (uid_t)sysarg(argbase, 1), (gid_t)sysarg(argbase, 2)) < 0)
 			e = errno;
+
 		break;
 	case 423:   /* __futimes50(fd, tv[2]) -- timeval50 {time_t64, usec32} = 12 bytes */
 	case 424: { /* __lutimes50(path, tv[2]) */
@@ -3975,6 +4546,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			if (lutimes(hostpath_nf(sysarg(argbase, 0)), tvp) < 0)
 				e = errno;
 		}
+
 		break;
 	}
 	case 420: { /* __utimes50(path, tv[2]) */
@@ -3993,8 +4565,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 			tv[1].tv_usec = (int32_t)r32(tp + 20);
 			tvp = tv;
 		}
+
 		if (utimes(hostpath(sysarg(argbase, 0)), tvp) < 0)
 			e = errno;
+
 		break;
 	}
 	case 173: { /* pread(fd, buf, nbyte, pad, off_t off) -- db(3) reads pwd.db this way */
@@ -4007,20 +4581,24 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		off = (off_t)(((uint64_t)sysarg(argbase, 5) << 32) | sysarg(argbase, 4));
 
 		if (n > 0x100000) {
 			e = EINVAL;
 			break;
 		}
+
 		t = malloc(n);
 		got = pread((int)sysarg(argbase, 0), t, n, off);
+
 		if (got < 0)
 			e = errno;
 		else {
 			guest_write(gb, t, got);
 			rv = got;
 		}
+
 		free(t);
 		break;
 	}
@@ -4034,19 +4612,23 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		off = (off_t)(((uint64_t)sysarg(argbase, 5) << 32) | sysarg(argbase, 4));
 
 		if (n > 0x100000) {
 			e = EINVAL;
 			break;
 		}
+
 		t = malloc(n);
 		guest_read(gb, t, n);
 		got = pwrite((int)sysarg(argbase, 0), t, n, off);
+
 		if (got < 0)
 			e = errno;
 		else
 			rv = got;
+
 		free(t);
 		break;
 	}
@@ -4098,6 +4680,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = 0;
 			break; /* ACL_EXTENDED etc: no */
 		}
+
 		break;
 	}
 	case 445: { /* __getrusage50(who, rusage) -- zero-filled: 2 x timeval50
@@ -4109,9 +4692,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		memset(z, 0, sizeof z);
+
 		if (rp)
 			guest_write(rp, z, sizeof z);
+
 		rv = 0;
 		break;
 	}
@@ -4138,6 +4724,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			else
 				AltSp = r32(ss + 0) + r32(ss + 4);
 		} /* stack grows down: sp+size */
+
 		rv = 0;
 		break;
 	}
@@ -4150,6 +4737,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		rv = 0;
 		break;
 	case 394: /* __socket30(domain, type, protocol) */
@@ -4162,9 +4750,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EAFNOSUPPORT;
 			break;
 		}
+
 		rv = socket(sysarg(argbase, 0), sysarg(argbase, 1), sysarg(argbase, 2));
+
 		if (rv < 0)
 			e = errno;
+
 		break;
 	case 296: { /* __getcwd(buf, len) */
 		char hc[1024];
@@ -4174,6 +4765,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINVAL;
 			break;
 		}
+
 		gb = sysarg(argbase, 0);
 		gl = sysarg(argbase, 1);
 
@@ -4187,12 +4779,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			memmove(hc, *p ? p : "/", strlen(*p ? p : "/") + 1);
 		}
+
 		l = strlen(hc) + 1;
 
 		if (l > gl) {
 			e = ERANGE;
 			break;
 		}
+
 		guest_write(gb, hc, l);
 		rv = 0;
 		break;
@@ -4225,6 +4819,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			if (Gsig[s] > 1) {
 				handler = 1;
+
 				if (!(Gsig_flags[s] & 2))
 					interrupts = 1;
 			}
@@ -4232,12 +4827,16 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		if (!handler || !(never || interrupts)) {
 			R[PC] = ChmkPC;
+
 			if (TraceSys)
 				fprintf(stderr, " -> restart\n");
+
 			return;
 		}
 	}
+
 	syscall_ret((uint32_t)rv, (uint32_t)rv2, e);
+
 	if (TraceSys)
 		fprintf(stderr, e ? " -> err %d\n" : " -> %ld\n", e, rv);
 }

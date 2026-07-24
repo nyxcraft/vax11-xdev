@@ -33,6 +33,7 @@ main(int argc, char **argv)
 			Trace = 1;
 		else
 			break;
+
 		ai++;
 	}
 
@@ -52,6 +53,7 @@ main(int argc, char **argv)
 		char *dv = getenv("APSIM_DBG");
 
 		Dbg = dv ? atoi(dv) : 0;
+
 		if (dv && !Dbg)
 			Dbg = 1;
 	}
@@ -66,11 +68,13 @@ main(int argc, char **argv)
 
 		if (u)
 			Guid = atoi(u);
+
 		if (g)
 			Ggid = atoi(g);
 	}
 	{
 		char *k = getenv("APSIM_KERNEL"); /* emulated-kernel era -> ABI defaults */
+
 		if (!k || strstr(k, "auto"))
 			KernAuto = 1; /* default: auto-detect per image */
 		else if (strstr(k, "netbsd") || strstr(k, "nbsd")) {
@@ -123,6 +127,7 @@ main(int argc, char **argv)
 		char *p;
 
 		strncpy(ebuf, penv, sizeof ebuf - 1);
+
 		for (p = strtok(ebuf, "|"); p && ne < 7; p = strtok(0, "|"))
 			defenv[ne++] = p;
 	}
@@ -131,6 +136,7 @@ main(int argc, char **argv)
 		defenv[ne++] = "PATH=/bin:/usr/bin";
 		defenv[ne++] = "TERM=dumb";
 	}
+
 	defenv[ne] = 0;
 	genv = defenv;
 
@@ -145,6 +151,7 @@ main(int argc, char **argv)
 		R[9] = NB_ps_strings;
 		R[7] = 0;
 	} /* NetBSD crt0: r9=ps_strings, r7=cleanup */
+
 	(void)i;
 	gil_take(); /* the initial thread (LWP 1) holds the GIL to run */
 	exec();

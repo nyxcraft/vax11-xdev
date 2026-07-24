@@ -14,11 +14,14 @@ do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount)
 	sp &= ~3u;
 	/* push saved registers r11..r0 per mask: r11 highest address, r0 the
 	 * lowest, so a ret restoring r0..r11 from low to high matches */
+
 	for (i = 12; i-- > 0;)
+
 		if (mask & (1u << i)) {
 			sp -= 4;
 			w32(sp, R[i]);
 		}
+
 	sp -= 4;
 	w32(sp, R[PC]); /* saved PC (return addr) */
 	sp -= 4;
@@ -59,11 +62,14 @@ do_ret(void)
 	sp += 4;
 	R[PC] = r32(sp);
 	sp += 4;
+
 	for (i = 0; i < 12; i++)
+
 		if (mask & (1u << i)) {
 			R[i] = r32(sp);
 			sp += 4;
 		}
+
 	sp += spa; /* undo calls' longword alignment */
 
 	if (s) {   /* calls: remove the arg count word + args */
@@ -71,6 +77,7 @@ do_ret(void)
 
 		sp += 4 + 4 * n;
 	}
+
 	R[SP] = sp;
 }
 
@@ -88,8 +95,10 @@ sext64(uint32_t v, int type)
 {
 	if (type == TYPB)
 		return (int8_t)v;
+
 	if (type == TYPW)
 		return (int16_t)v;
+
 	return (int32_t)v;
 }
 
@@ -98,8 +107,10 @@ maskby(uint32_t v, int type)
 {
 	if (type == TYPB)
 		return v & 0xff;
+
 	if (type == TYPW)
 		return v & 0xffff;
+
 	return v;
 }
 
@@ -134,6 +145,7 @@ packed_to_i64(uint32_t addr, int len)
 
 	for (k = 0; k < len; k++)
 		v = v * 10 + packed_digit(addr, len, k);
+
 	return packed_sign_neg(addr, len) ? -v : v;
 }
 
@@ -148,6 +160,7 @@ cvtlp(int64_t val, int len, uint32_t dst)
 
 	for (i = 0; i < nbytes; i++)
 		wb(dst + i, 0);
+
 	wb(dst + nbytes - 1, neg ? 0x0d : 0x0c); /* sign nibble */
 
 	for (i = 0; i < len; i++) {		 /* i=0 => least significant */
@@ -157,6 +170,7 @@ cvtlp(int64_t val, int len, uint32_t dst)
 		unsigned char b = rb(dst + bi);
 		wb(dst + bi, (ni & 1) ? (b & 0x0f) | (dig << 4) : (b & 0xf0) | dig);
 	}
+
 	/* CC after cvtlp: N=neg&&nonzero, Z=zero, V=digits lost (a!=0) */
 	CC_N = neg && (val != 0);
 	CC_Z = (val == 0);
@@ -174,12 +188,15 @@ editpc(int len, uint32_t src, uint32_t patt, uint32_t dst)
 	int b;
 
 	for (k = 0; k < len; k++)
+
 		if (packed_digit(src, len, k))
 			zero = 0;
+
 	signch = neg ? minus : plus;
 
 	for (;;) {
 		b = rb(patt++);
+
 		if (b == 0x00)
 			break; /* EO$END */
 
@@ -188,6 +205,7 @@ editpc(int len, uint32_t src, uint32_t patt, uint32_t dst)
 				wb(dp++, signch);
 				signif = 1;
 			}
+
 			continue;
 		} /* END_FLOAT */
 
@@ -220,8 +238,10 @@ editpc(int len, uint32_t src, uint32_t patt, uint32_t dst)
 			int c = rb(patt++);
 
 			plus = c;
+
 			if (!neg)
 				signch = c;
+
 			continue;
 		} /* LOAD_PLUS */
 
@@ -229,8 +249,10 @@ editpc(int len, uint32_t src, uint32_t patt, uint32_t dst)
 			int c = rb(patt++);
 
 			minus = c;
+
 			if (neg)
 				signch = c;
+
 			continue;
 		} /* LOAD_MINUS */
 
@@ -251,6 +273,7 @@ editpc(int len, uint32_t src, uint32_t patt, uint32_t dst)
 
 			while (n--)
 				wb(dp++, fill);
+
 			continue;
 		} /* FILL */
 
@@ -262,8 +285,10 @@ editpc(int len, uint32_t src, uint32_t patt, uint32_t dst)
 
 				if (dig)
 					signif = 1;
+
 				wb(dp++, signif ? '0' + dig : fill);
 			}
+
 			continue;
 		}
 
@@ -277,13 +302,17 @@ editpc(int len, uint32_t src, uint32_t patt, uint32_t dst)
 					wb(dp++, signch);
 					signif = 1;
 				}
+
 				wb(dp++, signif ? '0' + dig : fill);
 			}
+
 			continue;
 		}
+
 		/* unknown operator: stop defensively */
 		break;
 	}
+
 	R[0] = 0;
 	R[1] = src;
 	R[2] = 0;

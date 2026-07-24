@@ -31,6 +31,7 @@ gil_take(void)
 		pthread_cond_wait(&Gil_cond, &Gil_mtx);
 		Gil_want--;
 	}
+
 	Gil_held = 1;
 	Gil_gen++;
 	pthread_cond_broadcast(&Gil_cond);
@@ -56,6 +57,7 @@ gil_yield(void)
 
 		Gil_held = 0;
 		pthread_cond_broadcast(&Gil_cond);
+
 		while (Gil_gen == g)
 			pthread_cond_wait(&Gil_cond, &Gil_mtx); /* they took it */
 
@@ -64,10 +66,12 @@ gil_yield(void)
 			pthread_cond_wait(&Gil_cond, &Gil_mtx);
 			Gil_want--;
 		}
+
 		Gil_held = 1;
 		Gil_gen++;
 		pthread_cond_broadcast(&Gil_cond);
 	}
+
 	pthread_mutex_unlock(&Gil_mtx);
 }
 
@@ -125,8 +129,10 @@ lwp_by_lid(int lid)
 	int i;
 
 	for (i = 0; i < NLWP; i++)
+
 		if (Lwp[i].state && Lwp[i].lid == lid)
 			return &Lwp[i];
+
 	return 0;
 }
 
@@ -135,6 +141,7 @@ lwp_main_init(void)
 { /* adopt the running thread as LWP 1 */
 	if (Cur)
 		return;
+
 	pthread_condattr_init(&Cond_attr);
 	pthread_condattr_setclock(&Cond_attr, CLOCK_MONOTONIC);
 	memset(&Lwp[0], 0, sizeof Lwp[0]);
@@ -153,7 +160,9 @@ struct glwp *
 lwp_alloc(void)
 {
 	int i; /* called under the GIL */
+
 	for (i = 0; i < NLWP; i++)
+
 		if (Lwp[i].state == LWP_FREE) {
 			memset(&Lwp[i], 0, sizeof Lwp[i]);
 			Lwp[i].lid = LidNext++;
@@ -162,6 +171,7 @@ lwp_alloc(void)
 			lwp_cond_init(&Lwp[i].cond);
 			return &Lwp[i];
 		}
+
 	return 0;
 }
 
@@ -178,9 +188,11 @@ sig_deliverable_here(void)
 	for (s = 1; s < 32; s++) {
 		if (Gsigmask & sigbit(s))
 			continue;
+
 		if (Pending[s] || Cur->tpending[s])
 			return 1; /* process- or thread-directed */
 	}
+
 	return 0;
 }
 
@@ -212,6 +224,7 @@ lwp_park_wait(void)
 			err = EINTR;
 			break;
 		}
+
 		now = lwp_now_ms();
 		wake = now + 50;
 
@@ -221,9 +234,11 @@ lwp_park_wait(void)
 				err = ETIMEDOUT;
 				break;
 			}
+
 			if (Cur->deadline < wake)
 				wake = Cur->deadline;
 		}
+
 		ts.tv_sec = wake / 1000;
 		ts.tv_nsec = (wake % 1000) * 1000000L;
 		pthread_cond_timedwait(&Cur->cond, &Gil_mtx, &ts);
@@ -234,6 +249,7 @@ lwp_park_wait(void)
 		pthread_cond_wait(&Gil_cond, &Gil_mtx);
 		Gil_want--;
 	}
+
 	Gil_held = 1;
 	Gil_gen++;
 	pthread_cond_broadcast(&Gil_cond); /* re-take the GIL */
@@ -253,6 +269,7 @@ lwp_wake(struct glwp *t, int err)
 		t->wake_err = err;
 		pthread_cond_signal(&t->cond);
 	}
+
 	pthread_mutex_unlock(&Gil_mtx);
 }
 
@@ -269,12 +286,14 @@ lwp_wake_waiters(int dead_lid)
 		if (l->state == LWP_PARK && l->waitlid >= 0 && (l->waitlid == 0 || l->waitlid == dead_lid)) {
 			if (l->waitdep)
 				w32(l->waitdep, (uint32_t)dead_lid);
+
 			l->state = LWP_RUN;
 			l->wake_err = 0;
 			l->waitlid = -1;
 			pthread_cond_signal(&l->cond);
 		}
 	}
+
 	pthread_mutex_unlock(&Gil_mtx);
 }
 
@@ -285,6 +304,7 @@ lwp_unpark_lid(int lid)
 
 	if (!t)
 		return;
+
 	pthread_mutex_lock(&Gil_mtx);
 
 	if (t->state == LWP_PARK && t->waitlid < 0) {
@@ -294,6 +314,7 @@ lwp_unpark_lid(int lid)
 	}
 	else
 		t->unpark = 1;
+
 	pthread_mutex_unlock(&Gil_mtx);
 }
 
@@ -308,6 +329,7 @@ lwp_poke(struct glwp *t)
 {
 	if (t == Cur)
 		return; /* self: delivered at our own next boundary */
+
 	pthread_mutex_lock(&Gil_mtx);
 
 	if (t->state == LWP_PARK) {
@@ -315,6 +337,7 @@ lwp_poke(struct glwp *t)
 		t->wake_err = EINTR;
 		pthread_cond_signal(&t->cond);
 	}
+
 	pthread_mutex_unlock(&Gil_mtx);
 	pthread_kill(t->th, WAKESIG); /* interrupt a host syscall if it is in one */
 }
@@ -330,6 +353,7 @@ lwp_thread_main(void *arg)
 
 	for (i = 0; i < 16; i++)
 		R[i] = l->start_R[i];
+
 	CC_N = l->start_cc[0];
 	CC_Z = l->start_cc[1];
 	CC_V = l->start_cc[2];
@@ -364,6 +388,7 @@ lwp_fork_child_reset(void)
 	for (i = 0; i < NLWP; i++) {
 		Lwp[i].state = LWP_FREE;
 	}
+
 	memset(&Lwp[0], 0, sizeof Lwp[0]);
 	Lwp[0] = keep;
 	Lwp[0].lid = 1;
@@ -390,16 +415,20 @@ sigs_pending_any(void)
 	int i, s;
 
 	for (s = 1; s < 32; s++)
+
 		if (Pending[s])
 			return 1;
 
 	for (i = 0; i < NLWP; i++) {
 		if (Lwp[i].state == LWP_FREE)
 			continue;
+
 		for (s = 1; s < 32; s++)
+
 			if (Lwp[i].tpending[s])
 				return 1;
 	}
+
 	return 0;
 }
 
@@ -418,8 +447,10 @@ deliver_signals(void)
 	for (s = 1; s < 32; s++) { /* thread-directed, this LWP */
 		if (!Cur->tpending[s])
 			continue;
+
 		if (Gsigmask & sigbit(s))
 			continue; /* blocked here: leave pending for us */
+
 		Cur->tpending[s] = 0;
 
 		if (Traced && s != 9) {
@@ -432,16 +463,20 @@ deliver_signals(void)
 		}
 		else
 			deliver_one(s);
+
 		if (sigs_pending_any())
 			SigRaised = 1;
+
 		return;
 	}
 
 	for (s = 1; s < 32; s++) { /* process-directed */
 		if (!Pending[s])
 			continue;
+
 		if (Gsigmask & sigbit(s))
 			continue; /* blocked: a sibling will take it */
+
 		Pending[s] = 0;
 
 		if (Traced && s != 9) {
@@ -454,10 +489,13 @@ deliver_signals(void)
 		}
 		else
 			deliver_one(s);
+
 		if (sigs_pending_any())
 			SigRaised = 1;
+
 		return;
 	}
+
 	if (sigs_pending_any())
 		SigRaised = 1; /* nothing deliverable here; keep the gate hot */
 }
@@ -473,7 +511,9 @@ do_sigreturn(uint32_t scp)
 
 	if (SigDepth <= 0)
 		die("signal return with no saved context (pc=0x%08x)", R[PC]);
+
 	SigDepth--;
+
 	for (k = 0; k < 12; k++)
 		R[k] = SigSave[SigDepth].r[k]; /* r0..r11 */
 
@@ -497,6 +537,7 @@ do_sigreturn(uint32_t scp)
 		CC_C = SigSave[SigDepth].c;
 		Gsigmask = SigSave[SigDepth].oldmask;
 	}
+
 	SigRaised = 1; /* a signal blocked during the handler may now deliver */
 }
 
@@ -531,6 +572,7 @@ raise_fault(int s)
 		SigRaised = 1;
 		return 1;
 	}
+
 	return 0;
 }
 
@@ -550,6 +592,7 @@ reroot_links(char *b, size_t bsz)
 
 	if (!Root)
 		return;
+
 	if (!strncmp(b, "/dev/", 5))
 		return; /* host devices stay host devices --
 			 * /dev/stdin itself is an absolute
@@ -558,8 +601,10 @@ reroot_links(char *b, size_t bsz)
 
 	for (hops = 0; hops < 8; hops++) {
 		n = readlink(b, t, sizeof t - 1);
+
 		if (n <= 0 || t[0] != '/')
 			return;
+
 		t[n] = 0;
 		snprintf(b, bsz, "%s%s", Root, t);
 	}
@@ -582,19 +627,23 @@ hostpath_nf(uint32_t gva)
 		char c = rb(gva++);
 
 		g[i++] = c;
+
 		if (!c)
 			break;
 	}
+
 	g[i] = 0;
 	/* device files pass through to the host (the controlling terminal,
 	 * /dev/null, etc.) rather than being rewritten under the guest root --
 	 * curses/rogue open /dev/tty for their raw-mode terminal I/O */
+
 	if (!strncmp(g, "/dev/", 5))
 		snprintf(b, 2048, "%s", g);
 	else if (Root && g[0] == '/')
 		snprintf(b, 2048, "%s%s", Root, g);
 	else
 		snprintf(b, 2048, "%s", g);
+
 	return b;
 }
 
@@ -622,6 +671,7 @@ hostpath_s(const char *g)
 	}
 	else
 		snprintf(b, 2048, "%s", g);
+
 	return b;
 }
 
@@ -638,9 +688,11 @@ gstr(uint32_t gva)
 		char c = rb(gva++);
 
 		b[i++] = c;
+
 		if (!c)
 			break;
 	}
+
 	b[i] = 0;
 	return b;
 }
