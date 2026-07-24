@@ -1,11 +1,5 @@
-/*
- * apsim_load.h -- part of apsim.c: one translation unit, #included in order
- * (see apsim.c); NOT a standalone header.
- *
- * Image loaders -- a.out (0407/0410/0413) and ELF32-VAX (NetBSD/vax,
- * static or ld.elf_so-dynamic) -- and the exec-time stack / argv-envp /
- * ELF auxv construction that mirrors what the kernel hands a new process.
- */
+#include "apsim.h"
+
 /* ---- a.out loader ------------------------------------------------------ */
 #define OMAGIC 0407
 #define NMAGIC 0410
@@ -15,7 +9,7 @@
  * V7/3BSD/4.1 syscall number is <=63; 4.2 added the higher numbers and reused
  * 38/40 (which 3BSD left unused) for stat/lstat.  Scans for `chmk $N` (opcode
  * 0xbc + short-literal or word-immediate operand). */
-static int
+int
 text_uses_42_syscall(const unsigned char *b, uint32_t n)
 {
 	uint32_t i;
@@ -44,18 +38,20 @@ text_uses_42_syscall(const unsigned char *b, uint32_t n)
  * PT_LOAD at its p_vaddr (guest pages are calloc'd, so the bss tail past
  * p_filesz reads back as zero for free) and start at e_entry, which already
  * points at real code -- there is no a.out entry-mask word to skip. */
-static int Knetbsd; /* NetBSD ELF personality (set when an ELF loads) */
+int Knetbsd; /* NetBSD ELF personality (set when an ELF loads) */
 /* ELF facts stashed for the NetBSD process-start stack (auxv) */
-static uint32_t NB_phdr_va, NB_phent, NB_phnum, NB_entry;
-static uint32_t NB_mmap_next = 0x40000000; /* bump allocator for anonymous mmap */
+uint32_t NB_phdr_va, NB_phent, NB_phnum, NB_entry;
+uint32_t NB_mmap_next = 0x40000000; /* bump allocator for anonymous mmap */
+
 /* NB_lwp_private is declared __thread near the LWP scheduler (per-LWP TLS). */
 
-static uint32_t
+uint32_t
 rd32le(const unsigned char *p)
 {
 	return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
 }
-static uint32_t
+
+uint32_t
 rd16le(const unsigned char *p)
 {
 	return p[0] | p[1] << 8;
@@ -64,9 +60,10 @@ rd16le(const unsigned char *p)
 /* Load one ELF image's PT_LOADs at p_vaddr+base (base nonzero only for the
  * ET_DYN interpreter).  Fills *interp with a PT_INTERP path if present.
  * Returns e_entry (+base); *ptop = highest mapped VA (for the brk). */
-#define RTLD_BASE 0x70000000u	/* where ld.elf_so itself is placed */
-static uint32_t NB_interp_base; /* 0 = static; else AT_BASE for rtld */
-static uint32_t
+#define RTLD_BASE 0x70000000u /* where ld.elf_so itself is placed */
+uint32_t NB_interp_base;      /* 0 = static; else AT_BASE for rtld */
+
+uint32_t
 load_elf_obj(const char *path, uint32_t base, char *interp,
 	     uint32_t *ptop, int is_main)
 {
@@ -143,7 +140,7 @@ load_elf_obj(const char *path, uint32_t base, char *interp,
 	return entry + base;
 }
 
-static uint32_t
+uint32_t
 load_elf(const char *path)
 {
 	char interp[256];
@@ -177,7 +174,7 @@ load_elf(const char *path)
 
 /* Dispatch on the file's magic: ELF -> load_elf (entry is real code); a.out ->
  * load_aout (+2 to skip the entry mask word).  Returns the ready-to-run PC. */
-static uint32_t
+uint32_t
 load_image(const char *path)
 {
 	FILE *f = fopen(path, "rb");
@@ -203,7 +200,7 @@ load_image(const char *path)
 	return load_aout(path) + 2;
 }
 
-static uint32_t
+uint32_t
 load_aout(const char *path)
 {
 	FILE *f = fopen(path, "rb");
@@ -272,7 +269,7 @@ load_aout(const char *path)
 /* ---- stack / argv-envp setup (mirrors kernel exec) --------------------- */
 #define USRSTACK (0x80000000u - 8u * 512u) /* 0x7ffff000 */
 
-static uint32_t
+uint32_t
 setup_stack(int argc, char **argv, char **envp)
 {
 	uint32_t sp, ucp, ap;
@@ -331,9 +328,9 @@ setup_stack(int argc, char **argv, char **envp)
 #define NB_AT_RUID 2001
 #define NB_AT_EGID 2002
 #define NB_AT_RGID 2003
-static uint32_t NB_ps_strings; /* r9 for the started image */
+uint32_t NB_ps_strings; /* r9 for the started image */
 
-static uint32_t
+uint32_t
 setup_stack_nb(int argc, char **argv, char **envp)
 {
 	uint32_t aux[32];

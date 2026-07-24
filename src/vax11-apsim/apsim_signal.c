@@ -1,24 +1,20 @@
-/*
- * apsim_signal.h -- part of apsim.c: one translation unit, #included in order
- * (see apsim.c); NOT a standalone header.
- *
- * Guest signal state and delivery: 4.1 one-shot ssig, 4.2 reliable sigvec,
- * and NetBSD native sigtramp/siginfo frames; the host catchers that forward
- * the async signals; per-LWP masks and thread-directed routing.
- */
+#include "apsim.h"
+
 /* ---- syscalls (chmk) --------------------------------------------------- */
-static const char *Root;       /* guest root dir (APSIM_ROOT) */
-static uint32_t Brk;	       /* current guest program break */
-static uint32_t Gsig[32];      /* guest signal handlers (recorded) */
-static int Guid = 1, Ggid = 1; /* guest credentials (APSIM_UID/GID) */
+const char *Root;	/* guest root dir (APSIM_ROOT) */
+uint32_t Brk;		/* current guest program break */
+uint32_t Gsig[32];	/* guest signal handlers (recorded) */
+int Guid = 1, Ggid = 1; /* guest credentials (APSIM_UID/GID) */
+
 /* stat() ownership as the guest sees it: files owned by the invoking host
  * user belong to the guest identity (so APSIM_UID=0 makes them root's) */
-static uint32_t
+uint32_t
 map_uid(uid_t u)
 {
 	return u == getuid() ? (uint32_t)Guid : (uint32_t)u;
 }
-static uint32_t
+
+uint32_t
 map_gid(gid_t g)
 {
 	return g == getgid() ? (uint32_t)Ggid : (uint32_t)g;
@@ -43,59 +39,57 @@ map_gid(gid_t g)
  * 4.xBSD VAX and Linux signal numbers agree for most of 1-15 but differ at
  * 7 (BSD EMT vs Linux SIGBUS), 10 (BSD BUS vs Linux SIGUSR1) and 12 (BSD SYS
  * vs Linux SIGSYS=31), so both directions translate explicitly. */
-#define SIG_RET_MAGIC 0xfffffffeu	  /* sentinel return PC = "signal return" */
-#define sigbit(s) (1u << ((s) - 1))	  /* BSD sigmask(s) */
-static int Gsig_reliable[32];		  /* 1 = installed via sigvec (4.2 reliable) */
-static uint32_t Gsig_mask[32];		  /* sv_mask: extra signals blocked in the handler */
-static uint32_t Gsig_flags[32];		  /* per-signal flags, NetBSD sa_flags encoding:
-					   * SA_RESTART=2 SA_RESETHAND=4 SA_NODEFER=0x10.
-					   * sigvec's SV_INTERRUPT (also bit 2, inverse
-					   * sense) is translated at the install site. */
-static __thread uint32_t ChmkPC;	  /* start address of the executing chmk: backing
-					   * the PC up to it re-issues the syscall (the
-					   * kernel's ERESTART) */
-static uint32_t NbTramp[32];		  /* NetBSD per-signal trampoline (__sigaction_sigtramp
-					   * vers 3): nonzero = deliver via the NATIVE frame */
-static int Knetbsd;			  /* NetBSD ELF personality (set when an ELF loads) */
-static int ForceNetbsd;			  /* APSIM_KERNEL=netbsd: keep NetBSD ABI for an a.out */
-static __thread uint32_t Gsigmask;	  /* current LWP blocked-signal mask (per-thread) */
-static __thread int Gonstack;		  /* nonzero while running on the signal stack */
-static __thread uint32_t AltSp;		  /* signal stack pointer (sigstack ss_sp), 0 = none */
-static int Gsig_onstack[32];		  /* per-signal SV_ONSTACK: run this handler on AltSp */
-static volatile sig_atomic_t Pending[32]; /* per-signal pending flags (set by catcher) */
-static volatile sig_atomic_t SigRaised;	  /* cheap "something may be deliverable" gate */
-static int Gptrace;			  /* APSIM_PTRACE: ptrace debug channel enabled */
-static int Traced;			  /* this process is a tracee (parks on trace events) */
-static int Nlwp;			  /* live LWP count (shared, under the GIL) */
-static void exec(void);			  /* the interpreter loop (apsim_exec.h) */
-static void gil_block_enter(void);	  /* GIL drop/re-take around a blocking host call */
-static void gil_block_leave(void);
-static int sig_deliverable_here(void); /* a signal is pending+unblocked on this LWP */
-static int LwpDbg;		       /* APSIM_LWPDBG: trace LWP/fork/ptrace lifecycle */
+#define SIG_RET_MAGIC 0xfffffffeu   /* sentinel return PC = "signal return" */
+#define sigbit(s) (1u << ((s) - 1)) /* BSD sigmask(s) */
+int Gsig_reliable[32];		    /* 1 = installed via sigvec (4.2 reliable) */
+uint32_t Gsig_mask[32];		    /* sv_mask: extra signals blocked in the handler */
+uint32_t Gsig_flags[32];	    /* per-signal flags, NetBSD sa_flags encoding:
+				     * SA_RESTART=2 SA_RESETHAND=4 SA_NODEFER=0x10.
+				     * sigvec's SV_INTERRUPT (also bit 2, inverse
+				     * sense) is translated at the install site. */
+__thread uint32_t ChmkPC;	    /* start address of the executing chmk: backing
+				     * the PC up to it re-issues the syscall (the
+				     * kernel's ERESTART) */
+uint32_t NbTramp[32];		    /* NetBSD per-signal trampoline (__sigaction_sigtramp
+				     * vers 3): nonzero = deliver via the NATIVE frame */
+int Knetbsd;			    /* NetBSD ELF personality (set when an ELF loads) */
+int ForceNetbsd;		    /* APSIM_KERNEL=netbsd: keep NetBSD ABI for an a.out */
+__thread uint32_t Gsigmask;	    /* current LWP blocked-signal mask (per-thread) */
+__thread int Gonstack;		    /* nonzero while running on the signal stack */
+__thread uint32_t AltSp;	    /* signal stack pointer (sigstack ss_sp), 0 = none */
+int Gsig_onstack[32];		    /* per-signal SV_ONSTACK: run this handler on AltSp */
+volatile sig_atomic_t Pending[32];  /* per-signal pending flags (set by catcher) */
+volatile sig_atomic_t SigRaised;    /* cheap "something may be deliverable" gate */
+int Gptrace;			    /* APSIM_PTRACE: ptrace debug channel enabled */
+int Traced;			    /* this process is a tracee (parks on trace events) */
+int Nlwp;			    /* live LWP count (shared, under the GIL) */
+void exec(void);		    /* the interpreter loop (apsim_exec.h) */
+void gil_block_enter(void);	    /* GIL drop/re-take around a blocking host call */
+void gil_block_leave(void);
+int sig_deliverable_here(void); /* a signal is pending+unblocked on this LWP */
+int LwpDbg;			/* APSIM_LWPDBG: trace LWP/fork/ptrace lifecycle */
 #define LDBG(...)                                                        \
 	do {                                                             \
 		if (LwpDbg) {                                            \
 			fprintf(stderr, "[lwp pid=%d] ", (int)getpid()); \
 			fprintf(stderr, __VA_ARGS__);                    \
 		}                                                        \
-	} while (0)
-static __thread int TraceStep; /* single-step armed: trap after one instruction */
-static int PtInjectSig;	       /* PT_CONTINUE(sig): deliver once, don't trace-stop */
+	}                                                                \
+	while (0)
+__thread int TraceStep; /* single-step armed: trap after one instruction */
+int PtInjectSig;	/* PT_CONTINUE(sig): deliver once, don't trace-stop */
 #define SIG_MAXNEST 16
-static __thread struct sigsave {
-	uint32_t r[16];
-	int n, z, v, c;	  /* full interrupted register/CC context */
-	uint32_t scp;	  /* guest addr of the built sigcontext (0 = one-shot) */
-	uint32_t oldmask; /* process mask to restore */
-} SigSave[SIG_MAXNEST];
-static __thread int SigDepth;
-static void do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount);
-static uint32_t
+__thread struct sigsave SigSave[SIG_MAXNEST];
+__thread int SigDepth;
+void do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount);
+
+uint32_t
 pack_ps(void)
 {
 	return (CC_C ? 1 : 0) | (CC_V ? 2 : 0) | (CC_Z ? 4 : 0) | (CC_N ? 8 : 0);
 }
-static void
+
+void
 unpack_ps(uint32_t ps)
 {
 	CC_C = ps & 1;
@@ -104,7 +98,7 @@ unpack_ps(uint32_t ps)
 	CC_N = (ps >> 3) & 1;
 }
 
-static int
+int
 sig_g2h(int g) /* guest (BSD) signal -> Linux host (0=none) */
 {
 	switch (g) {
@@ -176,7 +170,8 @@ sig_g2h(int g) /* guest (BSD) signal -> Linux host (0=none) */
 		return 0;
 	}
 }
-static int
+
+int
 sig_h2g(int h) /* Linux host signal -> guest (BSD) (0=not forwarded) */
 {
 	if (h == SIGHUP)
@@ -245,12 +240,9 @@ sig_h2g(int h) /* Linux host signal -> guest (BSD) (0=not forwarded) */
  * siginfo_t body is filled from at delivery.  Sources: the host's own siginfo
  * (SA_SIGINFO catcher below), the guest kill self-raise path, and raise_fault.
  * A single slot per signal mirrors the kernel's own non-queued behaviour. */
-static struct gsiginfo {
-	int32_t code, pid, uid, status, utime, stime;
-	uint32_t addr;
-} GSI[32];
+struct gsiginfo GSI[32];
 
-static void
+void
 on_host_signal(int hs, siginfo_t *hi, void *uc)
 {
 	int g = sig_h2g(hs);
@@ -278,11 +270,13 @@ on_host_signal(int hs, siginfo_t *hi, void *uc)
 				if (gs)
 					gi->status = gs;
 			}
-		} else if (hi->si_code == SI_KERNEL) {
+		}
+		else if (hi->si_code == SI_KERNEL) {
 			gi->code = -2; /* timer expiry: NetBSD SI_TIMER */
 			gi->pid = 0;
 			gi->uid = 0;
-		} else if (hi->si_code < 0) { /* SI_TKILL etc: present as SI_USER */
+		}
+		else if (hi->si_code < 0) { /* SI_TKILL etc: present as SI_USER */
 			gi->code = 0;
 		}
 	}
@@ -291,7 +285,7 @@ on_host_signal(int hs, siginfo_t *hi, void *uc)
 }
 
 /* SIG_DFL action for guest signal s: 0 = terminate, 1 = ignore, 2 = stop */
-static int
+int
 sig_dfl_action(int s)
 {
 	switch (s) {
@@ -311,9 +305,10 @@ sig_dfl_action(int s)
 		return 0;
 	}
 }
+
 /* translate a host wait() status word to the guest's (exit<<8 | sig, or
  * stopsig<<8 | 0177 when stopped); signal numbers mapped host->guest. */
-static int
+int
 wait_status_42(int st)
 {
 	int s;
@@ -339,7 +334,8 @@ wait_status_42(int st)
  * pthread_kill) reaches it promptly instead of only when the syscall returns on
  * its own.  The handler does nothing; the interruption is the whole point. */
 #define WAKESIG (SIGRTMIN + 2)
-static void
+
+void
 on_wake_signal(int hs)
 {
 	(void)hs;
@@ -349,7 +345,7 @@ on_wake_signal(int hs)
  * Deliberately NOT the CPU-fault signals (SEGV/BUS/ILL/FPE/TRAP): catching
  * those would mask genuine apsim emulation bugs -- a guest fault handler is
  * reached from the emulated fault path instead, not from a host fault. */
-static void
+void
 install_signal_handlers(void)
 {
 	int hs[] = {SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGALRM, SIGPIPE,
@@ -393,7 +389,7 @@ install_signal_handlers(void)
  * SIGTTOU precisely so it may reclaim the terminal with tcsetpgrp from the
  * background; unless the guest's SIG_IGN is mirrored to the host, the kernel
  * sees a caught (= not ignored) signal and fails the reclaim with ENOTTY. */
-static void
+void
 sync_sigign(int s)
 {
 	struct sigaction sa;
@@ -411,15 +407,17 @@ sync_sigign(int s)
 	if (Gsig[s] == 1 || (Gsigmask & sigbit(s))) {
 		sa.sa_handler = SIG_IGN;
 		sa.sa_flags = 0;
-	} else {
+	}
+	else {
 		sa.sa_sigaction = on_host_signal;
 		sa.sa_flags = SA_SIGINFO;
 	}
 	sigaction(sig_g2h(s), &sa, 0);
 }
+
 /* Re-sync the tty stop signals after a mask change (sigprocmask/sigblock),
  * since blocking one now flips its host disposition to SIG_IGN (see above). */
-static void
+void
 sync_tty_sigs(void)
 {
 	sync_sigign(18);
@@ -431,9 +429,10 @@ sync_tty_sigs(void)
  * ORIGINAL mask must be reinstated only after the woken signal's handler runs
  * (not before it is even delivered) -- else the handler, delivered under the
  * restored mask, may be blocked and the guest spins re-issuing the wait. */
-static __thread uint32_t Susp_mask;
-static __thread int Susp_pending;
-static void
+__thread uint32_t Susp_mask;
+__thread int Susp_pending;
+
+void
 susp_restore(void)
 {
 	if (Susp_pending) {
@@ -446,7 +445,7 @@ susp_restore(void)
  * deliverable under it is pending (returning at once if one already is -- the
  * atomic half a bare pause() lacks, which would hang when e.g. the SIGCHLD of
  * a just-stopped job arrived before the guest reached its wait). */
-static void
+void
 sig_suspend(uint32_t newmask)
 {
 	Susp_mask = Gsigmask;
@@ -478,7 +477,8 @@ sig_suspend(uint32_t newmask)
  * siginfo_t: 128 bytes, si_signo@0 si_code@4 si_errno@8. */
 #define NB_UC_SZ 104
 #define NB_SI_SZ 128
-static void
+
+void
 deliver_native_nb(int s, uint32_t h)
 {
 	uint32_t oldmask = Susp_pending ? Susp_mask : Gsigmask;
@@ -508,10 +508,12 @@ deliver_native_nb(int s, uint32_t h)
 		w32(sip + 20, (uint32_t)GSI[s].status);
 		w32(sip + 24, (uint32_t)GSI[s].utime);
 		w32(sip + 28, (uint32_t)GSI[s].stime);
-	} else if (s == 4 || s == 5 || s == 8 || s == 10 || s == 11) { /* ILL TRAP FPE BUS SEGV */
+	}
+	else if (s == 4 || s == 5 || s == 8 || s == 10 || s == 11) { /* ILL TRAP FPE BUS SEGV */
 		w32(sip + 12, GSI[s].addr);
 		w32(sip + 16, 0);
-	} else { /* kill-style: _rt */
+	}
+	else { /* kill-style: _rt */
 		w32(sip + 12, (uint32_t)GSI[s].pid);
 		w32(sip + 16, (uint32_t)GSI[s].uid);
 	}
@@ -548,7 +550,7 @@ deliver_native_nb(int s, uint32_t h)
 }
 
 /* Enter guest handler for signal s (sendsig()). */
-static void
+void
 deliver_one(int s)
 {
 	uint32_t h = Gsig[s], arglist, scp, isp, ifp, iap, ipc, ips;
@@ -556,7 +558,7 @@ deliver_one(int s)
 	if (h == 1) {
 		susp_restore();
 		return;
-	}	      /* SIG_IGN */
+	} /* SIG_IGN */
 	if (h == 0) { /* SIG_DFL */
 		int a = sig_dfl_action(s);
 		if (a == 1) {
@@ -614,7 +616,8 @@ deliver_one(int s)
 		w32(scp + 20, ipc);
 		w32(scp + 24, ips);
 		SigSave[SigDepth].scp = scp;
-	} else { /* 4.1 one-shot: disposition reverts; arg3=pc */
+	}
+	else { /* 4.1 one-shot: disposition reverts; arg3=pc */
 		Gsig[s] = 0;
 		scp = ipc;
 		SigSave[SigDepth].scp = 0;
@@ -673,18 +676,17 @@ deliver_one(int s)
 #define PT_CH_IOR 0x100	       /* channel-only: bulk read from tracee mem */
 #define PT_CH_IOW 0x101	       /* channel-only: bulk write to tracee mem */
 
-static int PtToTracer = -1;  /* tracee's connection to its tracer */
-static int PtTracerPid = -1; /* pid of our tracer (its channel host pid) */
-static int PtListen = -1;    /* tracer's abstract listening socket */
+int PtToTracer = -1;  /* tracee's connection to its tracer */
+int PtTracerPid = -1; /* pid of our tracer (its channel host pid) */
+int PtListen = -1;    /* tracer's abstract listening socket */
 #define PT_TRACEES 16
-static struct tracee {
-	int pid, fd, stopped, stopsig, stopcode, stepping;
-} Tracee[PT_TRACEES];
+struct tracee Tracee[PT_TRACEES];
 
 /* reserved internal fds: kept clear of the guest fd space and F_CLOSEM */
-static int PtFd[PT_TRACEES + 2];
-static int PtFdN;
-static int
+int PtFd[PT_TRACEES + 2];
+int PtFdN;
+
+int
 pt_is_internal(int fd)
 {
 	int i;
@@ -693,7 +695,8 @@ pt_is_internal(int fd)
 			return 1;
 	return 0;
 }
-static int
+
+int
 pt_reserve(int fd)
 { /* move fd >=300 + CLOEXEC, register it */
 	int h = fcntl(fd, F_DUPFD_CLOEXEC, 300);
@@ -705,7 +708,8 @@ pt_reserve(int fd)
 		PtFd[PtFdN++] = fd;
 	return fd;
 }
-static void
+
+void
 pt_release(int fd)
 {
 	int i;
@@ -717,7 +721,7 @@ pt_release(int fd)
 		}
 }
 
-static int
+int
 rdall(int fd, void *b, size_t n)
 {
 	char *p = b;
@@ -735,7 +739,8 @@ rdall(int fd, void *b, size_t n)
 	}
 	return 0;
 }
-static int
+
+int
 wrall(int fd, const void *b, size_t n)
 {
 	const char *p = b;
@@ -751,7 +756,8 @@ wrall(int fd, const void *b, size_t n)
 	}
 	return 0;
 }
-static socklen_t
+
+socklen_t
 pt_addr(struct sockaddr_un *sa, int pid)
 {
 	memset(sa, 0, sizeof *sa);
@@ -760,7 +766,7 @@ pt_addr(struct sockaddr_un *sa, int pid)
 	return (socklen_t)(2 + 1 + strlen(sa->sun_path + 1));
 }
 
-static void
+void
 pt_getregs(uint32_t *g)
 {
 	int i;
@@ -768,7 +774,8 @@ pt_getregs(uint32_t *g)
 		g[i] = R[i];
 	g[16] = pack_ps();
 }
-static void
+
+void
 pt_setregs(const uint32_t *g)
 {
 	int i;
@@ -778,7 +785,7 @@ pt_setregs(const uint32_t *g)
 }
 
 /* --- tracee side: connect to the tracer (parent) and serve until resume --- */
-static int
+int
 pt_connect_tracer(void)
 {
 	struct sockaddr_un sa;
@@ -802,7 +809,8 @@ pt_connect_tracer(void)
 		}
 	}
 }
-static void
+
+void
 trace_stop(int gsig)
 {
 	uint32_t regs[17];
@@ -922,7 +930,7 @@ trace_stop(int gsig)
 }
 
 /* --- tracer side: listener, tracee table, and the virtualized wait ------- */
-static struct tracee *
+struct tracee *
 tracee_by_pid(int pid)
 {
 	int i;
@@ -931,7 +939,8 @@ tracee_by_pid(int pid)
 			return &Tracee[i];
 	return 0;
 }
-static struct tracee *
+
+struct tracee *
 tracee_alloc(int pid, int fd)
 {
 	int i;
@@ -945,7 +954,8 @@ tracee_alloc(int pid, int fd)
 		}
 	return 0;
 }
-static int
+
+int
 pt_ntracees(void)
 {
 	int i, n = 0;
@@ -954,7 +964,8 @@ pt_ntracees(void)
 			n++;
 	return n;
 }
-static void
+
+void
 pt_init_tracer_state(void)
 {
 	int i; /* also used to reset in a fork child */
@@ -963,7 +974,8 @@ pt_init_tracer_state(void)
 		Tracee[i].pid = 0;
 	}
 }
-static int
+
+int
 pt_listener(void)
 {
 	struct sockaddr_un sa;
@@ -984,7 +996,8 @@ pt_listener(void)
 	fcntl(PtListen, F_SETFL, fcntl(PtListen, F_GETFL, 0) | O_NONBLOCK);
 	return PtListen;
 }
-static void
+
+void
 pt_accept_new(void)
 { /* accept connects; read each tracee's first STOP */
 	if (PtListen < 0)
@@ -1000,11 +1013,13 @@ pt_accept_new(void)
 			t->stopped = 1;
 			t->stopsig = msg[2];
 			t->stopcode = msg[3];
-		} else
+		}
+		else
 			pt_release(fd);
 	}
 }
-static void
+
+void
 pt_pump_stops(void)
 { /* read a queued STOP off any readable channel */
 	int i;
@@ -1022,14 +1037,16 @@ pt_pump_stops(void)
 				t->stopped = 1;
 				t->stopsig = msg[2];
 				t->stopcode = msg[3];
-			} else {
+			}
+			else {
 				pt_release(t->fd);
 				t->fd = -1;
 			} /* EOF: exited (host wait reports it) */
 		}
 	}
 }
-static int
+
+int
 pt_deliverable_pending(void)
 { /* a caught signal that would interrupt wait */
 	int s;
@@ -1038,10 +1055,11 @@ pt_deliverable_pending(void)
 			return 1;
 	return 0;
 }
+
 /* Virtualized wait: returns 1 with *rpid/*hst set (rpid>0 event, 0=WNOHANG-none),
  * -1 = EINTR, -2 = ECHILD.  hst is a host-format status (a trace-stop is
  * (host_sig<<8)|0177, so the callers' wait_status_42 maps it back uniformly). */
-static int
+int
 pt_wait(int wpid, int *hst, int opts, int *rpid)
 {
 	pt_listener();
@@ -1108,8 +1126,9 @@ pt_wait(int wpid, int *hst, int opts, int *rpid)
 		}
 	}
 }
+
 /* tracer-side ptrace op on a stopped tracee: relay over its channel. */
-static int
+int
 pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
 {
 	struct tracee *t = tracee_by_pid(pid);
@@ -1137,7 +1156,7 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
 	if (op == 19) {
 		*prv = 0;
 		return 0;
-	}		/* PT_SET_SIGINFO -- accept (single-threaded stop) */
+	} /* PT_SET_SIGINFO -- accept (single-threaded stop) */
 	if (op == 25) { /* PT_LWPNEXT(&ptrace_lwpstatus, size) -- enumerate the
 			 * inferior's LWPs so gdb can build its thread list.  One
 			 * LWP (lwpid 1) for now; input pl_lwpid 0 = start.
@@ -1236,7 +1255,8 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
 				free(b);
 				return ESRCH;
 			}
-		} else {
+		}
+		else {
 			int cq[3];
 			cq[0] = PT_CH_IOR;
 			cq[1] = (int)offs;
@@ -1279,8 +1299,8 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
  * Switch points are cooperative: park, exit, wait, and a preemption tick so a
  * CPU-bound LWP still yields.  Single-LWP processes never enter any of this
  * (the tick counter stays astronomically large). */
-static __thread uint32_t NB_lwp_private; /* _lwp_setprivate TCB pointer (TLS), per-LWP */
-static uint32_t NB_lwpctl;		 /* _lwp_ctl per-LWP fast-info area (guest addr) */
+__thread uint32_t NB_lwp_private; /* _lwp_setprivate TCB pointer (TLS), per-LWP */
+uint32_t NB_lwpctl;		  /* _lwp_ctl per-LWP fast-info area (guest addr) */
 #define NLWP 64
 #define LWP_FREE 0
 #define LWP_RUN 1
@@ -1291,23 +1311,8 @@ static uint32_t NB_lwpctl;		 /* _lwp_ctl per-LWP fast-info area (guest addr) */
  * holds only the scheduling bookkeeping and the wake condvar.  start_* is the
  * one-shot machine context a freshly _lwp_create'd thread copies into its TLS
  * before it starts interpreting. */
-struct glwp {
-	int lid, state;
-	int unpark;	  /* unpark token: an unpark arrived before the park */
-	int64_t deadline; /* timed-park absolute wake (ms), -1 = none */
-	int detached;
-	int waitlid;
-	uint32_t waitdep;		    /* _lwp_wait: target lid (0=any, -1=plain park), &departed */
-	int wake_err;			    /* park/wait result handed to the sleeping thread */
-	volatile sig_atomic_t tpending[32]; /* thread-directed pending signals (_lwp_kill) */
-	pthread_t th;			    /* the host thread running this LWP */
-	pthread_cond_t cond;		    /* signaled to wake this LWP (unpark / wait done) */
-	uint32_t start_R[16];
-	int start_cc[4];
-	uint32_t start_priv, start_sigmask;
-};
-static struct glwp Lwp[NLWP];
-static __thread struct glwp *Cur; /* the LWP this host thread runs (per-thread) */
-static int LidNext = 1;
-#define PREEMPT_SLICE 20000			/* instructions between GIL hand-off checks */
-static __thread int PreemptCtr = PREEMPT_SLICE; /* countdown to the next yield tick */
+struct glwp Lwp[NLWP];
+__thread struct glwp *Cur; /* the LWP this host thread runs (per-thread) */
+int LidNext = 1;
+#define PREEMPT_SLICE 20000		 /* instructions between GIL hand-off checks */
+__thread int PreemptCtr = PREEMPT_SLICE; /* countdown to the next yield tick */

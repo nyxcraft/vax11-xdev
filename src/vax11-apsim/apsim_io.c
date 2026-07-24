@@ -1,11 +1,5 @@
-/*
- * apsim_io.h -- part of apsim.c: one translation unit, #included in order
- * (see apsim.c); NOT a standalone header.
- *
- * Syscall helper subsystems: directory reads, BSD sockets (opt-in),
- * the tty / ioctl layer, SysV IPC, kqueue/kevent, and the /proc-backed
- * ps view (KERN_PROC2 / KERN_LWP).
- */
+#include "apsim.h"
+
 /* ---- directory reading -------------------------------------------------- *
  * Unix reads directories with read() on the directory fd -- but Linux refuses
  * read() on a directory, so at open() we snapshot the guest-visible directory
@@ -16,23 +10,19 @@
  *     d_reclen; u_short d_namlen; char d_name[]} in DIRBLKSIZ (512) blocks,
  *     entries never crossing a block (last entry's d_reclen fills to the end). */
 #define DIRBLKSIZ 512
-static int Dir42; /* 0 = V7/4.1 16-byte, 1 = 4.2 struct direct */
+int Dir42; /* 0 = V7/4.1 16-byte, 1 = 4.2 struct direct */
 /* Emulated-kernel era (APSIM_KERNEL): selects the few ABI defaults that aren't
  * already disambiguated by syscall number -- currently the directory format.
  * v7/3bsd/4.1 share one ABI (indistinguishable in a static binary); the real
  * split is <=4.1 vs >=4.2.  "auto" scans the text for 4.2-only syscalls. */
-static int Kern = 41, KernAuto, DirfmtExplicit;
-static int Ksys3; /* System III (AT&T/USG) personality: 57=utssys,
-		   * 62=fcntl, 63=ulimit instead of the BSD meanings */
-static int Ksvr2; /* System V R2: sys3 core + SysV IPC (msgsys 49,
-		   * shmsys 52, semsys 53) and lock/plock 45 */
-static struct dirsnap {
-	int fd;
-	unsigned char *buf;
-	long len, off;
-} Dirs[64];
+int Kern = 41, KernAuto, DirfmtExplicit;
+int Ksys3; /* System III (AT&T/USG) personality: 57=utssys,
+	    * 62=fcntl, 63=ulimit instead of the BSD meanings */
+int Ksvr2; /* System V R2: sys3 core + SysV IPC (msgsys 49,
+	    * shmsys 52, semsys 53) and lock/plock 45 */
+struct dirsnap Dirs[64];
 
-static struct dirsnap *
+struct dirsnap *
 dir_find(int fd)
 {
 	int i;
@@ -41,7 +31,8 @@ dir_find(int fd)
 			return &Dirs[i];
 	return 0;
 }
-static unsigned char *
+
+unsigned char *
 dir_build(const char *hp, long *plen)
 {
 	DIR *d = opendir(hp);
@@ -67,7 +58,8 @@ dir_build(const char *hp, long *plen)
 			buf[len + 1] = ino >> 8;
 			memcpy(buf + len + 2, de->d_name, nl); /* null-padded within 14 */
 			len += 16;
-		} else { /* 4.2: variable struct direct in 512-byte blocks */
+		}
+		else { /* 4.2: variable struct direct in 512-byte blocks */
 			int rl = 8 + ((nl + 1 + 3) & ~3);
 			if ((uint32_t)ino == 0)
 				ino = 1;
@@ -119,7 +111,8 @@ dir_build(const char *hp, long *plen)
 	*plen = len;
 	return buf;
 }
-static void
+
+void
 dir_open(int fd, const char *hp)
 {
 	int i;
@@ -138,7 +131,8 @@ dir_open(int fd, const char *hp)
 			return;
 		}
 }
-static void
+
+void
 dir_close(int fd)
 {
 	struct dirsnap *s = dir_find(fd);
@@ -150,14 +144,16 @@ dir_close(int fd)
 	}
 }
 
-static int errno_h2g(int e);
-static void
+int errno_h2g(int e);
+
+void
 syscall_ret(uint32_t v1, uint32_t v2, int err)
 {
 	if (err) {
 		CC_C = 1;
 		R[0] = (uint32_t)errno_h2g(err);
-	} else {
+	}
+	else {
 		CC_C = 0;
 		R[0] = v1;
 		R[1] = v2;
@@ -171,7 +167,7 @@ syscall_ret(uint32_t v1, uint32_t v2, int err)
  * decoding Linux ECONNREFUSED(111) as "Previous owner died".  BSD numbering
  * here is common to 4.2/4.3/NetBSD (v7/sys3 guests never saw errno > 34, so
  * the mapping is harmless for them). */
-static int
+int
 errno_h2g(int e)
 {
 	switch (e) {
@@ -263,7 +259,7 @@ errno_h2g(int e)
 }
 
 /* fetch syscall arg i (0-based) from the calls frame: ap+4 + 4*i */
-static uint32_t
+uint32_t
 sysarg(uint32_t argbase, int i)
 {
 	return r32(argbase + 4 * i);
@@ -275,14 +271,14 @@ sysarg(uint32_t argbase, int i)
  * calls pass through to host sockets.  AF_INET addresses (network-order port
  * and address) copy verbatim; AF_UNIX paths are mapped under APSIM_ROOT.
  * AF_INET means the guest gets real host network access, hence the opt-in. */
-static int Gnet; /* APSIM_NET: sockets enabled */
+int Gnet; /* APSIM_NET: sockets enabled */
 
 /* guest sockaddr at gaddr -> host *ss; returns host addrlen, or -1 if the
  * address family is unsupported.  4.2BSD lays out {u16 family, ...}; the
  * 4.3-Reno/NetBSD form is {u8 len, u8 family, ...} -- reading a 16-bit
  * family under NetBSD yielded len|family<<8 and every connect() failed
  * "address family not supported". */
-static int
+int
 sockaddr_g2h(uint32_t gaddr, struct sockaddr_storage *ss)
 {
 	int fam = Knetbsd ? rb(gaddr + 1) : r16(gaddr);
@@ -303,9 +299,10 @@ sockaddr_g2h(uint32_t gaddr, struct sockaddr_storage *ss)
 	}
 	return -1;
 }
+
 /* host sockaddr -> guest (family LE, INET port/addr verbatim); writes the
  * 16-byte generic form and, if glenp, the length. */
-static void
+void
 sockaddr_h2g(struct sockaddr *sa, uint32_t gaddr, uint32_t glenp)
 {
 	unsigned char b[16];
@@ -330,7 +327,7 @@ sockaddr_h2g(struct sockaddr *sa, uint32_t gaddr, uint32_t glenp)
 
 /* translate a guest (level, optname) to host; -1 if unmapped.  Only SOL_SOCKET
  * option numbers differ; IPPROTO_IP/TCP options align with Linux. */
-static int
+int
 sockopt_g2h(int lvl, int opt, int *hl, int *ho)
 {
 	if (lvl == 0xffff) { /* guest SOL_SOCKET */
@@ -377,6 +374,7 @@ sockopt_g2h(int lvl, int opt, int *hl, int *ho)
 	*ho = opt;
 	return 0;
 }
+
 /* gather guest iov[iovc] into a fresh host buffer (*ptotal = byte count) */
 /* Upper bound on any single guest-driven host allocation (read/write/iov/...).
  * A guest that asks for more gets a short transfer, which is always legal; the
@@ -384,7 +382,7 @@ sockopt_g2h(int lvl, int opt, int *hl, int *ho)
  * the host allocate gigabytes.  16 MiB comfortably covers real guest I/O. */
 #define GIOMAX (16u * 1024 * 1024)
 
-static char *
+char *
 iov_gather(uint32_t iovp, uint32_t iovc, long *ptotal)
 {
 	size_t total = 0, off = 0;
@@ -422,8 +420,9 @@ iov_gather(uint32_t iovp, uint32_t iovc, long *ptotal)
 	*ptotal = (long)off;
 	return b;
 }
+
 /* scatter n bytes from b into guest iov[iovc] */
-static void
+void
 iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long n)
 {
 	long off = 0;
@@ -454,7 +453,8 @@ iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long n)
 #define B_TIOCGWINSZ 0x7468 /* _IOR('t',104): 4.3+ curses window-size query */
 #define B_TIOCGPGRP 0x7477  /* _IOR('t',119): get tty foreground process group */
 #define B_TIOCSPGRP 0x7476  /* _IOW('t',118): set tty foreground process group */
-static int
+
+int
 guest_flags_of(int fd)
 {
 	struct termios t;
@@ -470,7 +470,8 @@ guest_flags_of(int fd)
 		fl |= SG_CRMOD;
 	return fl;
 }
-static void
+
+void
 apply_guest_flags(int fd, int fl)
 {
 	struct termios t;
@@ -483,7 +484,8 @@ apply_guest_flags(int fd, int fl)
 		return;
 	if (fl & SG_RAW) {
 		cfmakeraw(&t);
-	} else {
+	}
+	else {
 		t.c_lflag |= ISIG | IEXTEN;
 		if (fl & SG_CBREAK)
 			t.c_lflag &= ~ICANON;
@@ -497,6 +499,7 @@ apply_guest_flags(int fd, int fl)
 	}
 	tcsetattr(fd, TCSANOW, &t);
 }
+
 /* NetBSD <-> host termios.  Both the flag-bit values and the c_cc[] indices
  * differ, so translate the ones that matter for interactive/job-control use.
  * NetBSD struct termios: c_iflag@0 c_oflag@4 c_cflag@8 c_lflag@12
@@ -520,13 +523,14 @@ apply_guest_flags(int fd, int fl)
 #define NBT_IXOFF 0x400u
 #define NBT_OPOST 0x1u
 #define NBT_ONLCR 0x2u
+
 /* NetBSD c_cc index -> host c_cc index, by meaning */
-static const struct {
+const struct {
 	int nb, host;
 } nbt_cc[] = {
 	{0, VEOF}, {1, VEOL}, {3, VERASE}, {4, VWERASE}, {5, VKILL}, {6, VREPRINT}, {8, VINTR}, {9, VQUIT}, {10, VSUSP}, {12, VSTART}, {13, VSTOP}, {14, VLNEXT}, {15, VDISCARD}, {16, VMIN}, {17, VTIME}};
 
-static void
+void
 termios_h2g(uint32_t g, const struct termios *t)
 {
 	uint32_t il = 0, ol = 0, ll = 0;
@@ -580,9 +584,10 @@ termios_h2g(uint32_t g, const struct termios *t)
 	w32(g + 36, 9600);
 	w32(g + 40, 9600);
 }
+
 /* overlay the guest's translatable flags onto the CURRENT host termios (so the
  * cflag/speed the host chose for the pty are preserved) */
-static void
+void
 termios_g2h(uint32_t g, struct termios *t)
 {
 	uint32_t il = r32(g + 0), ol = r32(g + 4), ll = r32(g + 12);
@@ -633,7 +638,7 @@ termios_g2h(uint32_t g, struct termios *t)
 }
 
 /* returns errno (0 = ok) */
-static int
+int
 do_tty(int fd, uint32_t request, uint32_t argp)
 {
 	int fl;
@@ -710,7 +715,7 @@ do_tty(int fd, uint32_t request, uint32_t argp)
 }
 
 /* write a host struct stat into the guest's 32-byte 4.1 stat layout */
-static void
+void
 put_guest_stat(uint32_t dst, struct stat *st)
 {
 	w16(dst + 0, st->st_dev);
@@ -731,7 +736,7 @@ put_guest_stat(uint32_t dst, struct stat *st)
  * st_blocks -- a 64-byte layout on VAX (pcc aligns long to 4).  stat/lstat/
  * fstat got new syscall numbers (38/40/62) for it; the old 18/28 stay for
  * 4.1 compat.  Fields as/ld/cc actually read: dev, ino, mode, size, times. */
-static void
+void
 put_guest_stat42(uint32_t d, struct stat *st)
 {
 	w16(d + 0, st->st_dev);
@@ -757,7 +762,7 @@ put_guest_stat42(uint32_t d, struct stat *st)
 /* NetBSD "50" struct stat (64-bit dev/ino/off/time, 64-bit-time_t timespecs).
  * VAX BIGGEST_ALIGNMENT is 32 bits, so every field packs at 4-byte alignment;
  * total size 124.  Only the time seconds' low 32 bits are filled (dates fit). */
-static void
+void
 put_guest_stat_nb(uint32_t d, struct stat *st)
 {
 	uint64_t dev = st->st_dev, ino = st->st_ino, rdev = st->st_rdev;
@@ -804,13 +809,15 @@ put_guest_stat_nb(uint32_t d, struct stat *st)
  * mntfromlabel@2244[1024] = 3268 bytes.  Filled from the host filesystem
  * holding `hpath` (or fd), presented as a single ffs root. */
 #define NB_STATVFS_SZ 3268
-static void
+
+void
 w64(uint32_t va, uint64_t v)
 {
 	w32(va, (uint32_t)v);
 	w32(va + 4, (uint32_t)(v >> 32));
 }
-static int
+
+int
 put_guest_statvfs(uint32_t g, const char *hpath, int fd)
 {
 	struct statvfs sv;
@@ -836,20 +843,20 @@ put_guest_statvfs(uint32_t g, const char *hpath, int fd)
 	return 0;
 }
 
-static uint32_t load_aout(const char *path);
-static uint32_t load_image(const char *path);
-static uint32_t setup_stack(int argc, char **argv, char **envp);
-static uint32_t setup_stack_nb(int argc, char **argv, char **envp);
-static int Knetbsd;	       /* NetBSD ELF personality (defined at load_elf) */
-static uint32_t NB_ps_strings; /* r9 (ps_strings) for the started image */
-static uint32_t NB_mmap_next;  /* anonymous-mmap bump allocator */
+uint32_t load_aout(const char *path);
+uint32_t load_image(const char *path);
+uint32_t setup_stack(int argc, char **argv, char **envp);
+uint32_t setup_stack_nb(int argc, char **argv, char **envp);
+int Knetbsd;		/* NetBSD ELF personality (defined at load_elf) */
+uint32_t NB_ps_strings; /* r9 (ps_strings) for the started image */
+uint32_t NB_mmap_next;	/* anonymous-mmap bump allocator */
 
 /* execve: gather argv/envp out of the OLD guest image, tear it down, load
  * the new binary, and rebuild the stack -- then the exec() loop resumes at
  * the new entry.  Runs in the same host process (usually a forked child),
  * so this simply reinitializes the emulated state.  Returns 0 on success
  * (no syscall return -- new image), or an errno. */
-static int
+int
 do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 {
 	char *path = strdup(hostpath(pathva));
@@ -975,7 +982,7 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
  * mem_reset), so attached pages are genuinely shared across guest processes.
  *
  * Guest ipc_perm: uid@0 gid@2 cuid@4 cgid@6 mode@8 seq@10 (ushort) key@12(long) = 16B */
-static void
+void
 ipcperm_h2g(uint32_t g, const struct ipc_perm *p)
 {
 	w16(g + 0, p->uid);
@@ -986,23 +993,26 @@ ipcperm_h2g(uint32_t g, const struct ipc_perm *p)
 	w16(g + 10, p->__seq);
 	w32(g + 12, (uint32_t)p->__key);
 }
-static void
+
+void
 ipcperm_g2h(uint32_t g, struct ipc_perm *p)
 { /* only user-settable fields */
 	p->uid = r16(g + 0);
 	p->gid = r16(g + 2);
 	p->mode = r16(g + 8);
 }
+
 /* clamp a host counter to the 16-bit SVR2 field it must fit in */
-static uint16_t
+uint16_t
 clamp16(unsigned long v)
 {
 	return v > 0xffff ? 0xffff : (uint16_t)v;
 }
+
 /* guest msqid_ds: perm@0 cbytes@24 qnum@26 qbytes@28 lspid@30 lrpid@32
  * (2-byte pad) stime@36 rtime@40 ctime@44 = 48B.  cbytes/qnum/qbytes are
  * 16-bit on SVR2, so host values (Linux MSGMNB is 65536) are clamped. */
-static void
+void
 msqid_h2g(uint32_t g, const struct msqid_ds *m)
 {
 	ipcperm_h2g(g + 0, &m->msg_perm);
@@ -1015,14 +1025,16 @@ msqid_h2g(uint32_t g, const struct msqid_ds *m)
 	w32(g + 40, (uint32_t)m->msg_rtime);
 	w32(g + 44, (uint32_t)m->msg_ctime);
 }
-static void
+
+void
 msqid_g2h(uint32_t g, struct msqid_ds *m)
 { /* IPC_SET: perm + qbytes */
 	ipcperm_g2h(g + 0, &m->msg_perm);
 	m->msg_qbytes = r16(g + 28);
 }
+
 /* guest semid_ds: perm@0 (ptr@16) nsems@20 (2-byte pad) otime@24 ctime@28 = 32B */
-static void
+void
 semid_h2g(uint32_t g, const struct semid_ds *s)
 {
 	ipcperm_h2g(g + 0, &s->sem_perm);
@@ -1030,10 +1042,11 @@ semid_h2g(uint32_t g, const struct semid_ds *s)
 	w32(g + 24, (uint32_t)s->sem_otime);
 	w32(g + 28, (uint32_t)s->sem_ctime);
 }
+
 /* Guest SVR2 shmid_ds: perm@0(16) segsz@16 reg_rw@20 reg_ro@24 lpid@28
  * cpid@30 nattch@32 cnattch@34 atime@36 dtime@40 ctime@44 = 48 bytes
  * (the region pointers are kernel-internal; presented as 0) */
-static void
+void
 shmid_h2g(uint32_t g, const struct shmid_ds *s)
 {
 	ipcperm_h2g(g + 0, &s->shm_perm);
@@ -1048,8 +1061,9 @@ shmid_h2g(uint32_t g, const struct shmid_ds *s)
 	w32(g + 40, (uint32_t)s->shm_dtime);
 	w32(g + 44, (uint32_t)s->shm_ctime);
 }
+
 /* SVR2 semctl command number -> host command number (the GET/SET cmds differ) */
-static int
+int
 semcmd_g2h(int c)
 {
 	switch (c) {
@@ -1090,19 +1104,9 @@ semcmd_g2h(int c)
  * data@16(i64) udata@24 = 28 bytes. */
 #define KQ_MAX 8
 #define KQEV_MAX 32
-struct kqev {
-	int live;
-	uint32_t ident, filter, flags, fflags, udata;
-	off_t vsize;
-	time_t vmtime;
-	nlink_t vnlink; /* VNODE watch state */
-	int64_t tnext_ms, tival_ms;
-}; /* TIMER state */
-static struct kq {
-	int fd;
-	struct kqev ev[KQEV_MAX];
-} Kq[KQ_MAX];
-static struct kq *
+struct kq Kq[KQ_MAX];
+
+struct kq *
 kq_find(int fd)
 {
 	int i;
@@ -1113,7 +1117,8 @@ kq_find(int fd)
 			return &Kq[i];
 	return 0;
 }
-static int64_t
+
+int64_t
 now_ms(void)
 {
 	struct timespec ts;
@@ -1130,13 +1135,7 @@ now_ms(void)
  * 8-byte alignment rules, so the offsets below are safe on any host).  The
  * guest program NAME comes from /proc/N/comm, which load_image publishes
  * via prctl(PR_SET_NAME) at every image load. */
-struct hostproc {
-	int pid, ppid, pgrp, sess, tty;
-	char st;
-	char comm[32];
-	unsigned long long utime, stime, starttime;
-};
-static int
+int
 hostproc_scan(struct hostproc *hp, int max)
 {
 	static char selfexe[1024];
@@ -1194,8 +1193,10 @@ hostproc_scan(struct hostproc *hp, int max)
 	closedir(d);
 	return n;
 }
+
 #define KP2_SZ 680
-static void
+
+void
 kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz)
 {
 	uint32_t i;
@@ -1210,7 +1211,8 @@ kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz)
 	do {                                 \
 		if ((off) + 4 <= elemsz)     \
 			w32(g + (off), (v)); \
-	} while (0)
+	}                                    \
+	while (0)
 	KP2W(104, h->tty ? 0x01 : 0);		     /* p_eflag: EPROC_CTTY */
 	KP2W(112, (h->tty ? 0x00000002 : 0) | 0x80); /* p_flag: P_CONTROLT|P_SINTR
 						      * (sleeps show S, not D) */

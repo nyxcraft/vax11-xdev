@@ -16,66 +16,7 @@
  *
  * Runs on the LP64 host; the guest is a 32-bit little-endian VAX.
  */
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdint.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <dirent.h>
-#include <errno.h>
-#include <time.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <sys/time.h>
-#include <sys/select.h>
-#include <sys/socket.h>
-#include <sys/un.h>
-#include <netinet/in.h>
-#include <sys/file.h>
-#include <sys/resource.h>
-#include <sys/wait.h>
-#include <signal.h>
-#include <sys/ioctl.h>
-#include <termios.h>
-#include <sys/prctl.h> /* PR_SET_NAME: guest program name -> /proc comm (ps) */
-#include <sys/ipc.h>   /* SysV IPC (APSIM_KERNEL=svr2): msgsys/semsys/shmsys */
-#include <sys/msg.h>
-#include <sys/sem.h>
-#include <sys/shm.h>
-#include <poll.h>	 /* NetBSD personality: poll passthrough */
-#include <sys/syscall.h> /* NetBSD personality: host getdents64 for __getdents30 */
-#include <sys/statvfs.h> /* NetBSD personality: statvfs/getvfsstat */
-#include <pthread.h>	 /* one host thread per guest LWP + the GIL */
-
-/* glibc no longer defines union semun; declare it for semctl(). */
-union semun_h {
-	int val;
-	struct semid_ds *buf;
-	unsigned short *array;
-};
-
-/* apsim is ONE translation unit: the sections below are #included in order, so
- * every file-scope `static` (the register file, page table, signal and LWP
- * state, ...) stays shared with no extern churn and the build remains a single
- * `cc apsim.c`.  Order matters -- each unit may use anything a preceding one
- * defines.  (Same pattern as apsim_exec.h / vaxisa.h / vaxfp.h.) */
-#include "apsim_mem.h"	   /* sparse guest page table + SVR2 shared memory   */
-#include "apsim_cpu.h"	   /* register file, traps, operand decode           */
-#include "apsim_signal.h"  /* guest signal dispositions + delivery           */
-#include "apsim_lwp.h"	   /* the GIL + one host thread per guest LWP        */
-#include "apsim_io.h"	   /* dir reads, sockets, tty, SysV IPC, kqueue, ps  */
-#include "apsim_syscall.h" /* the chmk (syscall) dispatch: do_syscall        */
-#include "apsim_call.h"	   /* calls/callg/ret, CC helpers, packed decimal    */
-
-/* the main execution loop lives in exec(); FP ops are dispatched here.
- * Returns 1 if the opcode was a recognized/handled FP instruction. */
-static int fp_dispatch(int op, struct opnd *ops, int type);
-
-#include "apsim_exec.h"
-#include "apsim_fp.h"	  /* F/D/G/H floating point dispatch (softfloat)    */
-#include "apsim_vector.h" /* VAX vector architecture (6000-400 / 9000)      */
-#include "apsim_load.h"	  /* a.out + ELF loaders, stack + process start     */
+#include "apsim.h"
 
 int
 main(int argc, char **argv)
@@ -154,16 +95,17 @@ main(int argc, char **argv)
 		if (df) {
 			DirfmtExplicit = 1;
 			Dir42 = (strstr(df, "4.2") || strstr(df, "4.3") || strchr(df, 'n'));
-		} else
+		}
+		else
 			Dir42 = (Kern >= 42);
-	}				       /* era default; "auto" refines it at load */
+	} /* era default; "auto" refines it at load */
 	Gnet = getenv("APSIM_NET") != 0;       /* opt-in: enable BSD sockets */
 	Gptrace = getenv("APSIM_PTRACE") != 0; /* opt-in: enable ptrace debug channel */
 	LwpDbg = getenv("APSIM_LWPDBG") != 0;  /* opt-in: trace LWP/fork lifecycle */
 	pt_init_tracer_state();
 	lwp_main_init(); /* the running context is LWP 1 */
 	Progname = argv[ai];
-	initoptab();
+	core_init();
 	trace_reopen();
 
 	entry = load_image(argv[ai]);
@@ -176,7 +118,8 @@ main(int argc, char **argv)
 		strncpy(ebuf, penv, sizeof ebuf - 1);
 		for (p = strtok(ebuf, "|"); p && ne < 7; p = strtok(0, "|"))
 			defenv[ne++] = p;
-	} else {
+	}
+	else {
 		defenv[ne++] = "HOME=/";
 		defenv[ne++] = "PATH=/bin:/usr/bin";
 		defenv[ne++] = "TERM=dumb";

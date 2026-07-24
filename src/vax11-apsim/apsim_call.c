@@ -1,16 +1,10 @@
-/*
- * apsim_call.h -- part of apsim.c: one translation unit, #included in order
- * (see apsim.c); NOT a standalone header.
- *
- * The VAX procedure-call machinery (calls/callg/ret and the call frame),
- * the integer condition-code helpers, and packed-decimal + editpc
- * (4.1 printf %d/%e/%f are implemented on top of these).
- */
+#include "apsim.h"
+
 /* ---- calls / callg / ret ---------------------------------------------- *
  * VAX procedure call: push args (calls) or point at arg list (callg), build
  * a call frame [saved PSW+mask+regs+ap+fp+pc], set ap/fp, enter at
  * entry+2 (past the 2-byte register save mask). */
-static void
+void
 do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount)
 {
 	uint16_t mask = r16(dest);
@@ -43,7 +37,7 @@ do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount)
 	(void)argcount;
 }
 
-static void
+void
 do_ret(void)
 {
 	uint32_t sp = R[FP];
@@ -77,7 +71,7 @@ do_ret(void)
 }
 
 /* ---- helpers for setting integer condition codes ---------------------- */
-static void
+void
 setNZ(int32_t v)
 {
 	CC_N = v < 0;
@@ -85,7 +79,7 @@ setNZ(int32_t v)
 }
 
 /* sign-extend by type width to 64 for overflow checks */
-static int64_t
+int64_t
 sext64(uint32_t v, int type)
 {
 	if (type == TYPB)
@@ -94,7 +88,8 @@ sext64(uint32_t v, int type)
 		return (int16_t)v;
 	return (int32_t)v;
 }
-static uint32_t
+
+uint32_t
 maskby(uint32_t v, int type)
 {
 	if (type == TYPB)
@@ -109,21 +104,23 @@ maskby(uint32_t v, int type)
  * digits per byte, most-significant digit in the low nibble of the first
  * byte, and the sign in the low nibble of the last byte (0xC/0xA/0xE/0xF
  * positive, 0xB/0xD negative). */
-static int
+int
 packed_digit(uint32_t addr, int len, int i /*0=MS*/)
 {
 	int nbytes = len / 2 + 1, d = len - 1 - i, ni = d + 1, bi = nbytes - 1 - ni / 2, b = rb(addr + bi);
 	return (ni & 1) ? (b >> 4) & 0xf : b & 0xf;
 }
-static int
+
+int
 packed_sign_neg(uint32_t addr, int len)
 {
 	int s = rb(addr + len / 2) & 0xf;
 	return (s == 0x0b || s == 0x0d);
 }
+
 /* read a packed-decimal string as a signed 64-bit integer (values wider than
  * ~18 digits overflow -- rare; the same practical limit as cvtlp above). */
-static int64_t
+int64_t
 packed_to_i64(uint32_t addr, int len)
 {
 	int64_t v = 0;
@@ -132,10 +129,11 @@ packed_to_i64(uint32_t addr, int len)
 		v = v * 10 + packed_digit(addr, len, k);
 	return packed_sign_neg(addr, len) ? -v : v;
 }
+
 /* val is 64-bit so the intermediate 17-digit packed values the float path
  * builds (e.g. 1.5e16) don't overflow; the real cvtlp instruction still
  * passes a 32-bit longword, which promotes cleanly. */
-static void
+void
 cvtlp(int64_t val, int len, uint32_t dst)
 {
 	int nbytes = len / 2 + 1, i, neg = val < 0;
@@ -155,7 +153,8 @@ cvtlp(int64_t val, int len, uint32_t dst)
 	CC_V = (a != 0);
 	CC_C = 0;
 }
-static void
+
+void
 editpc(int len, uint32_t src, uint32_t patt, uint32_t dst)
 {
 	int neg = packed_sign_neg(src, len);

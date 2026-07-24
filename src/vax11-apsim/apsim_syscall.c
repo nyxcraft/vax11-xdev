@@ -1,11 +1,5 @@
-/*
- * apsim_syscall.h -- part of apsim.c: one translation unit, #included in order
- * (see apsim.c); NOT a standalone header.
- *
- * do_syscall -- the chmk (change-mode-to-kernel) dispatch that turns a
- * guest syscall trap into host work, across every emulated personality
- * (V7, 3BSD, 4.1/4.2/4.3BSD, System III/V R2, and NetBSD/vax).
- */
+#include "apsim.h"
+
 /* File-status flags (fcntl F_GETFL/F_SETFL) differ between the guest's BSD
  * numbering (4.2BSD FNDELAY=04 FAPPEND=010 FASYNC=0100 -- NetBSD keeps the
  * same values as O_NONBLOCK/O_APPEND/O_ASYNC) and Linux's (0x800/0x400/
@@ -13,7 +7,7 @@
  * nothing to Linux, so a pipe the guest set non-blocking stayed blocking --
  * which left gdb's serial_event pipes blocking and hung its event loop's
  * drain read (serial_event_clear) forever on the first empty poll. */
-static int
+int
 fl_g2h(int gf)
 {
 	int hf = 0;
@@ -25,7 +19,8 @@ fl_g2h(int gf)
 		hf |= O_ASYNC;
 	return hf;
 }
-static int
+
+int
 fl_h2g(int hf)
 {
 	int gf = hf & 3; /* access mode matches */
@@ -38,7 +33,7 @@ fl_h2g(int hf)
 	return gf;
 }
 
-static void
+void
 do_syscall(uint32_t code, uint32_t argbase)
 {
 	/* argbase points at ap+NBPW (first arg word), per kernel trap.c */
@@ -336,7 +331,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 		ep = getenv("APSIM_EPOCH");
 		rv = ep ? strtoul(ep, 0, 0) : (getenv("APSIM_DET") ? 1000000000 : time(0));
 		break;
-	}	   /* base 0: accept hex/octal/decimal */
+	} /* base 0: accept hex/octal/decimal */
 	case 17: { /* sbrk/break(addr) -- set program break */
 		uint32_t na = sysarg(argbase, 0);
 		Brk = na;
@@ -544,7 +539,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 			Gsig_mask[sig] = 0;
 			Gsig_flags[sig] = 0; /* v7/4.1: interrupted syscalls EINTR */
 			sync_sigign(sig);
-		} else
+		}
+		else
 			e = EINVAL;
 		break;
 	}
@@ -561,9 +557,11 @@ do_syscall(uint32_t code, uint32_t argbase)
 				Pending[gsig] = 1;
 				SigRaised = 1;
 				rv = 0;
-			} else
+			}
+			else
 				e = EINVAL;
-		} else { /* other process: translate BSD->host signal */
+		}
+		else { /* other process: translate BSD->host signal */
 			int hs = (gsig >= 1 && gsig < 32) ? sig_g2h(gsig) : gsig;
 			rv = kill(pid, hs ? hs : gsig);
 			if (rv < 0)
@@ -640,7 +638,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 				TraceStep = 0;
 				pt_init_tracer_state();
 			}
-		} else {
+		}
+		else {
 			R[0] = pid;
 			R[1] = 0;
 		} /* parent: child pid */
@@ -936,7 +935,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 					break;
 				}
 				gva = addr;
-			} else {
+			}
+			else {
 				gva = Shm_next;
 				Shm_next += (npg << PGBITS) + PGSZ;
 			}
@@ -1610,7 +1610,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 			tv[1].tv_usec = 0;
 			if (utimes(p, tv) < 0)
 				e = errno;
-		} else if (utimes(p, 0) < 0)
+		}
+		else if (utimes(p, 0) < 0)
 			e = errno;
 		break;
 	}
@@ -1650,13 +1651,15 @@ do_syscall(uint32_t code, uint32_t argbase)
 				if (gethostname(hn, sizeof hn) == 0) {
 					hn[8] = 0;
 					memcpy(u + 9, hn, strlen(hn));
-				} else
+				}
+				else
 					memcpy(u + 9, "apsim", 5);
 				memcpy(u + 18, "3.0", 3);
 				memcpy(u + 27, "1", 1);
 				guest_write(cb, u, sizeof u);
 				rv = 0;
-			} else
+			}
+			else
 				e = EINVAL;
 			break;
 		}
@@ -1825,7 +1828,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 			tv[1].tv_usec = (int32_t)r32(tp + 12);
 			if (utimes(p, tv) < 0)
 				e = errno;
-		} else if (utimes(p, 0) < 0)
+		}
+		else if (utimes(p, 0) < 0)
 			e = errno;
 		break;
 	}
@@ -1942,7 +1946,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 				n = len - o > 4096 ? 4096 : len - o;
 				guest_write(rv + o, zpg, n);
 			}
-		} else if (fd >= 0) { /* file-backed: read it in */
+		}
+		else if (fd >= 0) { /* file-backed: read it in */
 			off_t pos;
 			unsigned char *tmp;
 			long got;
@@ -1963,7 +1968,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 				guest_write(rv + o, zpg, n);
 			}
 			free(tmp);
-		} else
+		}
+		else
 			e = EINVAL;
 		break;
 	}
@@ -2219,7 +2225,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 					strcpy(hn, "apsim");
 				hn[sizeof hn - 1] = 0;
 				s = hn;
-			} else if (top == 1 && sub == 1)
+			}
+			else if (top == 1 && sub == 1)
 				s = "NetBSD"; /* KERN_OSTYPE */
 			else if (top == 1 && sub == 2)
 				s = "10.0"; /* KERN_OSRELEASE */
@@ -2247,7 +2254,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			w32(oldlenp, 0);
 		rv = 0;
 		break;
-	}	   /* unknown: empty result, succeed */
+	} /* unknown: empty result, succeed */
 	case 26: { /* ptrace(request, pid, addr, data) -- opt-in APSIM_PTRACE.
 		    * syscall 26 = ptrace in both the BSD a.out lineage and NetBSD,
 		    * so this serves every personality (struct reg order matches). */
@@ -2379,13 +2386,15 @@ do_syscall(uint32_t code, uint32_t argbase)
 								data = na;
 						}
 					}
-				} else if (v->filter == 3) { /* VNODE */
+				}
+				else if (v->filter == 3) { /* VNODE */
 					struct stat st;
 					if (fstat((int)v->ident, &st) < 0 || st.st_nlink == 0) {
 						if (v->fflags & 0x0001) {
 							trig = 0x0001;
 						} /* NOTE_DELETE */
-					} else {
+					}
+					else {
 						uint32_t ff = 0;
 						if (st.st_size > v->vsize && (v->fflags & (0x0002 | 0x0004)))
 							ff |= 0x0002 | 0x0004;
@@ -2397,7 +2406,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 							v->vmtime = st.st_mtime;
 						}
 					}
-				} else if (v->filter == 6) { /* TIMER */
+				}
+				else if (v->filter == 6) { /* TIMER */
 					if (now_ms() >= v->tnext_ms) {
 						trig = 1;
 						data = 1;
@@ -2496,7 +2506,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 			uarg = sysarg(argbase, 3);
 			if (tsp)
 				ms = (int64_t)(int32_t)r32(tsp) * 1000 + (int32_t)r32(tsp + 8) / 1000000;
-		} else {
+		}
+		else {
 			tsp = sysarg(argbase, 0);
 			uarg = sysarg(argbase, 1);
 			if (tsp)
@@ -2810,7 +2821,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 				e = errno;
 				break;
 			}
-		} else {
+		}
+		else {
 			np = sysarg(argbase, 1);
 			op = sysarg(argbase, 2);
 			if (!np) {
@@ -3087,7 +3099,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 				w32(rm + 4, 0);
 				w32(rm + 8, (uint32_t)rem.tv_nsec);
 			}
-		} else
+		}
+		else
 			rv = 0;
 		break;
 	}
@@ -3260,7 +3273,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 			Gsigmask &= ~(sigbit(9) | sigbit(17));
-		}		 /* KILL/STOP unblockable */
+		} /* KILL/STOP unblockable */
 		sync_tty_sigs(); /* a (un)blocked tty stop signal flips host disposition */
 		SigRaised = 1;
 		rv = 0;
@@ -3353,7 +3366,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 		if (TraceSys)
 			fprintf(stderr, " -> setcontext pc=0x%08x\n", R[PC]);
 		return;
-	}	    /* context fully replaced -- no syscall_ret */
+	} /* context fully replaced -- no syscall_ret */
 	case 307: { /* getcontext(ucp) -- resuming the stored context re-returns
 		     * from getcontext with r0=0 (stored, not live) */
 		uint32_t ucp = sysarg(argbase, 0);
@@ -3593,7 +3606,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		if (code == 423) {
 			if (futimes((int)sysarg(argbase, 0), tvp) < 0)
 				e = errno;
-		} else {
+		}
+		else {
 			if (lutimes(hostpath_nf(sysarg(argbase, 0)), tvp) < 0)
 				e = errno;
 		}

@@ -1,11 +1,5 @@
-/*
- * apsim_lwp.h -- part of apsim.c: one translation unit, #included in order
- * (see apsim.c); NOT a standalone header.
- *
- * The GIL and the host-thread-per-LWP scheduler: gil_take/drop/yield,
- * condvar-based _lwp_park/unpark/wait, the thread each _lwp_create spawns,
- * and the single-LWP reset a multithreaded fork() child needs.
- */
+#include "apsim.h"
+
 /* ---- the GIL (global interpreter lock) --------------------------------- *
  * One host thread runs each guest LWP, but exactly one thread interprets guest
  * code at any instant: the one holding the GIL.  A thread holds it while it
@@ -21,13 +15,13 @@
  * has actually taken it, via the generation counter, so a CPU-bound LWP can't
  * starve its siblings).  pthread_cond_wait on Gil_mtx is also how a parked LWP
  * blocks (see lwp_park_wait), so all three share one mutex + condvar. */
-static pthread_mutex_t Gil_mtx = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t Gil_cond = PTHREAD_COND_INITIALIZER;
-static int Gil_held = 0;	  /* a thread currently holds the GIL */
-static int Gil_want = 0;	  /* threads blocked trying to take it */
-static unsigned long Gil_gen = 0; /* bumped on every acquire (hand-off proof) */
+pthread_mutex_t Gil_mtx = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t Gil_cond = PTHREAD_COND_INITIALIZER;
+int Gil_held = 0;	   /* a thread currently holds the GIL */
+int Gil_want = 0;	   /* threads blocked trying to take it */
+unsigned long Gil_gen = 0; /* bumped on every acquire (hand-off proof) */
 
-static void
+void
 gil_take(void)
 {
 	pthread_mutex_lock(&Gil_mtx);
@@ -41,7 +35,8 @@ gil_take(void)
 	pthread_cond_broadcast(&Gil_cond);
 	pthread_mutex_unlock(&Gil_mtx);
 }
-static void
+
+void
 gil_drop(void)
 {
 	pthread_mutex_lock(&Gil_mtx);
@@ -49,7 +44,8 @@ gil_drop(void)
 	pthread_cond_broadcast(&Gil_cond);
 	pthread_mutex_unlock(&Gil_mtx);
 }
-static void
+
+void
 gil_yield(void)
 {
 	pthread_mutex_lock(&Gil_mtx);
@@ -70,23 +66,26 @@ gil_yield(void)
 	}
 	pthread_mutex_unlock(&Gil_mtx);
 }
+
 /* Drop the GIL around a host call that may block indefinitely on the guest's
  * behalf, so siblings run meanwhile.  No-op when this is the only LWP. */
-static void
+void
 gil_block_enter(void)
 {
 	if (Nlwp > 1)
 		gil_drop();
 }
-static void
+
+void
 gil_block_leave(void)
 {
 	if (Nlwp > 1)
 		gil_take();
 }
+
 /* Blocking waitpid with the GIL dropped: a caught signal interrupts it (EINTR),
  * which the generic ERESTART filter then handles like any other blocking call. */
-static int
+int
 blk_waitpid(pid_t pid, int *st, int opts)
 {
 	int r, se;
@@ -98,21 +97,23 @@ blk_waitpid(pid_t pid, int *st, int opts)
 	return r;
 }
 
-static pthread_condattr_t Cond_attr; /* monotonic-clock condvars (park deadlines) */
-static void
+pthread_condattr_t Cond_attr; /* monotonic-clock condvars (park deadlines) */
+
+void
 lwp_cond_init(pthread_cond_t *c)
 {
 	pthread_cond_init(c, &Cond_attr);
 }
 
-static int64_t
+int64_t
 lwp_now_ms(void)
 {
 	struct timespec t;
 	clock_gettime(CLOCK_MONOTONIC, &t);
 	return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
-static struct glwp *
+
+struct glwp *
 lwp_by_lid(int lid)
 {
 	int i;
@@ -121,7 +122,8 @@ lwp_by_lid(int lid)
 			return &Lwp[i];
 	return 0;
 }
-static void
+
+void
 lwp_main_init(void)
 { /* adopt the running thread as LWP 1 */
 	if (Cur)
@@ -139,7 +141,8 @@ lwp_main_init(void)
 	Nlwp = 1;
 	LidNext = 2;
 }
-static struct glwp *
+
+struct glwp *
 lwp_alloc(void)
 {
 	int i; /* called under the GIL */
@@ -154,9 +157,10 @@ lwp_alloc(void)
 		}
 	return 0;
 }
+
 /* Is a signal deliverable on THIS LWP right now (pending and not blocked here)?
  * A parked LWP that sees one wakes with EINTR so the exec loop can deliver it. */
-static int
+int
 sig_deliverable_here(void)
 {
 	int s;
@@ -170,12 +174,13 @@ sig_deliverable_here(void)
 	}
 	return 0;
 }
+
 /* Block Cur until it is unparked, its timed deadline passes, or a signal is
  * deliverable here.  Entered holding the GIL; returns holding it.  Result: 0 on
  * unpark/wait-done, else errno (ETIMEDOUT / EINTR).  The GIL is dropped while
  * asleep so siblings run; a 50 ms poll cap re-checks SigRaised (async handlers
  * cannot signal a condvar) so an all-parked process still wakes to deliver. */
-static int
+int
 lwp_park_wait(void)
 {
 	int err = 0;
@@ -220,9 +225,10 @@ lwp_park_wait(void)
 	pthread_mutex_unlock(&Gil_mtx);
 	return err;
 }
+
 /* Wake a specific parked LWP with a result.  Safe to call holding the GIL flag
  * (it takes Gil_mtx, which the sleeper releases inside its timedwait). */
-static void
+void
 lwp_wake(struct glwp *t, int err)
 {
 	pthread_mutex_lock(&Gil_mtx);
@@ -233,7 +239,8 @@ lwp_wake(struct glwp *t, int err)
 	}
 	pthread_mutex_unlock(&Gil_mtx);
 }
-static void
+
+void
 lwp_wake_waiters(int dead_lid)
 { /* an LWP exited: wake _lwp_wait blockers */
 	int i;
@@ -251,7 +258,8 @@ lwp_wake_waiters(int dead_lid)
 	}
 	pthread_mutex_unlock(&Gil_mtx);
 }
-static void
+
+void
 lwp_unpark_lid(int lid)
 { /* wake a parked LWP, or leave a token */
 	struct glwp *t = lwp_by_lid(lid);
@@ -262,17 +270,19 @@ lwp_unpark_lid(int lid)
 		t->state = LWP_RUN;
 		t->wake_err = 0;
 		pthread_cond_signal(&t->cond);
-	} else
+	}
+	else
 		t->unpark = 1;
 	pthread_mutex_unlock(&Gil_mtx);
 }
+
 /* Rouse a target LWP so it notices a thread-directed signal we just set in its
  * tpending[].  Called holding the GIL, so the target is not running guest code:
  * it is parked (condvar-wake it with EINTR), blocked in a host syscall
  * (WAKESIG interrupts it), or waiting for the GIL (it will deliver when it next
  * runs).  Its lwp_park_wait re-checks sig_deliverable_here, so a target that
  * parks right after this still sees the pending signal -- no lost wakeup. */
-static void
+void
 lwp_poke(struct glwp *t)
 {
 	if (t == Cur)
@@ -286,10 +296,11 @@ lwp_poke(struct glwp *t)
 	pthread_mutex_unlock(&Gil_mtx);
 	pthread_kill(t->th, WAKESIG); /* interrupt a host syscall if it is in one */
 }
+
 /* Entry point for a freshly _lwp_create'd host thread: load the start context
  * into this thread's TLS, take the GIL, and interpret.  Never returns (the
  * guest's _lwp_exit ends the thread via pthread_exit). */
-static void *
+void *
 lwp_thread_main(void *arg)
 {
 	struct glwp *l = arg;
@@ -308,13 +319,14 @@ lwp_thread_main(void *arg)
 	exec();
 	return 0;
 }
+
 /* fork() duplicates only the calling thread; the child inherits a stale LWP
  * table and a GIL that vanished siblings may have left mid-operation.  Rebuild
  * the child's world as a single LWP (this thread = the sole LWP, keeping its
  * TLS context) with a fresh GIL it already holds.  Safe because every apsim
  * touch of shared state happens under the GIL, so at fork no sibling is inside
  * malloc/guest-memory -- they are only in a kernel block or a condvar wait. */
-static void
+void
 lwp_fork_child_reset(void)
 {
 	int i;
@@ -347,7 +359,7 @@ lwp_fork_child_reset(void)
  * left pending here (blocked, or destined for another LWP) still gets delivered:
  * two signals arriving together (a subshell's SIGCHLD racing a kill) used to
  * orphan the second.  Called under the GIL, so reading Lwp[] is safe. */
-static int
+int
 sigs_pending_any(void)
 {
 	int i, s;
@@ -363,12 +375,13 @@ sigs_pending_any(void)
 	}
 	return 0;
 }
+
 /* Deliver at most one pending, unblocked signal between instructions.  Thread-
  * directed signals (_lwp_kill / pthread_kill to THIS LWP) take priority over
  * process-directed ones, and each LWP only delivers signals its own mask leaves
  * unblocked -- so a process-directed signal blocked here is picked up by a
  * sibling that leaves it unblocked (POSIX per-thread masks). */
-static void
+void
 deliver_signals(void)
 {
 	int s;
@@ -383,9 +396,11 @@ deliver_signals(void)
 			if (PtInjectSig == s) {
 				PtInjectSig = 0;
 				deliver_one(s);
-			} else
+			}
+			else
 				trace_stop(s);
-		} else
+		}
+		else
 			deliver_one(s);
 		if (sigs_pending_any())
 			SigRaised = 1;
@@ -401,9 +416,11 @@ deliver_signals(void)
 			if (PtInjectSig == s) {
 				PtInjectSig = 0;
 				deliver_one(s);
-			} else
+			}
+			else
 				trace_stop(s);
-		} else
+		}
+		else
 			deliver_one(s);
 		if (sigs_pending_any())
 			SigRaised = 1;
@@ -417,7 +434,7 @@ deliver_signals(void)
  * explicit sigreturn(2)).  r0..r11 come from the saved frame; for the reliable
  * path the CPU/mask state comes from the (possibly handler-edited) sigcontext
  * at scp, so sigreturn honors changes to sc_pc/sc_sp/sc_mask. */
-static void
+void
 do_sigreturn(uint32_t scp)
 {
 	int k;
@@ -434,7 +451,8 @@ do_sigreturn(uint32_t scp)
 		R[AP] = r32(scp + 16);
 		R[PC] = r32(scp + 20);
 		unpack_ps(r32(scp + 24));
-	} else { /* 4.1 one-shot */
+	}
+	else { /* 4.1 one-shot */
 		R[SP] = SigSave[SigDepth].r[SP];
 		R[FP] = SigSave[SigDepth].r[FP];
 		R[AP] = SigSave[SigDepth].r[AP];
@@ -453,7 +471,7 @@ do_sigreturn(uint32_t scp)
  * instruction and the main loop delivers the signal (SIGILL/SIGTRAP/SIGFPE).
  * Returns 0 otherwise, so the caller reports the fault and halts and genuine
  * emulation gaps (unimplemented opcodes) stay visible. */
-static int
+int
 raise_fault(int s)
 {
 	if (s > 0 && s < 32 && Traced && !(Gsigmask & sigbit(s))) {
@@ -488,7 +506,7 @@ raise_fault(int s)
  * The host kernel handles relative links naturally; only an absolute target
  * needs rewriting.  Iterate for chains; give up (leave the path as-is) after
  * a few hops or on any non-link. */
-static void
+void
 reroot_links(char *b, size_t bsz)
 {
 	char t[1024];
@@ -514,7 +532,7 @@ reroot_links(char *b, size_t bsz)
  * l-family and link-manipulating syscalls (lstat/readlink/unlink/rename/...),
  * which must operate on the link itself; rerooting there would, e.g., make a
  * guest unlink() of a symlink delete its target. */
-static char *
+char *
 hostpath_nf(uint32_t gva)
 {
 	static char bufs[4][2048];
@@ -540,7 +558,8 @@ hostpath_nf(uint32_t gva)
 		snprintf(b, 2048, "%s", g);
 	return b;
 }
-static char *
+
+char *
 hostpath(uint32_t gva)
 {
 	char *b = hostpath_nf(gva);
@@ -550,7 +569,7 @@ hostpath(uint32_t gva)
 
 /* map a host-side C string through the same guest-root rule (loader paths
  * like a PT_INTERP's /libexec/ld.elf_so, which never sat in guest memory) */
-static char *
+char *
 hostpath_s(const char *g)
 {
 	static char b[2048];
@@ -559,13 +578,14 @@ hostpath_s(const char *g)
 	else if (Root && g[0] == '/') {
 		snprintf(b, 2048, "%s%s", Root, g);
 		reroot_links(b, 2048);
-	} else
+	}
+	else
 		snprintf(b, 2048, "%s", g);
 	return b;
 }
 
 /* read a guest C string verbatim (no root mapping); rotating buffers */
-static char *
+char *
 gstr(uint32_t gva)
 {
 	static char bufs[2][1024];

@@ -1,0 +1,411 @@
+/*
+ * apsim.h -- the shared interface for the apsim VAX simulator.
+ *
+ * apsim is built from several separately-compiled translation units
+ * (apsim_core.c -- the machine: memory, registers, decode, exec loop, FP,
+ * vector; and apsim_signal/lwp/io/syscall/call/load.c -- the kernel-side
+ * subsystems; apsim.c -- main()).  This header is what they share: the host
+ * includes, the guest-machine macros and types, the file-scope state, and the
+ * cross-module function prototypes.  The ISA/softfloat tables (vaxisa.h /
+ * vaxfp.h) are NOT included here -- only apsim_core.c uses them, so Optab and
+ * friends stay a single instance.
+ */
+#ifndef APSIM_H
+#define APSIM_H
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <dirent.h>
+#include <errno.h>
+#include <time.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/time.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <netinet/in.h>
+#include <sys/file.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <signal.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+#include <sys/prctl.h> /* PR_SET_NAME: guest program name -> /proc comm (ps) */
+#include <sys/ipc.h>   /* SysV IPC (APSIM_KERNEL=svr2): msgsys/semsys/shmsys */
+#include <sys/msg.h>
+#include <sys/sem.h>
+#include <sys/shm.h>
+#include <poll.h>	 /* NetBSD personality: poll passthrough */
+#include <sys/syscall.h> /* NetBSD personality: host getdents64 for __getdents30 */
+#include <sys/statvfs.h> /* NetBSD personality: statvfs/getvfsstat */
+#include <pthread.h>	 /* one host thread per guest LWP + the GIL */
+
+/* glibc no longer defines union semun; declare it for semctl(). */
+union semun_h {
+	int val;
+	struct semid_ds *buf;
+	unsigned short *array;
+};
+
+#define LWP_FREE 0
+#define KP2_SZ 680
+#define TYPB 0
+#define TYPW 1
+#define TYPL 2
+#define LDBG(...)                                                        \
+	do {                                                             \
+		if (LwpDbg) {                                            \
+			fprintf(stderr, "[lwp pid=%d] ", (int)getpid()); \
+			fprintf(stderr, __VA_ARGS__);                    \
+		}                                                        \
+	}                                                                \
+	while (0)
+#define AP 12
+#define AT_G2H(f) (((f) & 0x100 ? AT_EACCESS : 0) | ((f) & 0x200 ? AT_SYMLINK_NOFOLLOW : 0) | ((f) & 0x400 ? AT_SYMLINK_FOLLOW : 0) | ((f) & 0x800 ? AT_REMOVEDIR : 0))
+#define BRANCH(cond, tgt)              \
+	do {                           \
+		if (cond)              \
+			R[PC] = (tgt); \
+	}                              \
+	while (0)
+#define B_TIOCFLUSH 0x7410
+#define B_TIOCGETP 0x7408
+#define B_TIOCGPGRP 0x7477  /* _IOR('t',119): get tty foreground process group */
+#define B_TIOCGWINSZ 0x7468 /* _IOR('t',104): 4.3+ curses window-size query */
+#define B_TIOCSETN 0x740a
+#define B_TIOCSETP 0x7409
+#define B_TIOCSPGRP 0x7476 /* _IOW('t',118): set tty foreground process group */
+#define DIRBLKSIZ 512
+#define FP 13
+#define GIOMAX (16u * 1024 * 1024)
+#define KQEV_MAX 32
+#define KQ_MAX 8
+#define L1BITS 10
+#define L2BITS (32 - PGBITS - L1BITS) /* 10 */
+
+#define LWP_PARK 2
+#define LWP_RUN 1
+#define LWP_ZOMB 3
+#define NBT_BRKINT 0x2u
+#define NBT_ECHO 0x8u
+#define NBT_ECHOCTL 0x40u
+#define NBT_ECHOE 0x2u
+#define NBT_ECHOK 0x4u
+#define NBT_ECHONL 0x10u
+#define NBT_ICANON 0x100u
+#define NBT_ICRNL 0x100u
+#define NBT_IEXTEN 0x400u
+#define NBT_IGNCR 0x80u
+#define NBT_INLCR 0x40u
+#define NBT_ISIG 0x80u
+#define NBT_ISTRIP 0x20u
+#define NBT_IXOFF 0x400u
+#define NBT_IXON 0x200u
+#define NBT_NOFLSH 0x80000000u
+#define NBT_ONLCR 0x2u
+#define NBT_OPOST 0x1u
+#define NBT_TOSTOP 0x400000u
+#define NB_AT_BASE 7
+#define NB_AT_EGID 2002
+#define NB_AT_ENTRY 9
+#define NB_AT_EUID 2000
+#define NB_AT_FLAGS 8
+#define NB_AT_NULL 0
+#define NB_AT_PAGESZ 6
+#define NB_AT_PHDR 3
+#define NB_AT_PHENT 4
+#define NB_AT_PHNUM 5
+#define NB_AT_RGID 2003
+#define NB_AT_RUID 2001
+#define NB_AT_STACKBASE 13
+#define NB_SI_SZ 128
+#define NB_STATVFS_SZ 3268
+#define NB_UC_SZ 104
+#define NLWP 64
+#define NMAGIC 0410
+#define OMAGIC 0407
+#define PC 15
+#define PCRING_N 16
+#define PGBITS 12
+#define PGMASK (PGSZ - 1)
+#define PGSZ (1u << PGBITS)
+#define PREEMPT_SLICE 20000 /* instructions between GIL hand-off checks */
+#define PT_CH_IOR 0x100	    /* channel-only: bulk read from tracee mem */
+#define PT_CH_IOW 0x101	    /* channel-only: bulk write to tracee mem */
+#define PT_CONTINUE 7
+#define PT_DETACH 10
+#define PT_GETREGS 33
+#define PT_IO 11
+#define PT_KILL 8
+#define PT_MSG_STOP 0x53544f50 /* "STOP" */
+#define PT_READ_D 2
+#define PT_READ_I 1
+#define PT_SETREGS 34
+#define PT_STEP 32
+#define PT_TRACEES 16
+#define PT_TRACE_ME 0
+#define PT_WRITE_D 5
+#define PT_WRITE_I 4
+#define RTLD_BASE 0x70000000u /* where ld.elf_so itself is placed */
+#define SG_CBREAK 0x0002
+#define SG_CRMOD 0x0010
+#define SG_ECHO 0x0008
+#define SG_RAW 0x0020
+#define SG_XTABS 0x0400
+#define SHMATT_MAX 16
+#define SIG_MAXNEST 16
+#define SIG_RET_MAGIC 0xfffffffeu /* sentinel return PC = "signal return" */
+#define SP 14
+#define USRSTACK (0x80000000u - 8u * 512u) /* 0x7ffff000 */
+#define WAKESIG (SIGRTMIN + 2)
+#define ZMAGIC 0413
+#define sigbit(s) (1u << ((s) - 1)) /* BSD sigmask(s) */
+
+/* ---- shared types (cross-module; the ISA/FP types live in apsim_core.c) - */
+struct glwp {
+	int lid, state;
+	int unpark;	  /* unpark token: an unpark arrived before the park */
+	int64_t deadline; /* timed-park absolute wake (ms), -1 = none */
+	int detached;
+	int waitlid;
+	uint32_t waitdep;		    /* _lwp_wait: target lid (0=any, -1=plain park), &departed */
+	int wake_err;			    /* park/wait result handed to the sleeping thread */
+	volatile sig_atomic_t tpending[32]; /* thread-directed pending signals (_lwp_kill) */
+	pthread_t th;			    /* the host thread running this LWP */
+	pthread_cond_t cond;		    /* signaled to wake this LWP (unpark / wait done) */
+	uint32_t start_R[16];
+	int start_cc[4];
+	uint32_t start_priv, start_sigmask;
+};
+
+struct gsiginfo {
+	int32_t code, pid, uid, status, utime, stime;
+	uint32_t addr;
+};
+
+struct shmatt {
+	uint32_t gva, npg;
+	unsigned char *host;
+	int id;
+};
+
+struct tracee {
+	int pid, fd, stopped, stopsig, stopcode, stepping;
+};
+
+struct dirsnap {
+	int fd;
+	unsigned char *buf;
+	long len, off;
+};
+
+struct hostproc {
+	int pid, ppid, pgrp, sess, tty;
+	char st;
+	char comm[32];
+	unsigned long long utime, stime, starttime;
+};
+
+struct kqev {
+	int live;
+	uint32_t ident, filter, flags, fflags, udata;
+	off_t vsize;
+	time_t vmtime;
+	nlink_t vnlink;
+	int64_t tnext_ms, tival_ms;
+};
+
+struct kq {
+	int fd;
+	struct kqev ev[KQEV_MAX];
+};
+
+struct sigsave {
+	uint32_t r[16];
+	int n, z, v, c;
+	uint32_t scp;
+	uint32_t oldmask;
+};
+
+/* ---- file-scope state (defined once across the .c files) --------------- */
+extern __thread int CC_N, CC_Z, CC_V, CC_C;
+extern __thread int Gonstack;
+extern __thread int PreemptCtr;
+extern __thread int SigDepth;
+extern __thread int Susp_pending;
+extern __thread int TraceStep;
+extern __thread struct glwp *Cur;
+extern __thread struct sigsave SigSave[SIG_MAXNEST];
+extern __thread uint32_t AltSp;
+extern __thread uint32_t ChmkPC;
+extern __thread uint32_t Gsigmask;
+extern __thread uint32_t NB_lwp_private;
+extern __thread uint32_t R[16];
+extern __thread uint32_t Susp_mask;
+extern const char *Progname;
+extern const char *Root;
+extern int Dir42;
+extern int ForceNetbsd;
+extern int Gil_held;
+extern int Gil_want;
+extern int Gnet;
+extern int Gptrace;
+extern int Gsig_onstack[32];
+extern int Gsig_reliable[32];
+extern int Guid, Ggid;
+extern int Kern, KernAuto, DirfmtExplicit;
+extern int Knetbsd;
+extern int Ksvr2;
+extern int Ksys3;
+extern int LidNext;
+extern int LwpDbg;
+extern int Nlwp;
+extern int PtFdN;
+extern int PtFd[PT_TRACEES + 2];
+extern int PtInjectSig;
+extern int PtListen;
+extern int PtToTracer;
+extern int PtTracerPid;
+extern int Trace, TraceSys, Dbg;
+extern int Traced;
+extern int Vcr;
+extern int Vlr;
+extern int g_pcn;
+extern int g_pcri;
+extern pthread_cond_t Gil_cond;
+extern pthread_condattr_t Cond_attr;
+extern pthread_mutex_t Gil_mtx;
+extern uint32_t Brk;
+extern uint32_t Gsig[32];
+extern uint32_t Gsig_flags[32];
+extern uint32_t Gsig_mask[32];
+extern uint32_t NB_interp_base;
+extern uint32_t NB_lwpctl;
+extern uint32_t NB_mmap_next;
+extern uint32_t NB_phdr_va, NB_phent, NB_phnum, NB_entry;
+extern uint32_t NB_ps_strings;
+extern uint32_t NbTramp[32];
+extern uint32_t Shm_next;
+extern uint32_t g_pc;
+extern uint32_t g_pcring[PCRING_N];
+extern uint32_t g_watch;
+extern uint64_t Vmr;
+extern uint64_t Vreg[16][64];
+extern unsigned char **L1[1u << L1BITS];
+extern unsigned long Gil_gen;
+extern volatile sig_atomic_t Pending[32];
+extern volatile sig_atomic_t SigRaised;
+extern struct glwp Lwp[NLWP];
+extern struct gsiginfo GSI[32];
+extern __thread struct sigsave SigSave[SIG_MAXNEST];
+extern struct shmatt Shmatt[SHMATT_MAX];
+extern struct tracee Tracee[PT_TRACEES];
+extern struct kq Kq[KQ_MAX];
+extern struct dirsnap Dirs[64];
+
+/* ---- cross-module function prototypes ---------------------------------- */
+void core_init(void);
+char *gstr(uint32_t gva);
+char *hostpath(uint32_t gva);
+char *hostpath_nf(uint32_t gva);
+char *hostpath_s(const char *g);
+char *iov_gather(uint32_t iovp, uint32_t iovc, long int *ptotal);
+extern int main(int argc, char **argv);
+int blk_waitpid(pid_t pid, int *st, int opts);
+int do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva);
+int do_tty(int fd, uint32_t request, uint32_t argp);
+int hostproc_scan(struct hostproc *hp, int max);
+int lwp_park_wait(void);
+int packed_digit(uint32_t addr, int len, int i);
+int packed_sign_neg(uint32_t addr, int len);
+int pt_is_internal(int fd);
+int pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long int *prv);
+int pt_wait(int wpid, int *hst, int opts, int *rpid);
+int put_guest_statvfs(uint32_t g, const char *hpath, int fd);
+int raise_fault(int s);
+int semcmd_g2h(int c);
+int shm_att_of(uint32_t va);
+int sig_deliverable_here(void);
+int sig_g2h(int g);
+int sockaddr_g2h(uint32_t gaddr, struct sockaddr_storage *ss);
+int sockopt_g2h(int lvl, int opt, int *hl, int *ho);
+int wait_status_42(int st);
+int64_t lwp_now_ms(void);
+int64_t now_ms(void);
+int64_t packed_to_i64(uint32_t addr, int len);
+int64_t sext64(uint32_t v, int type);
+struct dirsnap *dir_find(int fd);
+struct glwp *lwp_alloc(void);
+struct glwp *lwp_by_lid(int lid);
+struct kq *kq_find(int fd);
+uint16_t r16(uint32_t va);
+uint32_t load_aout(const char *path);
+uint32_t load_elf(const char *path);
+uint32_t load_image(const char *path);
+uint32_t map_gid(gid_t g);
+uint32_t map_uid(uid_t u);
+uint32_t maskby(uint32_t v, int type);
+uint32_t pack_ps(void);
+uint32_t r32(uint32_t va);
+uint32_t setup_stack(int argc, char **argv, char **envp);
+uint32_t setup_stack_nb(int argc, char **argv, char **envp);
+uint32_t sysarg(uint32_t argbase, int i);
+unsigned char rb(uint32_t va);
+void *lwp_thread_main(void *arg);
+void cvtlp(int64_t val, int len, uint32_t dst);
+void deliver_one(int s);
+void deliver_signals(void);
+void dir_close(int fd);
+void dir_open(int fd, const char *hp);
+void do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount);
+void do_ret(void);
+void do_sigreturn(uint32_t scp);
+void do_syscall(uint32_t code, uint32_t argbase);
+void editpc(int len, uint32_t src, uint32_t patt, uint32_t dst);
+void exec(void);
+void fault(uint32_t va, const char *what);
+void gil_block_enter(void);
+void gil_block_leave(void);
+void gil_drop(void);
+void gil_yield(void);
+void guest_read(uint32_t va, void *dst, size_t n);
+void guest_write(uint32_t va, const void *src, size_t n);
+void iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long int n);
+void ipcperm_g2h(uint32_t g, struct ipc_perm *p);
+void kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz);
+void lwp_fork_child_reset(void);
+void lwp_main_init(void);
+void lwp_poke(struct glwp *t);
+void lwp_unpark_lid(int lid);
+void lwp_wake_waiters(int dead_lid);
+void mem_reset(void);
+void msqid_g2h(uint32_t g, struct msqid_ds *m);
+void msqid_h2g(uint32_t g, const struct msqid_ds *m);
+void pt_init_tracer_state(void);
+void put_guest_stat(uint32_t dst, struct stat *st);
+void put_guest_stat42(uint32_t d, struct stat *st);
+void put_guest_stat_nb(uint32_t d, struct stat *st);
+void semid_h2g(uint32_t g, const struct semid_ds *s);
+void setNZ(int32_t v);
+void set_page(uint32_t va, unsigned char *p);
+void shmid_h2g(uint32_t g, const struct shmid_ds *s);
+void sig_suspend(uint32_t newmask);
+void sockaddr_h2g(struct sockaddr *sa, uint32_t gaddr, uint32_t glenp);
+void susp_restore(void);
+void sync_sigign(int s);
+void sync_tty_sigs(void);
+void syscall_ret(uint32_t v1, uint32_t v2, int err);
+void trace_reopen(void);
+void trace_stop(int gsig);
+void unpack_ps(uint32_t ps);
+void w16(uint32_t va, uint16_t v);
+void w32(uint32_t va, uint32_t v);
+void wb(uint32_t va, unsigned char v);
+void die(const char *fmt, ...);
+
+#endif /* APSIM_H */
