@@ -101,6 +101,23 @@ if out=$(timeout 10 "$APSIM" "$here/ghslit.out" 2>&1) && [ "$out" = "ok" ]; then
 	echo "ok    as assembles \$0g/\$0h short literals; apsim runs them"
 else echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1; fi
 
+# Tripwires for the correctness-required build flags (see the Makefile's
+# APSIM_SEMANTIC comment).  These pin the observable behaviour those flags
+# guarantee, so a regression to narrow signed types / a type-punning memory
+# accessor built without the flag fails loudly instead of miscompiling:
+#   arithovf -- two's-complement wrap + V flag on add/sub/mul overflow (-fwrapv)
+#   memrw    -- little-endian, unaligned-capable guest memory (-fno-strict-aliasing)
+# (-pthread's cross-thread memory visibility is already covered by lwpstress.)
+for t in "arithovf:signed overflow wraps and sets V (the -fwrapv contract)" \
+         "memrw:mixed-width + unaligned guest memory is consistent (-fno-strict-aliasing)"; do
+	nm=${t%%:*}; desc=${t#*:}
+	"$AS" -o "$here/$nm.out" "$here/$nm.s"
+	printf '%-8s ' "$nm"
+	if out=$(APSIM_KERNEL=netbsd timeout 10 "$APSIM" "$here/$nm.out" 2>&1) && [ "$out" = "ok" ]; then
+		echo "ok    $desc"
+	else echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1; fi
+done
+
 # WAKESIG: _lwp_kill must interrupt a target blocked in a host read (rc 137 =
 # killed by SIGKILL, promptly).  A timeout (124) would mean the read never woke.
 "$AS" -o "$here/lwpwake.out" "$here/lwpwake.s"
