@@ -3137,6 +3137,11 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			if (req == PT_TRACE_ME) {
 				Traced = 1;
+				PtTracerPid = (int)getppid(); /* the tracer is our parent now;
+							       * capture its pid while it is alive
+							       * so a later connect can detect its
+							       * death (getppid changes on reparent)
+							       * instead of retrying forever */
 				rv = 0;
 				break;
 			} /* tracee declares itself */

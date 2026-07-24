@@ -805,6 +805,8 @@ deliver_one(int s)
  */
 
 #define PT_TRACE_ME 0
+#define PT_CONNECT_TRIES 500 /* pt_connect_tracer: ~10s cap (x 20ms) so a tracee
+			      * whose tracer never listens gives up, not hangs */
 #define PT_READ_I 1
 #define PT_READ_D 2
 #define PT_WRITE_I 4
@@ -967,10 +969,22 @@ pt_connect_tracer(void)
 	if (PtToTracer >= 0)
 		return 0;
 
-	PtTracerPid = (int)getppid();
+	if (PtTracerPid <= 0) /* fallback: normally captured at PT_TRACE_ME, while the
+			       * tracer is provably still our parent (see below) */
+		PtTracerPid = (int)getppid();
+
 	len = pt_addr(&sa, PtTracerPid);
 
-	for (;;) { /* stay stopped, retrying, until the tracer listens */
+	/* Retry until the tracer listens, but never forever: give up if the tracer
+	 * dies (it is our parent, so on its death we are reparented and getppid()
+	 * no longer returns the pid captured at PT_TRACE_ME), and cap the total
+	 * wait as a backstop.  Previously this was an unbounded loop, so a tracee
+	 * whose tracer exited before listening hung here indefinitely.  trace_stop()
+	 * treats the -1 as "no tracer" and resumes the tracee untraced.
+	 */
+	int tries;
+
+	for (tries = 0; tries < PT_CONNECT_TRIES; tries++) {
 		int fd = socket(AF_UNIX, SOCK_STREAM, 0);
 
 		if (fd < 0)
@@ -982,10 +996,16 @@ pt_connect_tracer(void)
 		}
 
 		close(fd);
+
+		if ((int)getppid() != PtTracerPid) /* tracer died */
+			return -1;
+
 		struct timespec t = {0, 20 * 1000 * 1000};
 
 		nanosleep(&t, 0);
 	}
+
+	return -1; /* tracer never listened within the cap */
 }
 
 void
