@@ -57,16 +57,19 @@ else
 	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
 fi
 
-# LWP green threads (NetBSD personality): _lwp_create/_lwp_exit/_lwp_wait and
-# the park/unpark rendezvous.  Two LWPs share ONE guest address space, so a
-# worker's store into shared memory is seen by main with no copy.
+# LWP threads (NetBSD personality): each guest LWP is a real host thread sharing
+# ONE guest address space, so a worker's store is seen by main with no copy.
+# lwppipe proves a blocking host read on one thread lets a sibling run (the
+# host-thread+GIL property cooperative scheduling could not provide); lwpstress
+# hammers the park/unpark rendezvous 200000 rounds to expose any lost wakeup.
 for t in "lwp:create+exit+wait (shared memory across LWPs)" \
          "lwppark:park/unpark ping-pong (5 rounds)" \
-         "lwppipe:blocking read yields to the LWP that fills the pipe"; do
+         "lwppipe:blocking read yields to the LWP that fills the pipe" \
+         "lwpstress:park/unpark rendezvous, 200000 rounds (no lost wakeup)"; do
 	nm=${t%%:*}; desc=${t#*:}
 	"$AS" -o "$here/$nm.out" "$here/$nm.s"
 	printf '%-8s ' "$nm"
-	if out=$(APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/$nm.out" 2>&1) && [ "$out" = "ok" ]; then
+	if out=$(APSIM_KERNEL=netbsd timeout 40 "$APSIM" "$here/$nm.out" 2>&1) && [ "$out" = "ok" ]; then
 		echo "ok    $desc"
 	else echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1; fi
 done

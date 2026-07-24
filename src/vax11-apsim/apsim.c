@@ -602,7 +602,8 @@ static void sig_suspend(uint32_t newmask)
 	Susp_mask = Gsigmask; Susp_pending = 1; Gsigmask = newmask;
 	for(;;){
 		for(s=1;s<32;s++) if(Pending[s] && !(Gsigmask & sigbit(s))) return;
-		pause();	/* a caught host signal sets Pending and returns us here */
+		gil_block_enter(); pause(); gil_block_leave();	/* a caught host signal sets
+					 * Pending and returns us here; drop the GIL so siblings run */
 	}
 }
 
@@ -2306,7 +2307,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		}
 		break; }
 	case 29:	/* pause */
-		pause(); e=EINTR; break;
+		gil_block_enter(); pause(); gil_block_leave(); e=EINTR; break;
 	case 39:	/* setpgrp (old 4.1, no-op) */ rv=0; break;
 	case 81:	/* getpgrp(pid) [BSD] / getpgrp(void) [NetBSD] -> own pgrp.
 			 * NetBSD takes NO argument, so a garbage pid word must not
@@ -2510,7 +2511,7 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			hb=malloc(sizeof(long)+sz);
 			*(long*)hb=(int32_t)r32(mp);		/* mtype (guest 4-byte long) */
 			if(sz) guest_read(mp+4, hb+sizeof(long), sz);
-			if(msgsnd(qid,hb,sz,fl)<0)e=errno; else rv=0;
+			gil_block_enter(); if(msgsnd(qid,hb,sz,fl)<0)e=errno; else rv=0; gil_block_leave();
 			free(hb); break; }
 		if(id==2){		/* msgrcv(msqid, msgp, msgsz, msgtyp, msgflg) */
 			int qid=(int)sysarg(argbase,1); uint32_t mp=sysarg(argbase,2);
@@ -2518,8 +2519,8 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			int fl=(int)sysarg(argbase,5); char *hb; long n;
 			if(sz<0){ e=EINVAL; break; }
 			hb=malloc(sizeof(long)+sz);
-			n=msgrcv(qid,hb,sz,typ,fl);
-			if(n<0){ e=errno; free(hb); break; }
+			gil_block_enter(); n=msgrcv(qid,hb,sz,typ,fl); if(n<0)e=errno; gil_block_leave();
+			if(n<0){ free(hb); break; }
 			w32(mp,(uint32_t)*(long*)hb);		/* mtype back into guest */
 			if(n) guest_write(mp+4, hb+sizeof(long), n);
 			rv=n; free(hb); break; }
@@ -2598,20 +2599,23 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 98: {	/* connect(fd, addr, addrlen) */
 		struct sockaddr_storage ss; int hl=sockaddr_g2h(sysarg(argbase,1),&ss);
 		if(hl<0){ e=EAFNOSUPPORT; break; }
-		if(connect(sysarg(argbase,0),(struct sockaddr*)&ss,hl)<0) e=errno; break; }
+		gil_block_enter();
+		if(connect(sysarg(argbase,0),(struct sockaddr*)&ss,hl)<0) e=errno;
+		gil_block_leave(); break; }
 	case 106:	/* listen(fd, backlog) */
 		if(listen(sysarg(argbase,0),sysarg(argbase,1))<0) e=errno; break;
 	case 99: {	/* accept(fd, addr, addrlen) */
 		struct sockaddr_storage ss; socklen_t sl=sizeof ss;
-		rv=accept(sysarg(argbase,0),(struct sockaddr*)&ss,&sl);
-		if(rv<0){ e=errno; break; }
+		gil_block_enter(); rv=accept(sysarg(argbase,0),(struct sockaddr*)&ss,&sl); if(rv<0)e=errno; gil_block_leave();
+		if(rv<0){ break; }
 		sockaddr_h2g((struct sockaddr*)&ss, sysarg(argbase,1), sysarg(argbase,2)); break; }
 	case 101: {	/* send(fd, buf, len, flags) */
 		uint32_t fd=sysarg(argbase,0),b=sysarg(argbase,1),n=sysarg(argbase,2),fl=sysarg(argbase,3);
 		char *t=malloc(n?n:1); guest_read(b,t,n); rv=send(fd,t,n,fl); if(rv<0)e=errno; free(t); break; }
 	case 102: {	/* recv(fd, buf, len, flags) */
 		uint32_t fd=sysarg(argbase,0),b=sysarg(argbase,1),n=sysarg(argbase,2),fl=sysarg(argbase,3);
-		char *t=malloc(n?n:1); rv=recv(fd,t,n,fl); if(rv<0)e=errno; else guest_write(b,t,rv); free(t); break; }
+		char *t=malloc(n?n:1); gil_block_enter(); rv=recv(fd,t,n,fl); if(rv<0)e=errno; gil_block_leave();
+		if(rv>=0) guest_write(b,t,rv); free(t); break; }
 	case 133: {	/* sendto(fd, buf, len, flags, to, tolen) */
 		uint32_t fd=sysarg(argbase,0),b=sysarg(argbase,1),n=sysarg(argbase,2),fl=sysarg(argbase,3),to=sysarg(argbase,4);
 		struct sockaddr_storage ss; int hl = to? sockaddr_g2h(to,&ss) : 0;
@@ -2620,8 +2624,8 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 125: {	/* recvfrom(fd, buf, len, flags, from, fromlen) */
 		uint32_t fd=sysarg(argbase,0),b=sysarg(argbase,1),n=sysarg(argbase,2),fl=sysarg(argbase,3),from=sysarg(argbase,4),flp=sysarg(argbase,5);
 		struct sockaddr_storage ss; socklen_t sl=sizeof ss;
-		char *t=malloc(n?n:1); rv=recvfrom(fd,t,n,fl,(struct sockaddr*)&ss,&sl);
-		if(rv<0)e=errno; else { guest_write(b,t,rv); if(from) sockaddr_h2g((struct sockaddr*)&ss,from,flp); } free(t); break; }
+		char *t=malloc(n?n:1); gil_block_enter(); rv=recvfrom(fd,t,n,fl,(struct sockaddr*)&ss,&sl); if(rv<0)e=errno; gil_block_leave();
+		if(rv>=0){ guest_write(b,t,rv); if(from) sockaddr_h2g((struct sockaddr*)&ss,from,flp); } free(t); break; }
 	case 134:	/* shutdown(fd, how) */
 		if(shutdown(sysarg(argbase,0),sysarg(argbase,1))<0) e=errno; break;
 	case 150: {	/* getsockname(fd, addr, addrlen) */
@@ -2672,8 +2676,8 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		iv.iov_base=rb; iv.iov_len=total; mh.msg_iov=&iv; mh.msg_iovlen=1;
 		if(np){ mh.msg_name=&ss; mh.msg_namelen=sizeof ss; }
 		if(arp && arl>0){ mh.msg_control=cbuf; mh.msg_controllen=sizeof cbuf; }
-		rv=recvmsg(fd,&mh,fl);
-		if(rv<0){ e=errno; free(rb); break; }
+		gil_block_enter(); rv=recvmsg(fd,&mh,fl); if(rv<0)e=errno; gil_block_leave();
+		if(rv<0){ free(rb); break; }
 		iov_scatter(iovp,iovc,rb,rv); free(rb);
 		if(np) sockaddr_h2g((struct sockaddr*)&ss, np, mp+4);	/* addr + msg_namelen */
 		if(arp){ int got=0; struct cmsghdr *c;			/* received fds -> msg_accrights */
@@ -2735,8 +2739,9 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		long tot=0;
 		for(i=0;i<n;i++){
 			uint32_t base=r32(iovp+i*8), len=r32(iovp+i*8+4);
-			if(len){ char *t=malloc(len); long rd=read(fd,t,len);
-				if(rd<0){ free(t); if(tot==0)e=errno; break; }
+			if(len){ char *t=malloc(len); long rd; int se;
+				gil_block_enter(); rd=read(fd,t,len); se=errno; gil_block_leave();
+				if(rd<0){ free(t); if(tot==0)e=se; break; }
 				guest_write(base,t,rd); free(t);
 				tot+=rd; if(rd<(long)len) break; }
 		}
@@ -2770,7 +2775,9 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 124:	/* fchmod(fd, mode) */
 		if(fchmod(sysarg(argbase,0), sysarg(argbase,1)&07777)<0) e=errno; break;
 	case 131:	/* flock(fd, op) -- BSD LOCK_SH/EX/NB/UN match Linux */
-		if(flock(sysarg(argbase,0), sysarg(argbase,1))<0) e=errno; break;
+		gil_block_enter();
+		if(flock(sysarg(argbase,0), sysarg(argbase,1))<0) e=errno;
+		gil_block_leave(); break;
 	case 138: {	/* utimes(file, struct timeval[2]) -- microsecond file times */
 		uint32_t tp=sysarg(argbase,1); char *p=hostpath(sysarg(argbase,0));
 		if(tp){ struct timeval tv[2];
@@ -3062,8 +3069,9 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 			}
 			if(nout || nev==0) break;
 			if(deadline>=0 && now_ms()>=deadline) break;
-			{ struct timespec del={0,100000000};		/* 100ms tick */
-			  if(nanosleep(&del,0)<0 && errno==EINTR){ e=EINTR; break; } }
+			{ struct timespec del={0,100000000}; int rc, se;	/* 100ms tick */
+			  gil_block_enter(); rc=nanosleep(&del,0); se=errno; gil_block_leave();
+			  if(rc<0 && se==EINTR){ e=EINTR; break; } }
 			if(SigRaised){ e=EINTR; break; }
 		}
 		if(!e) rv=nout;
@@ -3193,7 +3201,8 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		uint32_t rq=sysarg(argbase,0), rm=sysarg(argbase,1); struct timespec req, rem;
 		if(!Knetbsd){ e=EINVAL; break; }
 		req.tv_sec=(int32_t)r32(rq+0); req.tv_nsec=(int32_t)r32(rq+8);
-		if(nanosleep(&req,&rem)<0){ e=errno;		/* EINTR: report remaining */
+		{ int rc; gil_block_enter(); rc=nanosleep(&req,&rem); e=rc<0?errno:0; gil_block_leave(); }
+		if(e){						/* EINTR: report remaining */
 			if(rm){ w32(rm+0,(uint32_t)rem.tv_sec); w32(rm+4,0); w32(rm+8,rem.tv_nsec); } }
 		break; }
 	case 425: case 426: {	/* __setitimer50(which,new,old) / __getitimer50(which,val)
