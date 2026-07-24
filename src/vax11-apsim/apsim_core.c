@@ -385,18 +385,26 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 		o->val = spec;
 		o->val2 = 0;
 
-		if (type == TYPF || type == TYPD) {
-			/* 6-bit float short literal -> F/D bit pattern: the
-			 * literal is exp<5:3>:frac<2:0>, denoting the positive
-			 * value (1 + frac/8) * 2^(exp - 1).  F and D both put the
-			 * sign/exponent/high-fraction in the first longword (val)
-			 * and leave the rest of the fraction (val2) zero, so the
-			 * same pattern serves both types.
+		if (type == TYPF || type == TYPD || type == TYPG || type == TYPH) {
+			/* 6-bit float short literal -> the bit pattern for the
+			 * operand's type.  The literal is exp<5:3>:frac<2:0>,
+			 * denoting the positive value (1 + frac/8) * 2^(exp - 1).
+			 * Every VAX float format keeps the sign/exponent/high-
+			 * fraction in the first longword and leaves the rest of the
+			 * fraction zero, so only that first longword differs by type
+			 * (exponent width and bias, and where the 3 fraction bits
+			 * land); val2..val4 stay 0.  Layouts match vaxfp.h's
+			 * vfp_unpack_f/_d/_g and hfp_unpack.
 			 */
 			int frac = spec & 7, exp = (spec >> 3) & 7;
-			uint32_t f = ((uint32_t)(exp + 128) << 7) | ((uint32_t)frac << 4);
 
-			o->val = f;
+			if (type == TYPG) /* 11-bit exp, bias 1024; frac at <3:1> */
+				o->val = ((uint32_t)(exp + 1024) << 4) | ((uint32_t)frac << 1);
+			else if (type == TYPH) /* 15-bit exp, bias 16384; frac in word1 <15:13> */
+				o->val = (uint32_t)(exp + 16384) | ((uint32_t)frac << 29);
+			else /* F, D: 8-bit exp, bias 128; frac at <6:4> */
+				o->val = ((uint32_t)(exp + 128) << 7) | ((uint32_t)frac << 4);
+
 			o->val2 = 0;
 		}
 

@@ -83,6 +83,16 @@ if out=$(APSIM_KERNEL=netbsd timeout 10 "$APSIM" "$here/divovf.out" 2>&1) && [ "
 	echo "ok    divl2/ediv INT_MIN/-1 set V instead of trapping (no host SIGFPE)"
 else echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1; fi
 
+# Floating short-literal decode: a 6-bit short literal in an F/D/G/H operand
+# denotes (1 + frac/8) * 2^(exp-1); each float type needs its own bit layout.
+# G/H are hand-encoded (this as has no $0g/$0h syntax) and checked against a
+# reference pattern -- catches the old D mis-placement and the missing G/H case.
+"$AS" -o "$here/fltlit.out" "$here/fltlit.s"
+printf '%-8s ' fltlit
+if out=$(timeout 10 "$APSIM" "$here/fltlit.out" 2>&1) && [ "$out" = "ok" ]; then
+	echo "ok    F/D/G/H float short literals decode to the right bit pattern"
+else echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1; fi
+
 # WAKESIG: _lwp_kill must interrupt a target blocked in a host read (rc 137 =
 # killed by SIGKILL, promptly).  A timeout (124) would mean the read never woke.
 "$AS" -o "$here/lwpwake.out" "$here/lwpwake.s"
