@@ -517,99 +517,100 @@ wall: apsim has a single `R[]` register context per process, so it cannot
 create a second LWP; `_lwp_create` returns `EAGAIN` (a *catchable* thread
 error, so a pool that degrades gracefully falls back to synchronous), but
 `gdb`'s startup thread is not optional and its `std::thread` throws
-uncaught.  Real multi-threaded guests need genuine green-thread LWPs
-(separate `R[]`/stack, cooperative scheduling on park/unpark) -- a distinct,
-large project (call it phase 3).
+uncaught.  Real multi-threaded guests need genuine LWPs -- first solved with a
+cooperative green-thread scheme (one `R[]` swapped between instructions), then
+replaced by the host-thread-per-LWP + GIL model described next, which is what
+runs today.
 
 The LWP surface is not wasted on `gdb`: it lets **every other libpthread-linked
 dynamic binary** initialize and run.  `xz` -- which links `libpthread` and,
 unlike `gdb`, tolerates the `_lwp_create` `EAGAIN` by running single-threaded
 -- now round-trips a file between two guests (in `rescue.sh`).
 
-**Phase 3 -- green-thread LWPs, and `gdb` runs.**  The single-`R[]`-per-process
-wall came down.  A guest LWP is a saved execution context (`R[]`, CC bits,
-signal-delivery state) sharing the ONE guest page table with every other LWP
--- so **threads share memory for free**, the part that's murderous in a real
-kernel and a no-op here (the same theme as `shmat` and `ps`).  apsim runs one
-LWP at a time and switches BETWEEN instructions, where the only live state is
-that context (the per-instruction decode is rebuilt each time), so a switch is
-a struct copy -- no host coroutine stacks.  A blocking `_lwp_park` *defers* its
-return: it marks the LWP parked, the scheduler runs others, and at wake the
-LWP's saved `R[0]`/carry are set so it resumes past the `chmk`.  Switch points
-are cooperative (`park`/`exit`/`wait`, plus a preemption tick so a CPU-bound
-LWP still yields); single-LWP processes never enter any of it (the tick counter
-stays astronomically large, so the hot path is one predictable branch).
-`_lwp_create` builds a new context from the start ucontext's gregs (honoring
-`_UC_TLSBASE`); `_lwp_exit`/`_lwp_wait` reap; `_lwp_park`/`_lwp_unpark`/
-`_lwp_unpark_all` are the real rendezvous.  `APSIM_KERNEL=netbsd` forces the
-NetBSD ABI for an a.out so the probes can exercise it: `tests/lwp.s` (a worker
-writes shared memory, exits, main reaps -- proving the shared address space)
-and `tests/lwppark.s` (a five-round park/unpark ping-pong -- both the token
-path and waking a genuinely-parked LWP).
+**Host-thread-per-LWP + a GIL (the current model).**  Each guest LWP is a real
+host `pthread`; a single global interpreter lock (the GIL) lets exactly one
+thread interpret guest code at a time, and a thread drops it only while parked
+or blocked in a host syscall on the guest's behalf.  All LWPs share the ONE
+guest page table, so **threads share memory for free** -- the part that's
+murderous in a real kernel and a no-op here (the same theme as `shmat` and
+`ps`).  The per-LWP execution context (`R[]`, CC bits, the signal-delivery
+state) lives in `__thread` storage, so nothing is swapped through a save area;
+the context *is* the host thread's TLS.  This replaced an earlier cooperative
+green-thread scheme (one `R[]` swapped between instructions) whose fatal gap was
+that a blocking host syscall on one LWP froze all the others -- impossible here,
+because a thread blocked in the kernel isn't holding the GIL, so a sibling
+acquires it and runs.
 
-With real LWPs, **the actual multithreaded C++ `gdb` 11 from the comp set
-runs** -- it creates its worker thread, completes startup, prints its banner,
-and **drives the ptrace channel to debug a target**: `run` forks the child,
-catches the exec-stop, and `PT_GET_SIGINFO`/`PT_GETREGS` read the stopped
-state (PC lands in the rtld base, as it should), then resumes and catches a
-further stop.  Getting there took the rest of the debugger surface --
+The GIL is a CPython-style mutex + condvar + generation-counter hand-off
+(`gil_take`/`gil_drop`/`gil_yield`); the preemption point hands it to a waiting
+sibling every ~20 000 instructions so CPU-bound threads share, and single-LWP
+processes never contend (the drop is a no-op when `Nlwp==1`, so the entire
+non-threaded corpus pays nothing).  `_lwp_create` spawns a detached host thread
+that loads the start ucontext's gregs into its TLS (honoring `_UC_TLSBASE`),
+takes the GIL, and interprets; `_lwp_park`/`_lwp_unpark`/`_lwp_wait` block on a
+per-LWP condvar on the GIL mutex (with a 50 ms poll cap so an all-parked process
+still wakes to deliver a signal); `_lwp_exit` ends its host thread via
+`pthread_exit` (the last LWP `exit()`s the process).  Every blocking syscall
+(`read`/`write`/`select`/`poll`/`wait*`, `connect`/`accept`/`recv*`,
+`nanosleep`/`pause`/`sigsuspend`, `flock`, `msgrcv`/`msgsnd`, and apsim's own
+`pt_wait`) drops the GIL around the raw host call.  `fork()` in a multithreaded
+process resets the child to a single LWP with a fresh GIL (only the calling
+thread survives), which is safe because at fork no sibling is inside apsim's own
+state -- they are all in a kernel block or a condvar wait.
+
+`APSIM_KERNEL=netbsd` forces the NetBSD ABI for an a.out so the probes exercise
+it: `tests/lwp.s` (a worker writes shared memory, exits, main reaps -- proving
+the shared address space), `tests/lwppark.s` (a five-round park/unpark
+ping-pong), `tests/lwppipe.s` (one LWP blocks in a host `read` on an empty pipe
+while the *only* thread that can fill it is the sibling -- the exact "one LWP
+blocks while another runs" property, a hard deadlock in the old model), and
+`tests/lwpstress.s` (the ping-pong at 200 000 rounds -- a single lost wakeup
+deadlocks the pair, so passing proves the condvar rendezvous is race-free under
+real concurrency, since `Gil_mtx` serializes the state check against the
+unpark).  `APSIM_LWPDBG` traces the LWP/fork/ptrace lifecycle to stderr.
+
+With real threads, **the actual multithreaded C++ `gdb` 11 from the comp set
+runs** -- it creates its worker thread on a real host thread, completes startup,
+and **drives the ptrace channel to debug a target end to end**: `run` forks the
+child, catches the exec-stops, `PT_GET_SIGINFO`/`PT_GETREGS` read the stopped
+state, resumes, and runs the program to exit (a debugged `echo` prints its
+output under gdb's control).  Getting the debugger surface working took
 `PT_GET_SIGINFO`, `PT_LWPNEXT`/`PT_LWPSTATUS`, `PT_GET_PROCESS_STATE`,
-`PT_RESUME`/`PT_SUSPEND`, `PT_SETSTEP`/`PT_CLEARSTEP` -- and one bug worth
+`PT_RESUME`/`PT_SUSPEND`, `PT_SETSTEP`/`PT_CLEARSTEP`, and one bug worth
 recording: the first stop asserted in gdb's thread bookkeeping
-(`switch_to_thread: thr != NULL`) because apsim reported the SIGTRAP's
-`si_code` as `SI_USER`(0).  NetBSD's `nbsd-nat.c` does `if (code <= SI_USER)
-return` *before* it re-tags the stopped thread's ptid from `(pid)` to
-`(pid, lwp)` -- so a 0 code made gdb skip the re-tag and then fail to find the
-thread.  Reporting the real trap codes (`TRAP_EXEC`=3 for the exec-stop,
-`TRAP_BRKPT`=1 for a `bpt`, `TRAP_TRACE`=2 for a step) fixed it.  (The startup
-warning about the "OS ABI NetBSD" tdep is real but unrelated -- it is the
-signal-frame/solib *osabi* glue for vax, missing in this build; the LWP/thread
-support this gdb DOES have is separate `netbsd_nat` code.)
+(`switch_to_thread: thr != NULL`) because apsim reported the SIGTRAP's `si_code`
+as `SI_USER`(0).  NetBSD's `nbsd-nat.c` does `if (code <= SI_USER) return`
+*before* it re-tags the stopped thread's ptid from `(pid)` to `(pid, lwp)` -- so
+a 0 code made gdb skip the re-tag and fail to find the thread.  Reporting the
+real trap codes (`TRAP_EXEC`=3, `TRAP_BRKPT`=1, `TRAP_TRACE`=2) fixed it.
+`trace_stop` also `SIGCHLD`s the tracer, as real ptrace does on every stop.
 
-**The non-blocking-yield discipline.**  Cooperative scheduling's hazard is a
-genuinely-blocking host syscall: while one LWP sits in a host `read`/`select`/
-`poll`/`wait`, the interpreter can't reach an instruction boundary, so the
-other LWPs freeze -- a deadlock if the blocked LWP is waiting for one of them.
-The fix: when a blocking syscall would block AND another LWP is runnable, don't
-block the host -- back the PC up to the `chmk` and yield (the call re-issues,
-args unchanged, when this LWP is next scheduled).  `read`/`write`/`select`/`poll`, apsim's
-own `pt_wait` (the ptrace-channel wait), and the ordinary `waitpid` path
-(`coop_waitpid`) do this now; when no other LWP can run they fall back to a
-bounded real block so deadlines and signals still wake them.  `tests/lwppipe.s`
-validates it: one LWP blocks in `read` on an empty pipe while the *only* LWP
-that fills it is the other -- a hard deadlock without the yield, `ok` with it.
-(`write` yields when the pipe/socket is already full at entry; a single write
-larger than the kernel buffer still blocks in-progress -- rare, and unchanged.)
+**Still open -- gdb `starti`/`stepi`, and why it is NOT a thread-model bug.**
+gdb commands that *stop* the target and return to the command loop still hang,
+while `run` works.  A C-level backtrace of the hung `gdb` (via a host `gdb`
+attach) settles what it is: gdb's main thread is parked in a *guest*
+`read(fd, 1)` on its own `serial_event` notification pipe **with the GIL
+dropped**, and its worker thread is parked in a guest `_lwp_park` on its condvar
+-- **both threads are in legitimate waits, the GIL is free, and there is no
+deadlock in apsim's code**.  The ptrace-channel lifecycle trace confirms gdb
+*consumes* the exec-stops correctly (`pt_wait` reports each; `APSIM_LWPDBG`
+shows it), then blocks waiting for a byte on its event pipe that its own async
+infrastructure never writes.  That notification is, in gdb's design, produced by
+its `SIGCHLD` async handler -- but this gdb sets `SIGCHLD` to `SIG_DFL` (verified
+in the trace: `sig 20 h=0x0`; it installs handlers only for HUP/INT/QUIT/FPE/
+SEGV/TERM/CONT/WINCH), so the standard wakeup path does not apply here.  The
+remaining work is entirely inside gdb's async event-loop plumbing on the
+emulated NetBSD-ptrace target -- a distinct problem *downstream* of the
+now-working thread model, not the cooperative-scheduling wall that used to block
+it.  (The startup "OS ABI NetBSD not built in" warning -- the vax
+signal-frame/solib *osabi* tdep -- is cosmetic for the working flows.)
 
-Where it stands: **the multithreaded `gdb` drives a target end to end** -- it
-forks the child, catches the exec-stop, reads registers, resumes, and runs the
-program to exit (a debugged `hi` prints its output under gdb's control).  The
-non-blocking-yield discipline is what makes this work: gdb's main LWP waits on
-its event-loop fds while the worker LWP runs, without either freezing the
-other.  (An earlier report that this "hung" was a test-harness artifact -- an
-orphaned tracee held the output pipe open past gdb's own exit -- not a real
-deadlock; a `setsid` + process-group kill reaps cleanly and the run completes.)
-Remaining refinements: per-LWP signal *routing* (a process-directed signal
-lands on the running LWP today rather than any LWP that leaves it unblocked,
-and `_lwp_kill` doesn't target a specific LWP -- the harder, non-mechanical
-item).
-
-And one that a deep investigation showed is genuinely hard, not a quick fix:
-gdb commands that *stop* the target and return to the command loop (`starti`,
-`stepi`) hang, while `run` (which never stops before exit) works.  Traced to
-the bone: at the stop gdb's main LWP blocks in a plain `read` on an internal
-pipe while its thread-pool worker LWP sits infinitely `_lwp_park`ed -- and
-under cooperative scheduling the worker can't run while main is blocked in a
-host syscall, so whatever main is waiting for never arrives.  (Two hypotheses
-were tested and rejected: it is not the shell double-exec -- it hangs with
-`startup-with-shell off` -- and it is not a missing SIGCHLD-to-the-tracer
-wakeup -- gdb installs no SIGCHLD handler, `Gsig[20]==0`, so the signal is
-ignored.)  This is the textbook case the design notes flagged for the
-cooperative model, and the clean resolution is the host-thread-per-LWP + GIL
-scheme (where a blocked host thread simply releases the lock and the worker
-runs), rather than a patch to the yield discipline.  The startup "OS ABI
-NetBSD not built in" warning (the vax signal-frame/solib *osabi* tdep) is
-cosmetic for the working flows.
+A remaining refinement in the thread model proper: per-LWP signal *routing*.
+Blocked-signal masks are already per-LWP (`Gsigmask` is `__thread`), but a
+process-directed signal is delivered by whichever thread notices it rather than
+being steered, and `_lwp_kill` raises process-wide rather than targeting a
+specific LWP -- the harder, non-mechanical item, and not needed by anything in
+the suite today.
 
 A debugging postscript: before the real causes surfaced, the symptom was
 methodically mis-attributed to the CPU, and each suspect was cleared by an

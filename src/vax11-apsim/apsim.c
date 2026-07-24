@@ -418,6 +418,8 @@ static int Nlwp;			/* live LWP count (shared, under the GIL) */
 static void exec(void);			/* the interpreter loop (apsim_exec.h) */
 static void gil_block_enter(void);	/* GIL drop/re-take around a blocking host call */
 static void gil_block_leave(void);
+static int LwpDbg;			/* APSIM_LWPDBG: trace LWP/fork/ptrace lifecycle */
+#define LDBG(...) do{ if(LwpDbg){ fprintf(stderr,"[lwp pid=%d] ",(int)getpid()); fprintf(stderr,__VA_ARGS__);} }while(0)
 static __thread int TraceStep;		/* single-step armed: trap after one instruction */
 static int PtInjectSig;			/* PT_CONTINUE(sig): deliver once, don't trace-stop */
 #define SIG_MAXNEST 16
@@ -805,6 +807,7 @@ static void trace_stop(int gsig){
 	if(pt_connect_tracer()<0){ Traced=0; return; }
 	msg[0]=PT_MSG_STOP; msg[1]=(int)getpid(); msg[2]=gsig; msg[3]=GSI[gsig].code;
 	if(wrall(PtToTracer,msg,sizeof msg)<0){ Traced=0; return; }
+	LDBG("trace_stop: sent STOP sig=%d code=%d to tracer %d\n", gsig, GSI[gsig].code, PtTracerPid);
 	if(PtTracerPid>1) kill(PtTracerPid,SIGCHLD);	/* real ptrace SIGCHLDs the tracer on
 					 * every stop; gdb's async event loop waits on it */
 	for(;;){
@@ -910,6 +913,7 @@ static int pt_wait(int wpid,int *hst,int opts,int *rpid){
 			t=&Tracee[i];
 			if(t->fd>=0 && t->stopped && (wpid<=0 || t->pid==wpid)){
 				t->stopped=0;
+				LDBG("pt_wait: report trace-stop pid=%d sig=%d\n", t->pid, t->stopsig);
 				*hst=(sig_g2h(t->stopsig)<<8)|0177; *rpid=t->pid; return 1;
 			}
 		}
@@ -1052,8 +1056,6 @@ static __thread struct glwp *Cur;	/* the LWP this host thread runs (per-thread) 
 static int LidNext=1;
 #define PREEMPT_SLICE 20000		/* instructions between GIL hand-off checks */
 static __thread int PreemptCtr=PREEMPT_SLICE;	/* countdown to the next yield tick */
-static int LwpDbg;			/* APSIM_LWPDBG: trace LWP/fork lifecycle to stderr */
-#define LDBG(...) do{ if(LwpDbg){ fprintf(stderr,"[lwp pid=%d] ",(int)getpid()); fprintf(stderr,__VA_ARGS__);} }while(0)
 
 /* ---- the GIL (global interpreter lock) --------------------------------- *
  * One host thread runs each guest LWP, but exactly one thread interprets guest
