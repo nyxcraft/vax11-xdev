@@ -16,6 +16,7 @@
  *
  * Runs on the LP64 host; the guest is a 32-bit little-endian VAX.
  */
+
 #include "apsim.h"
 
 int
@@ -104,7 +105,8 @@ main(int argc, char **argv)
 	else
 		Dir42 = (Kern >= 42);
 
-/* era default; "auto" refines it at load */
+	/* era default; "auto" refines it at load */
+
 	Gnet = getenv("APSIM_NET") != 0;       /* opt-in: enable BSD sockets */
 	Gptrace = getenv("APSIM_PTRACE") != 0; /* opt-in: enable ptrace debug channel */
 	LwpDbg = getenv("APSIM_LWPDBG") != 0;  /* opt-in: trace LWP/fork lifecycle */
@@ -117,6 +119,7 @@ main(int argc, char **argv)
 	entry = load_image(argv[ai]);
 
 	/* guest environment */
+	
 	penv = getenv("APSIM_ENV");
 
 	if (penv) {
