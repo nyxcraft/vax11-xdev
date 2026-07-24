@@ -315,7 +315,7 @@ sysarg(uint32_t argbase, int i)
  * AF_INET means the guest gets real host network access, hence the opt-in.
  */
 
- int Gnet; /* APSIM_NET: sockets enabled */
+int Gnet; /* APSIM_NET: sockets enabled */
 
 /* guest sockaddr at gaddr -> host *ss; returns host addrlen, or -1 if the
  * address family is unsupported.  4.2BSD lays out {u16 family, ...}; the
