@@ -16,6 +16,7 @@
  * starve its siblings).  pthread_cond_wait on Gil_mtx is also how a parked LWP
  * blocks (see lwp_park_wait), so all three share one mutex + condvar.
  */
+
 pthread_mutex_t Gil_mtx = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t Gil_cond = PTHREAD_COND_INITIALIZER;
 int Gil_held = 0;	   /* a thread currently holds the GIL */
@@ -79,6 +80,7 @@ gil_yield(void)
 /* Drop the GIL around a host call that may block indefinitely on the guest's
  * behalf, so siblings run meanwhile.  No-op when this is the only LWP.
  */
+
 void
 gil_block_enter(void)
 {
@@ -96,6 +98,7 @@ gil_block_leave(void)
 /* Blocking waitpid with the GIL dropped: a caught signal interrupts it (EINTR),
  * which the generic ERESTART filter then handles like any other blocking call.
  */
+
 int
 blk_waitpid(pid_t pid, int *st, int opts)
 {
@@ -141,7 +144,9 @@ lwp_by_lid(int lid)
 
 void
 lwp_main_init(void)
-{ /* adopt the running thread as LWP 1 */
+{
+	 /* adopt the running thread as LWP 1 */
+
 	if (Cur)
 		return;
 
@@ -181,6 +186,7 @@ lwp_alloc(void)
 /* Is a signal deliverable on THIS LWP right now (pending and not blocked here)?
  * A parked LWP that sees one wakes with EINTR so the exec loop can deliver it.
  */
+
 int
 sig_deliverable_here(void)
 {
@@ -206,6 +212,7 @@ sig_deliverable_here(void)
  * asleep so siblings run; a 50 ms poll cap re-checks SigRaised (async handlers
  * cannot signal a condvar) so an all-parked process still wakes to deliver.
  */
+
 int
 lwp_park_wait(void)
 {
@@ -265,6 +272,7 @@ lwp_park_wait(void)
 /* Wake a specific parked LWP with a result.  Safe to call holding the GIL flag
  * (it takes Gil_mtx, which the sleeper releases inside its timedwait).
  */
+
 void
 lwp_wake(struct glwp *t, int err)
 {
@@ -281,7 +289,8 @@ lwp_wake(struct glwp *t, int err)
 
 void
 lwp_wake_waiters(int dead_lid)
-{ /* an LWP exited: wake _lwp_wait blockers */
+{ 
+	/* an LWP exited: wake _lwp_wait blockers */
 	int i;
 
 	pthread_mutex_lock(&Gil_mtx);
@@ -305,7 +314,8 @@ lwp_wake_waiters(int dead_lid)
 
 void
 lwp_unpark_lid(int lid)
-{ /* wake a parked LWP, or leave a token */
+{ 
+	/* wake a parked LWP, or leave a token */
 	struct glwp *t = lwp_by_lid(lid);
 
 	if (!t)
@@ -331,6 +341,7 @@ lwp_unpark_lid(int lid)
  * runs).  Its lwp_park_wait re-checks sig_deliverable_here, so a target that
  * parks right after this still sees the pending signal -- no lost wakeup.
  */
+
 void
 lwp_poke(struct glwp *t)
 {
@@ -353,6 +364,7 @@ lwp_poke(struct glwp *t)
  * into this thread's TLS, take the GIL, and interpret.  Never returns (the
  * guest's _lwp_exit ends the thread via pthread_exit).
  */
+
 void *
 lwp_thread_main(void *arg)
 {
@@ -382,6 +394,7 @@ lwp_thread_main(void *arg)
  * touch of shared state happens under the GIL, so at fork no sibling is inside
  * malloc/guest-memory -- they are only in a kernel block or a condvar wait.
  */
+
 void
 lwp_fork_child_reset(void)
 {
@@ -419,6 +432,7 @@ lwp_fork_child_reset(void)
  * two signals arriving together (a subshell's SIGCHLD racing a kill) used to
  * orphan the second.  Called under the GIL, so reading Lwp[] is safe.
  */
+
 int
 sigs_pending_any(void)
 {
@@ -448,6 +462,7 @@ sigs_pending_any(void)
  * unblocked -- so a process-directed signal blocked here is picked up by a
  * sibling that leaves it unblocked (POSIX per-thread masks).
  */
+
 void
 deliver_signals(void)
 {
@@ -516,6 +531,7 @@ deliver_signals(void)
  * path the CPU/mask state comes from the (possibly handler-edited) sigcontext
  * at scp, so sigreturn honors changes to sc_pc/sc_sp/sc_mask.
  */
+
 void
 do_sigreturn(uint32_t scp)
 {
@@ -559,6 +575,7 @@ do_sigreturn(uint32_t scp)
  * Returns 0 otherwise, so the caller reports the fault and halts and genuine
  * emulation gaps (unimplemented opcodes) stay visible.
  */
+
 int
 raise_fault(int s)
 {
@@ -599,6 +616,7 @@ raise_fault(int s)
  * needs rewriting.  Iterate for chains; give up (leave the path as-is) after
  * a few hops or on any non-link.
  */
+
 void
 reroot_links(char *b, size_t bsz)
 {
@@ -632,6 +650,7 @@ reroot_links(char *b, size_t bsz)
  * which must operate on the link itself; rerooting there would, e.g., make a
  * guest unlink() of a symlink delete its target.
  */
+
 char *
 hostpath_nf(uint32_t gva)
 {
@@ -651,6 +670,7 @@ hostpath_nf(uint32_t gva)
 	}
 
 	g[i] = 0;
+
 	/* device files pass through to the host (the controlling terminal,
 	 * /dev/null, etc.) rather than being rewritten under the guest root --
 	 * curses/rogue open /dev/tty for their raw-mode terminal I/O
@@ -678,6 +698,7 @@ hostpath(uint32_t gva)
 /* map a host-side C string through the same guest-root rule (loader paths
  * like a PT_INTERP's /libexec/ld.elf_so, which never sat in guest memory)
  */
+
 char *
 hostpath_s(const char *g)
 {
@@ -696,6 +717,7 @@ hostpath_s(const char *g)
 }
 
 /* read a guest C string verbatim (no root mapping); rotating buffers */
+
 char *
 gstr(uint32_t gva)
 {

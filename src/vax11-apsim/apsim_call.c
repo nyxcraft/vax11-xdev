@@ -19,12 +19,12 @@ do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount)
 	 * lowest, so a ret restoring r0..r11 from low to high matches
 	 */
 
-	for (i = 12; i-- > 0;)
-
+	for (i = 12; i-- > 0;) {
 		if (mask & (1u << i)) {
 			sp -= 4;
 			w32(sp, R[i]);
 		}
+	}
 
 	sp -= 4;
 	w32(sp, R[PC]); /* saved PC (return addr) */
@@ -32,6 +32,7 @@ do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount)
 	w32(sp, R[FP]); /* saved FP */
 	sp -= 4;
 	w32(sp, R[AP]); /* saved AP */
+
 	/* frame longword: SPA<31:30> | S<29> | mask<27:16> | saved PSW<15:0> */
 	sp -= 4;
 	w32(sp, ((uint32_t)spa << 30) | ((uint32_t)(is_calls ? 1 : 0) << 29) | ((uint32_t)(mask & 0xfff) << 16));
@@ -42,6 +43,7 @@ do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount)
 	R[SP] = sp;
 	CC_N = CC_Z = CC_V = CC_C = 0; /* entry mask would set trap-enables; cc cleared */
 	R[PC] = dest + 2;	       /* enter past the 2-byte register-save mask */
+
 	(void)argcount; /* unused: the count is in guest memory via AP; do_ret reads it off the stack */
 }
 
@@ -67,12 +69,12 @@ do_ret(void)
 	R[PC] = r32(sp);
 	sp += 4;
 
-	for (i = 0; i < 12; i++)
-
+	for (i = 0; i < 12; i++) {
 		if (mask & (1u << i)) {
 			R[i] = r32(sp);
 			sp += 4;
 		}
+	}
 
 	sp += spa; /* undo calls' longword alignment */
 
@@ -124,6 +126,7 @@ maskby(uint32_t v, int type)
  * byte, and the sign in the low nibble of the last byte (0xC/0xA/0xE/0xF
  * positive, 0xB/0xD negative).
  */
+
 int
 packed_digit(uint32_t addr, int len, int i /*0=MS*/)
 {
@@ -143,6 +146,7 @@ packed_sign_neg(uint32_t addr, int len)
 /* read a packed-decimal string as a signed 64-bit integer (values wider than
  * ~18 digits overflow -- rare; the same practical limit as cvtlp above).
  */
+
 int64_t
 packed_to_i64(uint32_t addr, int len)
 {
@@ -159,6 +163,7 @@ packed_to_i64(uint32_t addr, int len)
  * builds (e.g. 1.5e16) don't overflow; the real cvtlp instruction still
  * passes a 32-bit longword, which promotes cleanly.
  */
+
 void
 cvtlp(int64_t val, int len, uint32_t dst)
 {
@@ -194,10 +199,10 @@ editpc(int len, uint32_t src, uint32_t patt, uint32_t dst)
 	uint32_t dp = dst;
 	int b;
 
-	for (k = 0; k < len; k++)
-
+	for (k = 0; k < len; k++) {
 		if (packed_digit(src, len, k))
 			zero = 0;
+	}
 
 	signch = neg ? minus : plus;
 

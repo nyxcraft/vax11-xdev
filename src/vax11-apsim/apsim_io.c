@@ -10,13 +10,17 @@
  *     d_reclen; u_short d_namlen; char d_name[]} in DIRBLKSIZ (512) blocks,
  *     entries never crossing a block (last entry's d_reclen fills to the end).
  */
+
 #define DIRBLKSIZ 512
+
 int Dir42; /* 0 = V7/4.1 16-byte, 1 = 4.2 struct direct */
+
 /* Emulated-kernel era (APSIM_KERNEL): selects the few ABI defaults that aren't
  * already disambiguated by syscall number -- currently the directory format.
  * v7/3bsd/4.1 share one ABI (indistinguishable in a static binary); the real
  * split is <=4.1 vs >=4.2.  "auto" scans the text for 4.2-only syscalls.
  */
+
 int Kern = 41, KernAuto, DirfmtExplicit;
 int Ksys3; /* System III (AT&T/USG) personality: 57=utssys,
 	    * 62=fcntl, 63=ulimit instead of the BSD meanings
@@ -24,6 +28,7 @@ int Ksys3; /* System III (AT&T/USG) personality: 57=utssys,
 int Ksvr2; /* System V R2: sys3 core + SysV IPC (msgsys 49,
 	    * shmsys 52, semsys 53) and lock/plock 45
 	    */
+
 struct dirsnap Dirs[64];
 
 struct dirsnap *
@@ -31,10 +36,10 @@ dir_find(int fd)
 {
 	int i;
 
-	for (i = 0; i < 64; i++)
-
+	for (i = 0; i < 64; i++) {
 		if (Dirs[i].buf && Dirs[i].fd == fd)
 			return &Dirs[i];
+	}
 
 	return 0;
 }
@@ -202,98 +207,100 @@ syscall_ret(uint32_t v1, uint32_t v2, int err)
  * here is common to 4.2/4.3/NetBSD (v7/sys3 guests never saw errno > 34, so
  * the mapping is harmless for them).
  */
+
 int
 errno_h2g(int e)
 {
 	switch (e) {
-	case EAGAIN:
-		return 35; /* EWOULDBLOCK/EAGAIN */
-	case EDEADLK:
-		return 11;
-	case ENAMETOOLONG:
-		return 63;
-	case ENOLCK:
-		return 77;
-	case ENOSYS:
-		return 78;
-	case ENOTEMPTY:
-		return 66;
-	case ELOOP:
-		return 62;
-	case ENOMSG:
-		return 83;
-	case EIDRM:
-		return 82;
-	case EOVERFLOW:
-		return 84;
-	case EILSEQ:
-		return 85;
-	case ENOTSOCK:
-		return 38;
-	case EDESTADDRREQ:
-		return 39;
-	case EMSGSIZE:
-		return 40;
-	case EPROTOTYPE:
-		return 41;
-	case ENOPROTOOPT:
-		return 42;
-	case EPROTONOSUPPORT:
-		return 43;
-	case ESOCKTNOSUPPORT:
-		return 44;
-	case EOPNOTSUPP:
-		return 45;
-	case EPFNOSUPPORT:
-		return 46;
-	case EAFNOSUPPORT:
-		return 47;
-	case EADDRINUSE:
-		return 48;
-	case EADDRNOTAVAIL:
-		return 49;
-	case ENETDOWN:
-		return 50;
-	case ENETUNREACH:
-		return 51;
-	case ENETRESET:
-		return 52;
-	case ECONNABORTED:
-		return 53;
-	case ECONNRESET:
-		return 54;
-	case ENOBUFS:
-		return 55;
-	case EISCONN:
-		return 56;
-	case ENOTCONN:
-		return 57;
-	case ESHUTDOWN:
-		return 58;
-	case ETOOMANYREFS:
-		return 59;
-	case ETIMEDOUT:
-		return 60;
-	case ECONNREFUSED:
-		return 61;
-	case EHOSTDOWN:
-		return 64;
-	case EHOSTUNREACH:
-		return 65;
-	case EALREADY:
-		return 37;
-	case EINPROGRESS:
-		return 36;
-	case ESTALE:
-		return 70;
-	case EDQUOT:
-		return 69;
-	default:
-		return e; /* 1-34 shared; anything else verbatim */
+		case EAGAIN:
+			return 35; /* EWOULDBLOCK/EAGAIN */
+		case EDEADLK:
+			return 11;
+		case ENAMETOOLONG:
+			return 63;
+		case ENOLCK:
+			return 77;
+		case ENOSYS:
+			return 78;
+		case ENOTEMPTY:
+			return 66;
+		case ELOOP:
+			return 62;
+		case ENOMSG:
+			return 83;
+		case EIDRM:
+			return 82;
+		case EOVERFLOW:
+			return 84;
+		case EILSEQ:
+			return 85;
+		case ENOTSOCK:
+			return 38;
+		case EDESTADDRREQ:
+			return 39;
+		case EMSGSIZE:
+			return 40;
+		case EPROTOTYPE:
+			return 41;
+		case ENOPROTOOPT:
+			return 42;
+		case EPROTONOSUPPORT:
+			return 43;
+		case ESOCKTNOSUPPORT:
+			return 44;
+		case EOPNOTSUPP:
+			return 45;
+		case EPFNOSUPPORT:
+			return 46;
+		case EAFNOSUPPORT:
+			return 47;
+		case EADDRINUSE:
+			return 48;
+		case EADDRNOTAVAIL:
+			return 49;
+		case ENETDOWN:
+			return 50;
+		case ENETUNREACH:
+			return 51;
+		case ENETRESET:
+			return 52;
+		case ECONNABORTED:
+			return 53;
+		case ECONNRESET:
+			return 54;
+		case ENOBUFS:
+			return 55;
+		case EISCONN:
+			return 56;
+		case ENOTCONN:
+			return 57;
+		case ESHUTDOWN:
+			return 58;
+		case ETOOMANYREFS:
+			return 59;
+		case ETIMEDOUT:
+			return 60;
+		case ECONNREFUSED:
+			return 61;
+		case EHOSTDOWN:
+			return 64;
+		case EHOSTUNREACH:
+			return 65;
+		case EALREADY:
+			return 37;
+		case EINPROGRESS:
+			return 36;
+		case ESTALE:
+			return 70;
+		case EDQUOT:
+			return 69;
+		default:
+			return e; /* 1-34 shared; anything else verbatim */
 	}
 }
 
 /* fetch syscall arg i (0-based) from the calls frame: ap+4 + 4*i */
+
 uint32_t
 sysarg(uint32_t argbase, int i)
 {
@@ -307,7 +314,8 @@ sysarg(uint32_t argbase, int i)
  * and address) copy verbatim; AF_UNIX paths are mapped under APSIM_ROOT.
  * AF_INET means the guest gets real host network access, hence the opt-in.
  */
-int Gnet; /* APSIM_NET: sockets enabled */
+
+ int Gnet; /* APSIM_NET: sockets enabled */
 
 /* guest sockaddr at gaddr -> host *ss; returns host addrlen, or -1 if the
  * address family is unsupported.  4.2BSD lays out {u16 family, ...}; the
@@ -315,6 +323,7 @@ int Gnet; /* APSIM_NET: sockets enabled */
  * family under NetBSD yielded len|family<<8 and every connect() failed
  * "address family not supported".
  */
+
 int
 sockaddr_g2h(uint32_t gaddr, struct sockaddr_storage *ss)
 {
@@ -346,6 +355,7 @@ sockaddr_g2h(uint32_t gaddr, struct sockaddr_storage *ss)
 /* host sockaddr -> guest (family LE, INET port/addr verbatim); writes the
  * 16-byte generic form and, if glenp, the length.
  */
+
 void
 sockaddr_h2g(struct sockaddr *sa, uint32_t gaddr, uint32_t glenp)
 {
@@ -378,6 +388,7 @@ sockaddr_h2g(struct sockaddr *sa, uint32_t gaddr, uint32_t glenp)
 /* translate a guest (level, optname) to host; -1 if unmapped.  Only SOL_SOCKET
  * option numbers differ; IPPROTO_IP/TCP options align with Linux.
  */
+
 int
 sockopt_g2h(int lvl, int opt, int *hl, int *ho)
 {
@@ -385,41 +396,41 @@ sockopt_g2h(int lvl, int opt, int *hl, int *ho)
 		*hl = SOL_SOCKET;
 
 		switch (opt) {
-		case 0x0001:
-			*ho = SO_DEBUG;
-			return 0;
-		case 0x0004:
-			*ho = SO_REUSEADDR;
-			return 0;
-		case 0x0008:
-			*ho = SO_KEEPALIVE;
-			return 0;
-		case 0x0010:
-			*ho = SO_DONTROUTE;
-			return 0;
-		case 0x0020:
-			*ho = SO_BROADCAST;
-			return 0;
-		case 0x0080:
-			*ho = SO_LINGER;
-			return 0;
-		case 0x0100:
-			*ho = SO_OOBINLINE;
-			return 0;
-		case 0x1001:
-			*ho = SO_SNDBUF;
-			return 0;
-		case 0x1002:
-			*ho = SO_RCVBUF;
-			return 0;
-		case 0x1007:
-			*ho = SO_ERROR;
-			return 0;
-		case 0x1008:
-			*ho = SO_TYPE;
-			return 0;
-		default:
-			return -1;
+			case 0x0001:
+				*ho = SO_DEBUG;
+				return 0;
+			case 0x0004:
+				*ho = SO_REUSEADDR;
+				return 0;
+			case 0x0008:
+				*ho = SO_KEEPALIVE;
+				return 0;
+			case 0x0010:
+				*ho = SO_DONTROUTE;
+				return 0;
+			case 0x0020:
+				*ho = SO_BROADCAST;
+				return 0;
+			case 0x0080:
+				*ho = SO_LINGER;
+				return 0;
+			case 0x0100:
+				*ho = SO_OOBINLINE;
+				return 0;
+			case 0x1001:
+				*ho = SO_SNDBUF;
+				return 0;
+			case 0x1002:
+				*ho = SO_RCVBUF;
+				return 0;
+			case 0x1007:
+				*ho = SO_ERROR;
+				return 0;
+			case 0x1008:
+				*ho = SO_TYPE;
+				return 0;
+			default:
+				return -1;
 		}
 	}
 
@@ -434,6 +445,7 @@ sockopt_g2h(int lvl, int opt, int *hl, int *ho)
  * point is that a bogus or extreme length can neither overflow a size nor make
  * the host allocate gigabytes.  16 MiB comfortably covers real guest I/O.
  */
+
 #define GIOMAX (16u * 1024 * 1024)
 
 char *
@@ -489,6 +501,7 @@ iov_gather(uint32_t iovp, uint32_t iovc, long *ptotal)
 }
 
 /* scatter n bytes from b into guest iov[iovc] */
+
 void
 iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long n)
 {
@@ -512,6 +525,7 @@ iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long n)
  * char ispeed,ospeed,erase,kill; short flags.  We reflect the flags onto
  * host termios (raw/cbreak/echo) so interactive/curses guests behave.
  */
+
 #define SG_XTABS 0x0400
 #define SG_RAW 0x0020
 #define SG_CRMOD 0x0010
@@ -590,6 +604,7 @@ apply_guest_flags(int fd, int fl)
  * NetBSD struct termios: c_iflag@0 c_oflag@4 c_cflag@8 c_lflag@12
  * c_cc[20]@16 c_ispeed@36 c_ospeed@40 (44 bytes).
  */
+
 #define NBT_ISIG 0x80u
 #define NBT_ICANON 0x100u
 #define NBT_ECHO 0x8u
@@ -611,6 +626,7 @@ apply_guest_flags(int fd, int fl)
 #define NBT_ONLCR 0x2u
 
 /* NetBSD c_cc index -> host c_cc index, by meaning */
+
 const struct {
 	int nb, host;
 } nbt_cc[] = {
@@ -698,6 +714,7 @@ termios_h2g(uint32_t g, const struct termios *t)
 /* overlay the guest's translatable flags onto the CURRENT host termios (so the
  * cflag/speed the host chose for the pty are preserved)
  */
+
 void
 termios_g2h(uint32_t g, struct termios *t)
 {
@@ -778,94 +795,103 @@ do_tty(int fd, uint32_t request, uint32_t argp)
 	int fl;
 
 	switch (request & 0xffff) { /* match old-style code; ignore IOC_IN/OUT+size bits */
-	case B_TIOCGETP: {
-		fl = guest_flags_of(fd);
 
-		if (fl < 0)
-			return ENOTTY;
+		case B_TIOCGETP: {
+			fl = guest_flags_of(fd);
 
-		wb(argp + 0, 13);
-		wb(argp + 1, 13); /* ispeed/ospeed = B9600 */
-		wb(argp + 2, 0177);
-		wb(argp + 3, 025); /* erase=DEL, kill=^U */
-		w16(argp + 4, fl);
-		return 0;
-	}
+			if (fl < 0)
+				return ENOTTY;
 
-	case B_TIOCGPGRP: {
-		int pg = tcgetpgrp(fd);
+			wb(argp + 0, 13);
+			wb(argp + 1, 13); /* ispeed/ospeed = B9600 */
+			wb(argp + 2, 0177);
+			wb(argp + 3, 025); /* erase=DEL, kill=^U */
+			w16(argp + 4, fl);
+			return 0;
+		}
 
-		if (pg < 0)
-			return errno;
+		case B_TIOCGPGRP: {
+			int pg = tcgetpgrp(fd);
 
-		w32(argp, (uint32_t)pg);
-		return 0;
-	}
-	case B_TIOCSPGRP: {
-		if (tcsetpgrp(fd, (pid_t)r32(argp)) < 0)
-			return errno;
+			if (pg < 0)
+				return errno;
 
-		return 0;
-	}
-	case B_TIOCSETP:
-	case B_TIOCSETN:
-		if (guest_flags_of(fd) < 0)
-			return ENOTTY;
+			w32(argp, (uint32_t)pg);
+			return 0;
+		}
 
-		apply_guest_flags(fd, r16(argp + 4));
-		return 0;
-	case B_TIOCFLUSH:
-		return 0;
-	case B_TIOCGWINSZ: { /* 4.3+ curses reads the window size here */
-		struct winsize w;
+		case B_TIOCSPGRP: {
+			if (tcsetpgrp(fd, (pid_t)r32(argp)) < 0)
+				return errno;
 
-		if (guest_flags_of(fd) < 0)
-			return ENOTTY;
+			return 0;
+		}
 
-		memset(&w, 0, sizeof w);   /* zero => guest falls back to termcap li#/co# */
-		ioctl(fd, TIOCGWINSZ, &w); /* report the real host tty size when available */
-		w16(argp + 0, w.ws_row);
-		w16(argp + 2, w.ws_col);
-		w16(argp + 4, w.ws_xpixel);
-		w16(argp + 6, w.ws_ypixel);
-		return 0;
-	}
-	case 0x7413: { /* TIOCGETA (NetBSD termios) */
-		struct termios t;
+		case B_TIOCSETP:
+		case B_TIOCSETN:
+			if (guest_flags_of(fd) < 0)
+				return ENOTTY;
 
-		if (tcgetattr(fd, &t) < 0)
-			return errno;
+			apply_guest_flags(fd, r16(argp + 4));
+			return 0;
 
-		termios_h2g(argp, &t);
-		return 0;
-	}
-	case 0x7414:
-	case 0x7415:
-	case 0x7416: { /* TIOCSETA / TIOCSETAW / TIOCSETAF */
-		struct termios t;
-		int act;
+		case B_TIOCFLUSH:
+			return 0;
 
-		if (tcgetattr(fd, &t) < 0)
-			return errno; /* keep host cflag/speed */
+		case B_TIOCGWINSZ: { /* 4.3+ curses reads the window size here */
+			struct winsize w;
 
-		termios_g2h(argp, &t);
-		act = (request & 0xffff) == 0x7415 ? TCSADRAIN : (request & 0xffff) == 0x7416 ? TCSAFLUSH
-											      : TCSANOW;
+			if (guest_flags_of(fd) < 0)
+				return ENOTTY;
 
-		if (tcsetattr(fd, act, &t) < 0)
-			return errno;
+			memset(&w, 0, sizeof w);   /* zero => guest falls back to termcap li#/co# */
+			ioctl(fd, TIOCGWINSZ, &w); /* report the real host tty size when available */
+			w16(argp + 0, w.ws_row);
+			w16(argp + 2, w.ws_col);
+			w16(argp + 4, w.ws_xpixel);
+			w16(argp + 6, w.ws_ypixel);
+			return 0;
+		}
 
-		return 0;
-	}
-	default:
-		if (guest_flags_of(fd) < 0)
-			return ENOTTY;
+		case 0x7413: { /* TIOCGETA (NetBSD termios) */
+			struct termios t;
 
-		return 0; /* accept other tty ioctls silently */
+			if (tcgetattr(fd, &t) < 0)
+				return errno;
+
+			termios_h2g(argp, &t);
+			return 0;
+		}
+
+		case 0x7414:
+		case 0x7415:
+		case 0x7416: { /* TIOCSETA / TIOCSETAW / TIOCSETAF */
+			struct termios t;
+			int act;
+
+			if (tcgetattr(fd, &t) < 0)
+				return errno; /* keep host cflag/speed */
+
+			termios_g2h(argp, &t);
+			act = (request & 0xffff) == 0x7415 ? TCSADRAIN : (request & 0xffff) == 0x7416 ? TCSAFLUSH
+													: TCSANOW;
+
+			if (tcsetattr(fd, act, &t) < 0)
+				return errno;
+
+			return 0;
+		}
+
+		default:
+			if (guest_flags_of(fd) < 0)
+				return ENOTTY;
+
+			return 0; /* accept other tty ioctls silently */
 	}
 }
 
 /* write a host struct stat into the guest's 32-byte 4.1 stat layout */
+
 void
 put_guest_stat(uint32_t dst, struct stat *st)
 {
@@ -888,6 +914,7 @@ put_guest_stat(uint32_t dst, struct stat *st)
  * fstat got new syscall numbers (38/40/62) for it; the old 18/28 stay for
  * 4.1 compat.  Fields as/ld/cc actually read: dev, ino, mode, size, times.
  */
+
 void
 put_guest_stat42(uint32_t d, struct stat *st)
 {
@@ -915,6 +942,7 @@ put_guest_stat42(uint32_t d, struct stat *st)
  * VAX BIGGEST_ALIGNMENT is 32 bits, so every field packs at 4-byte alignment;
  * total size 124.  Only the time seconds' low 32 bits are filled (dates fit).
  */
+
 void
 put_guest_stat_nb(uint32_t d, struct stat *st)
 {
@@ -1016,6 +1044,7 @@ uint32_t setup_stack_nb(int argc, char **argv, char **envp);
  * so this simply reinitializes the emulated state.  Returns 0 on success
  * (no syscall return -- new image), or an errno.
  */
+
 int
 do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 {
@@ -1101,6 +1130,7 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 	}
 
 	envp[envc] = 0;
+
 	/* exec signal semantics: caught handlers reset to SIG_DFL (their addresses
 	 * belong to the old image); ignored stay ignored; the mask is preserved.
 	 */
@@ -1121,7 +1151,9 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 	AltSp = 0;
 	SigDepth = 0;
 	Susp_pending = 0;
+
 	/* tear down and load the new image */
+
 	mem_reset();
 	entry = load_image(path);
 	sp = Knetbsd ? setup_stack_nb(argc, argv, envc ? envp : 0)
@@ -1176,6 +1208,7 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
  *
  * Guest ipc_perm: uid@0 gid@2 cuid@4 cgid@6 mode@8 seq@10 (ushort) key@12(long) = 16B
  */
+
 void
 ipcperm_h2g(uint32_t g, const struct ipc_perm *p)
 {
@@ -1197,6 +1230,7 @@ ipcperm_g2h(uint32_t g, struct ipc_perm *p)
 }
 
 /* clamp a host counter to the 16-bit SVR2 field it must fit in */
+
 uint16_t
 clamp16(unsigned long v)
 {
@@ -1207,6 +1241,7 @@ clamp16(unsigned long v)
  * (2-byte pad) stime@36 rtime@40 ctime@44 = 48B.  cbytes/qnum/qbytes are
  * 16-bit on SVR2, so host values (Linux MSGMNB is 65536) are clamped.
  */
+
 void
 msqid_h2g(uint32_t g, const struct msqid_ds *m)
 {
@@ -1223,12 +1258,14 @@ msqid_h2g(uint32_t g, const struct msqid_ds *m)
 
 void
 msqid_g2h(uint32_t g, struct msqid_ds *m)
-{ /* IPC_SET: perm + qbytes */
+{ 
+	/* IPC_SET: perm + qbytes */
 	ipcperm_g2h(g + 0, &m->msg_perm);
 	m->msg_qbytes = r16(g + 28);
 }
 
 /* guest semid_ds: perm@0 (ptr@16) nsems@20 (2-byte pad) otime@24 ctime@28 = 32B */
+
 void
 semid_h2g(uint32_t g, const struct semid_ds *s)
 {
@@ -1242,6 +1279,7 @@ semid_h2g(uint32_t g, const struct semid_ds *s)
  * cpid@30 nattch@32 cnattch@34 atime@36 dtime@40 ctime@44 = 48 bytes
  * (the region pointers are kernel-internal; presented as 0)
  */
+
 void
 shmid_h2g(uint32_t g, const struct shmid_ds *s)
 {
@@ -1259,32 +1297,33 @@ shmid_h2g(uint32_t g, const struct shmid_ds *s)
 }
 
 /* SVR2 semctl command number -> host command number (the GET/SET cmds differ) */
+
 int
 semcmd_g2h(int c)
 {
 	switch (c) {
-	case 0:
-		return IPC_RMID;
-	case 1:
-		return IPC_SET;
-	case 2:
-		return IPC_STAT;
-	case 3:
-		return GETNCNT;
-	case 4:
-		return GETPID;
-	case 5:
-		return GETVAL;
-	case 6:
-		return GETALL;
-	case 7:
-		return GETZCNT;
-	case 8:
-		return SETVAL;
-	case 9:
-		return SETALL;
-	default:
-		return -1;
+		case 0:
+			return IPC_RMID;
+		case 1:
+			return IPC_SET;
+		case 2:
+			return IPC_STAT;
+		case 3:
+			return GETNCNT;
+		case 4:
+			return GETPID;
+		case 5:
+			return GETVAL;
+		case 6:
+			return GETALL;
+		case 7:
+			return GETZCNT;
+		case 8:
+			return SETVAL;
+		case 9:
+			return SETALL;
+		default:
+			return -1;
 	}
 }
 
@@ -1299,6 +1338,7 @@ semcmd_g2h(int c)
  * struct kevent (NetBSD 10, VAX): ident@0 filter@4 flags@8 fflags@12
  * data@16(i64) udata@24 = 28 bytes.
  */
+
 #define KQ_MAX 8
 #define KQEV_MAX 32
 struct kq Kq[KQ_MAX];
@@ -1338,6 +1378,7 @@ now_ms(void)
  * guest program NAME comes from /proc/N/comm, which load_image publishes
  * via prctl(PR_SET_NAME) at every image load.
  */
+
 int
 hostproc_scan(struct hostproc *hp, int max)
 {
@@ -1430,12 +1471,14 @@ kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz)
 
 	for (i = 0; i < elemsz; i += sizeof zeros)
 		guest_write(g + i, zeros, elemsz - i < sizeof zeros ? elemsz - i : sizeof zeros);
+
 #define KP2W(off, v)                         \
 	do {                                 \
 		if ((off) + 4 <= elemsz)     \
 			w32(g + (off), (v)); \
 	}                                    \
 	while (0)
+
 	KP2W(104, h->tty ? 0x01 : 0);		     /* p_eflag: EPROC_CTTY */
 	KP2W(112, (h->tty ? 0x00000002 : 0) | 0x80); /* p_flag: P_CONTROLT|P_SINTR
 						      * (sleeps show S, not D)
@@ -1463,19 +1506,19 @@ kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz)
 		unsigned char st;
 
 		switch (h->st) { /* LSRUN..: R->onproc S/D/I->sleep T->stop Z->zomb */
-		case 'R':
-			st = 7;
-			break;
-		case 'T':
-		case 't':
-			st = 4;
-			break;
-		case 'Z':
-			st = 5;
-			break;
-		default:
-			st = 3;
-			break;
+			case 'R':
+				st = 7;
+				break;
+			case 'T':
+			case 't':
+				st = 4;
+				break;
+			case 'Z':
+				st = 5;
+				break;
+			default:
+				st = 3;
+				break;
 		}
 
 		wb(g + 360, st);

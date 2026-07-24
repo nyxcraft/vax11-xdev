@@ -10,6 +10,7 @@
  * 38/40 (which 3BSD left unused) for stat/lstat.  Scans for `chmk $N` (opcode
  * 0xbc + short-literal or word-immediate operand).
  */
+
 int
 text_uses_42_syscall(const unsigned char *b, uint32_t n)
 {
@@ -43,8 +44,11 @@ text_uses_42_syscall(const unsigned char *b, uint32_t n)
  * p_filesz reads back as zero for free) and start at e_entry, which already
  * points at real code -- there is no a.out entry-mask word to skip.
  */
+
 int Knetbsd; /* NetBSD ELF personality (set when an ELF loads) */
+
 /* ELF facts stashed for the NetBSD process-start stack (auxv) */
+
 uint32_t NB_phdr_va, NB_phent, NB_phnum, NB_entry;
 uint32_t NB_mmap_next = 0x40000000; /* bump allocator for anonymous mmap */
 
@@ -66,7 +70,9 @@ rd16le(const unsigned char *p)
  * ET_DYN interpreter).  Fills *interp with a PT_INTERP path if present.
  * Returns e_entry (+base); *ptop = highest mapped VA (for the brk).
  */
+
 #define RTLD_BASE 0x70000000u /* where ld.elf_so itself is placed */
+
 uint32_t NB_interp_base;      /* 0 = static; else AT_BASE for rtld */
 
 uint32_t
@@ -218,6 +224,7 @@ load_elf(const char *path)
 /* Dispatch on the file's magic: ELF -> load_elf (entry is real code); a.out ->
  * load_aout (+2 to skip the entry mask word).  Returns the ready-to-run PC.
  */
+
 uint32_t
 load_image(const char *path)
 {
@@ -233,10 +240,12 @@ load_image(const char *path)
 	}
 
 	fclose(f);
+
 	/* publish the guest program name as this host process's comm: it is
 	 * where KERN_PROC2 (guest ps) reads p_comm back from, and it survives
 	 * in-process guest exec, which the host argv does not reflect
 	 */
+
 	const char *b = strrchr(path, '/');
 
 	prctl(PR_SET_NAME, b ? b + 1 : path);
@@ -332,6 +341,7 @@ load_aout(const char *path)
 }
 
 /* ---- stack / argv-envp setup (mirrors kernel exec) --------------------- */
+
 #define USRSTACK (0x80000000u - 8u * 512u) /* 0x7ffff000 */
 
 uint32_t
@@ -349,6 +359,7 @@ setup_stack(int argc, char **argv, char **envp)
 
 	/* string area just below USRSTACK */
 	ucp = USRSTACK - nc - 4;
+
 	/* pointer array: argc word + na ptrs + null + null */
 	ap = ucp - (na * 4) - 3 * 4;
 	sp = ap;
@@ -386,6 +397,7 @@ setup_stack(int argc, char **argv, char **envp)
  * We lay that down, put a struct ps_strings at PS_STRINGS (USRSTACK-16)
  * pointing into it, and return SP (= &argc); the caller sets r9/r7.
  */
+
 #define NB_AT_NULL 0
 #define NB_AT_PHDR 3
 #define NB_AT_PHENT 4
