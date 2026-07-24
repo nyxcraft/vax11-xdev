@@ -1,12 +1,18 @@
 # Shared build configuration for the VAX-11 host tools (as / das / apsim).
 #
-# These are pre-ANSI (K&R) C sources.  The COMPAT flags below reproduce the
-# original cross-toolchain's proven set so the code builds on a modern host
-# compiler:
-#   -std=gnu89  pre-ANSI dialect
-#   -fcommon    tentative global definitions in shared headers must merge
-#   -fwrapv / -fno-strict-aliasing  match the vintage code's assumptions
-#   -Wno-*      silence the (expected) noise from old-style declarations
+# The as/das sources are vintage (K&R-era) C; apsim is modern C.  The COMPAT
+# flags below build the whole set cleanly on a current host compiler:
+#   -std=gnu17  modern C in the GNU dialect.  gnu17 (not strict c17) keeps
+#               __STRICT_ANSI__ unset, so glibc still exposes the POSIX.1-2008 /
+#               BSD library surface the tools use (openat & the *at family,
+#               readlink, strdup, pread, clock_nanosleep, AT_*/O_*/CLD_* ...);
+#               it also makes our mixed declarations, __VA_ARGS__ and long long
+#               the standard features they now are rather than gnu89 extensions.
+#   -fcommon    the vintage as/das globals rely on tentative-definition merging
+#               (apsim no longer does -- its globals are single-sourced)
+#   -fwrapv / -fno-strict-aliasing  signed-overflow wrap + type-punning the
+#               interpreters depend on (UB in every ISO C -- not a dialect knob)
+#   -Wno-*      silence the expected noise from the old-style as/das declarations
 #
 # Paths are relative to a tool directory (src/vax11-<tool>/), which is the CWD
 # both for `make -C src/vax11-<tool>` and for a plain `make` run inside it.
@@ -16,7 +22,7 @@ OPT    ?= -O
 COMMON  = ../common
 BIN     = ../../bin
 
-COMPAT  = -std=gnu89 -fcommon -fwrapv -fno-strict-aliasing \
+COMPAT  = -std=gnu17 -fcommon -fwrapv -fno-strict-aliasing \
           -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-unused-result \
           -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast -Wno-format \
           -Wno-endif-labels -Wno-builtin-declaration-mismatch -Wno-return-type \

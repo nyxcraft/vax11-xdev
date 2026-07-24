@@ -209,14 +209,14 @@ guest_write(uint32_t va, const void *src, size_t n)
 /* ---- CPU state --------------------------------------------------------- *
  * Per-LWP execution context is thread-local: one host thread runs each guest
  * LWP (see the GIL section below), so R[]/CC and the signal-delivery state
- * live in __thread storage instead of being swapped through a save area.
+ * live in _Thread_local storage instead of being swapped through a save area.
  */
-__thread uint32_t R[16]; /* r0..r11, ap=12, fp=13, sp=14, pc=15 */
+_Thread_local uint32_t R[16]; /* r0..r11, ap=12, fp=13, sp=14, pc=15 */
 #define AP 12
 #define FP 13
 #define SP 14
 #define PC 15
-__thread int CC_N, CC_Z, CC_V, CC_C; /* condition codes */
+_Thread_local int CC_N, CC_Z, CC_V, CC_C; /* condition codes */
 
 int Trace, TraceSys, Dbg;
 
@@ -267,10 +267,9 @@ pcring_dump(void)
 	fprintf(stderr, "\n");
 }
 
-void die(const char *fmt, ...) __attribute__((noreturn));
 #include <stdarg.h>
 
-void
+_Noreturn void
 die(const char *fmt, ...)
 {
 	va_list ap;
@@ -305,6 +304,13 @@ struct opnd {
 	uint32_t val3, val4; /* upper 64 bits for TYPH / octaword (16 bytes) */
 	int lit;	     /* operand was a short-literal/immediate */
 };
+
+/* fp_dispatch is defined far below (with the FP core) but called up in exec();
+ * forward-declare it now that struct opnd is complete.  It takes struct opnd *,
+ * which is why it lives here rather than in apsim.h -- that header deliberately
+ * does not pull in the ISA/FP tables.
+ */
+int fp_dispatch(int op, struct opnd *ops, int type);
 
 uint32_t
 loadn(uint32_t a, int nb)

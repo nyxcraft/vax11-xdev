@@ -50,7 +50,7 @@ uint32_t Gsig_flags[32];	    /* per-signal flags, NetBSD sa_flags encoding:
 				     * sigvec's SV_INTERRUPT (also bit 2, inverse
 				     * sense) is translated at the install site.
 				     */
-__thread uint32_t ChmkPC;	    /* start address of the executing chmk: backing
+_Thread_local uint32_t ChmkPC;	    /* start address of the executing chmk: backing
 				     * the PC up to it re-issues the syscall (the
 				     * kernel's ERESTART)
 				     */
@@ -58,9 +58,9 @@ uint32_t NbTramp[32];		    /* NetBSD per-signal trampoline (__sigaction_sigtramp
 				     * vers 3): nonzero = deliver via the NATIVE frame
 				     */
 int ForceNetbsd;		    /* APSIM_KERNEL=netbsd: keep NetBSD ABI for an a.out */
-__thread uint32_t Gsigmask;	    /* current LWP blocked-signal mask (per-thread) */
-__thread int Gonstack;		    /* nonzero while running on the signal stack */
-__thread uint32_t AltSp;	    /* signal stack pointer (sigstack ss_sp), 0 = none */
+_Thread_local uint32_t Gsigmask;	    /* current LWP blocked-signal mask (per-thread) */
+_Thread_local int Gonstack;		    /* nonzero while running on the signal stack */
+_Thread_local uint32_t AltSp;	    /* signal stack pointer (sigstack ss_sp), 0 = none */
 int Gsig_onstack[32];		    /* per-signal SV_ONSTACK: run this handler on AltSp */
 volatile sig_atomic_t Pending[32];  /* per-signal pending flags (set by catcher) */
 volatile sig_atomic_t SigRaised;    /* cheap "something may be deliverable" gate */
@@ -80,11 +80,11 @@ int LwpDbg;			/* APSIM_LWPDBG: trace LWP/fork/ptrace lifecycle */
 		}                                                        \
 	}                                                                \
 	while (0)
-__thread int TraceStep; /* single-step armed: trap after one instruction */
+_Thread_local int TraceStep; /* single-step armed: trap after one instruction */
 int PtInjectSig;	/* PT_CONTINUE(sig): deliver once, don't trace-stop */
 #define SIG_MAXNEST 16
-__thread struct sigsave SigSave[SIG_MAXNEST];
-__thread int SigDepth;
+_Thread_local struct sigsave SigSave[SIG_MAXNEST];
+_Thread_local int SigDepth;
 void do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount);
 
 uint32_t
@@ -497,8 +497,8 @@ sync_tty_sigs(void)
  * (not before it is even delivered) -- else the handler, delivered under the
  * restored mask, may be blocked and the guest spins re-issuing the wait.
  */
-__thread uint32_t Susp_mask;
-__thread int Susp_pending;
+_Thread_local uint32_t Susp_mask;
+_Thread_local int Susp_pending;
 
 void
 susp_restore(void)
@@ -1562,7 +1562,7 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
  * CPU-bound LWP still yields.  Single-LWP processes never enter any of this
  * (the tick counter stays astronomically large).
  */
-__thread uint32_t NB_lwp_private; /* _lwp_setprivate TCB pointer (TLS), per-LWP */
+_Thread_local uint32_t NB_lwp_private; /* _lwp_setprivate TCB pointer (TLS), per-LWP */
 uint32_t NB_lwpctl;		  /* _lwp_ctl per-LWP fast-info area (guest addr) */
 #define NLWP 64
 #define LWP_FREE 0
@@ -1570,13 +1570,13 @@ uint32_t NB_lwpctl;		  /* _lwp_ctl per-LWP fast-info area (guest addr) */
 #define LWP_PARK 2
 #define LWP_ZOMB 3
 /* Each guest LWP is a real host thread; its live execution context (R[]/CC and
- * the per-LWP signal state) lives in that thread's __thread storage, so glwp
+ * the per-LWP signal state) lives in that thread's _Thread_local storage, so glwp
  * holds only the scheduling bookkeeping and the wake condvar.  start_* is the
  * one-shot machine context a freshly _lwp_create'd thread copies into its TLS
  * before it starts interpreting.
  */
 struct glwp Lwp[NLWP];
-__thread struct glwp *Cur; /* the LWP this host thread runs (per-thread) */
+_Thread_local struct glwp *Cur; /* the LWP this host thread runs (per-thread) */
 int LidNext = 1;
 #define PREEMPT_SLICE 20000		 /* instructions between GIL hand-off checks */
-__thread int PreemptCtr = PREEMPT_SLICE; /* countdown to the next yield tick */
+_Thread_local int PreemptCtr = PREEMPT_SLICE; /* countdown to the next yield tick */

@@ -13,6 +13,13 @@
 #ifndef APSIM_H
 #define APSIM_H
 
+/* Expose the GNU/BSD/POSIX.1-2008 library surface this emulator uses (pipe2,
+ * and -- were we ever to build with a strict-ISO -std -- openat and the whole
+ * *at family, strdup, pread, the AT_, O_ and CLD_ constants ...).  Must precede
+ * any system header; apsim.h is the first include in every translation unit.
+ */
+#define _GNU_SOURCE
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -233,20 +240,20 @@ struct sigsave {
 };
 
 /* ---- file-scope state (defined once across the .c files) --------------- */
-extern __thread int CC_N, CC_Z, CC_V, CC_C;
-extern __thread int Gonstack;
-extern __thread int PreemptCtr;
-extern __thread int SigDepth;
-extern __thread int Susp_pending;
-extern __thread int TraceStep;
-extern __thread struct glwp *Cur;
-extern __thread struct sigsave SigSave[SIG_MAXNEST];
-extern __thread uint32_t AltSp;
-extern __thread uint32_t ChmkPC;
-extern __thread uint32_t Gsigmask;
-extern __thread uint32_t NB_lwp_private;
-extern __thread uint32_t R[16];
-extern __thread uint32_t Susp_mask;
+extern _Thread_local int CC_N, CC_Z, CC_V, CC_C;
+extern _Thread_local int Gonstack;
+extern _Thread_local int PreemptCtr;
+extern _Thread_local int SigDepth;
+extern _Thread_local int Susp_pending;
+extern _Thread_local int TraceStep;
+extern _Thread_local struct glwp *Cur;
+extern _Thread_local struct sigsave SigSave[SIG_MAXNEST];
+extern _Thread_local uint32_t AltSp;
+extern _Thread_local uint32_t ChmkPC;
+extern _Thread_local uint32_t Gsigmask;
+extern _Thread_local uint32_t NB_lwp_private;
+extern _Thread_local uint32_t R[16];
+extern _Thread_local uint32_t Susp_mask;
 extern const char *Progname;
 extern const char *Root;
 extern int Dir42;
@@ -302,7 +309,7 @@ extern volatile sig_atomic_t Pending[32];
 extern volatile sig_atomic_t SigRaised;
 extern struct glwp Lwp[NLWP];
 extern struct gsiginfo GSI[32];
-extern __thread struct sigsave SigSave[SIG_MAXNEST];
+extern _Thread_local struct sigsave SigSave[SIG_MAXNEST];
 extern struct shmatt Shmatt[SHMATT_MAX];
 extern struct tracee Tracee[PT_TRACEES];
 extern struct kq Kq[KQ_MAX];
@@ -372,9 +379,11 @@ void fault(uint32_t va, const char *what);
 void gil_block_enter(void);
 void gil_block_leave(void);
 void gil_drop(void);
+void gil_take(void);
 void gil_yield(void);
 void guest_read(uint32_t va, void *dst, size_t n);
 void guest_write(uint32_t va, const void *src, size_t n);
+void install_signal_handlers(void);
 void iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long int n);
 void ipcperm_g2h(uint32_t g, struct ipc_perm *p);
 void kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz);
@@ -406,6 +415,6 @@ void unpack_ps(uint32_t ps);
 void w16(uint32_t va, uint16_t v);
 void w32(uint32_t va, uint32_t v);
 void wb(uint32_t va, unsigned char v);
-void die(const char *fmt, ...);
+_Noreturn void die(const char *fmt, ...);
 
 #endif /* APSIM_H */

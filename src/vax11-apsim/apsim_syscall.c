@@ -4872,6 +4872,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 	syscall_ret((uint32_t)rv, (uint32_t)rv2, e);
 
-	if (TraceSys)
-		fprintf(stderr, e ? " -> err %d\n" : " -> %ld\n", e, rv);
+	if (TraceSys) {
+		if (e)
+			fprintf(stderr, " -> err %d\n", e);
+		else
+			fprintf(stderr, " -> %ld\n", rv);
+	}
 }

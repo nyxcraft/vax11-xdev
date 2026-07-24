@@ -48,7 +48,7 @@ int Knetbsd; /* NetBSD ELF personality (set when an ELF loads) */
 uint32_t NB_phdr_va, NB_phent, NB_phnum, NB_entry;
 uint32_t NB_mmap_next = 0x40000000; /* bump allocator for anonymous mmap */
 
-/* NB_lwp_private is declared __thread near the LWP scheduler (per-LWP TLS). */
+/* NB_lwp_private is declared _Thread_local near the LWP scheduler (per-LWP TLS). */
 
 uint32_t
 rd32le(const unsigned char *p)
