@@ -1,6 +1,8 @@
 # build products
 *.o
 /bin/
+# downloaded NetBSD sets for the opt-in rescue tests (tests/netbsd/fetch-sets.sh)
+src/vax11-apsim/tests/netbsd/nbsets/
 # test-harness build products (tests/run.sh regenerates them)
 src/vax11-apsim/tests/jc
 src/vax11-apsim/tests/*.out

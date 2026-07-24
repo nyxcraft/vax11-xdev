@@ -1,14 +1,17 @@
 #!/bin/sh
-# Run genuine NetBSD 10/vax /rescue applets under apsim.  Opt-in: the 6.8 MB
-# statically-linked crunchgen binary is not shipped here.  Point NBRESCUE at an
-# extracted rescue directory (the applets are hardlinks to one ELF32-VAX binary):
+# Run genuine NetBSD 10/vax binaries under apsim.  Opt-in: the sets are not
+# shipped here.  The easy path is the companion fetcher, which downloads and
+# extracts everything (rescue + base + comp + etc) and prints the env line:
 #
-#   curl -LO https://cdn.netbsd.org/pub/NetBSD/NetBSD-10.0/vax/binary/sets/rescue.tgz
-#   mkdir rescue && bsdtar -C rescue -xf rescue.tgz
-#   NBRESCUE=$PWD/rescue ./rescue.sh
+#   ./fetch-sets.sh
+#   NBRESCUE=.../rescue-set/rescue NBROOT=.../root NBGDB=.../root ./rescue.sh
 #
-# Verifies the applets that work end-to-end today (byte I/O + stat); computed-
-# number formatting (expr/ls) is a known milestone-3 gap (64-bit soft divide).
+# Or set them by hand: NBRESCUE = an extracted rescue.tgz (static crunchgen
+# applets, all hardlinks to one ELF32-VAX binary); NBROOT = an extracted
+# base.tgz+etc.tgz (ld.elf_so + shared libs for the dynamic tests, /etc/pwd.db
+# for the owner-name/vi lookups); NBGDB = that root plus comp.tgz (usr/bin/gdb).
+# The applets cover byte I/O, stat, computed-number formatting (expr/ls),
+# compression round-trips, kqueue, job control, and more.
 here=$(cd "$(dirname "$0")" && pwd)
 bin=$(cd "$here/../../../.." && pwd)/bin
 APSIM=${APSIM:-$bin/vax11-apsim}
