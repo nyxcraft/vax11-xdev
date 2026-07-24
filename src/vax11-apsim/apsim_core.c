@@ -609,11 +609,9 @@ field_setbit(struct opnd *o, uint32_t pos, int v)
 		R[rn] = v ? R[rn] | m : R[rn] & ~m;
 		return;
 	}
-	{
-		uint32_t ba = o->addr + (pos >> 3);
-		unsigned char m = 1 << (pos & 7), c = rb(ba);
-		wb(ba, v ? c | m : c & ~m);
-	}
+	uint32_t ba = o->addr + (pos >> 3);
+	unsigned char m = 1 << (pos & 7), c = rb(ba);
+	wb(ba, v ? c | m : c & ~m);
 }
 
 uint32_t
@@ -1281,14 +1279,12 @@ exec(void)
 				CC_C = 0;
 				break;
 			}
-			{
-				int64_t q = dvd / dvr, r = dvd % dvr;
-				CC_V = (q < -2147483648LL || q > 2147483647LL);
-				store_opnd(&ops[2], TYPL, (uint32_t)q);
-				store_opnd(&ops[3], TYPL, (uint32_t)r);
-				setNZ((int32_t)q);
-				CC_C = 0;
-			}
+			int64_t q = dvd / dvr, r = dvd % dvr;
+			CC_V = (q < -2147483648LL || q > 2147483647LL);
+			store_opnd(&ops[2], TYPL, (uint32_t)q);
+			store_opnd(&ops[3], TYPL, (uint32_t)r);
+			setNZ((int32_t)q);
+			CC_C = 0;
 			break;
 		}
 
@@ -1778,18 +1774,16 @@ exec(void)
 			uint32_t v = size ? field_extract(&ops[2], pos, size) : 0;
 			if (op == 0xee && size && size < 32 && (v & (1u << (size - 1))))
 				v |= ~((1u << size) - 1); /* sign-extend extv */
-			{
-				static int bfdbg = -1; /* APSIM_BFDBG: log every extract -- this is how
-							* the bzip2 movc3 bug was cornered (proving the
-							* bit reader innocent byte by byte) */
-				if (bfdbg < 0)
-					bfdbg = !!getenv("APSIM_BFDBG");
-				if (bfdbg)
-					fprintf(stderr, "[extzv pc=%08x pos=%d size=%d %s%x base=%08x -> %08x]\n",
-						opc_pc, pos, size, ops[2].isreg ? "r" : "m",
-						ops[2].isreg ? (uint32_t)ops[2].reg : ops[2].addr,
-						ops[2].isreg ? R[ops[2].reg] : r32(ops[2].addr), v);
-			}
+			static int bfdbg = -1; /* APSIM_BFDBG: log every extract -- this is how
+						* the bzip2 movc3 bug was cornered (proving the
+						* bit reader innocent byte by byte) */
+			if (bfdbg < 0)
+				bfdbg = !!getenv("APSIM_BFDBG");
+			if (bfdbg)
+				fprintf(stderr, "[extzv pc=%08x pos=%d size=%d %s%x base=%08x -> %08x]\n",
+					opc_pc, pos, size, ops[2].isreg ? "r" : "m",
+					ops[2].isreg ? (uint32_t)ops[2].reg : ops[2].addr,
+					ops[2].isreg ? R[ops[2].reg] : r32(ops[2].addr), v);
 			store_opnd(&ops[3], TYPL, v);
 			setNZ((int32_t)v);
 			CC_V = 0;
@@ -1816,13 +1810,11 @@ exec(void)
 			uint32_t f = size ? field_extract(&ops[2], pos, size) : 0;
 			if (op == 0xec && size && size < 32 && (f & (1u << (size - 1))))
 				f |= ~((1u << size) - 1); /* sign-extend cmpv */
-			{
-				int32_t fv = (int32_t)f, sv = (int32_t)ops[3].val;
-				CC_N = fv < sv;
-				CC_Z = fv == sv;
-				CC_V = 0;
-				CC_C = ((uint32_t)fv < (uint32_t)sv);
-			}
+			int32_t fv = (int32_t)f, sv = (int32_t)ops[3].val;
+			CC_N = fv < sv;
+			CC_Z = fv == sv;
+			CC_V = 0;
+			CC_C = ((uint32_t)fv < (uint32_t)sv);
 			break;
 		}
 		case 0x58: { /* adawi  src.rw, dst.mw -- (interlocked) add word */
@@ -1873,14 +1865,12 @@ exec(void)
 			CC_N = packed_sign_neg(ops[1].addr, len);
 			CC_V = 0;
 			CC_C = 0;
-			{
-				int z = 1, j;
-				for (j = 0; j < len; j++)
-					if (packed_digit(ops[1].addr, len, j))
-						z = 0;
-				CC_Z = z;
-				CC_N &= !z;
-			}
+			int z = 1, j;
+			for (j = 0; j < len; j++)
+				if (packed_digit(ops[1].addr, len, j))
+					z = 0;
+			CC_Z = z;
+			CC_N &= !z;
 			break;
 		}
 		case 0x36: { /* cvtpl  len.rw, src.ab, dst.wl */
@@ -1987,13 +1977,11 @@ exec(void)
 				else
 					wb(dst + k, '0' + dig);
 			}
-			{
-				int64_t v = packed_to_i64(src, sl);
-				CC_N = v < 0;
-				CC_Z = (v == 0);
-				CC_V = 0;
-				CC_C = 0;
-			}
+			int64_t v = packed_to_i64(src, sl);
+			CC_N = v < 0;
+			CC_Z = (v == 0);
+			CC_V = 0;
+			CC_C = 0;
 			break;
 		}
 		case 0x26: { /* cvttp  srclen,src(trailing),tbl,dstlen,dst(packed) */
@@ -2559,185 +2547,183 @@ vec_dispatch(int op, struct opnd *ops)
 		return 1; /* vsync: single-threaded, in-order sim -> no-op */
 
 	/* everything else: ops[0] = 16-bit vector control word */
-	{
-		int cw = ops[0].val & 0xffff;
-		int Vc = cw & 0xf, Vb = (cw >> 4) & 0xf, Va = (cw >> 8) & 0xf;
-		int moe = (cw >> 15) & 1, mtf = (cw >> 14) & 1;
+	int cw = ops[0].val & 0xffff;
+	int Vc = cw & 0xf, Vb = (cw >> 4) & 0xf, Va = (cw >> 8) & 0xf;
+	int moe = (cw >> 15) & 1, mtf = (cw >> 14) & 1;
 #define VECON(i) (!moe || (((Vmr >> (i)) & 1) == (unsigned)mtf))
 
-		/* memory: strided load/store (base+ i*stride) and gather/scatter (base+Vb[i]) */
-		if (byte == 0x34 || byte == 0x36 || byte == 0x9c || byte == 0x9e) { /* vldl/vldq/vstl/vstq */
-			uint32_t base = ops[1].addr;
-			int32_t stride = (int32_t)ops[2].val;
-			int isq = (byte == 0x36 || byte == 0x9e), isst = (byte == 0x9c || byte == 0x9e);
-			for (i = 0; i < Vlr; i++) {
-				if (!VECON(i))
-					continue;
-				uint32_t a = base + (uint32_t)(i * stride);
-				if (isst) {
-					w32(a, (uint32_t)Vreg[Vc][i]);
-					if (isq)
-						w32(a + 4, (uint32_t)(Vreg[Vc][i] >> 32));
-				}
-				else {
-					uint64_t e = r32(a);
-					if (isq)
-						e |= ((uint64_t)r32(a + 4) << 32);
-					Vreg[Vc][i] = e;
-				}
-			}
-			return 1;
-		}
-		if (byte == 0x35 || byte == 0x37 || byte == 0x9d || byte == 0x9f) { /* vgathl/vgathq/vscatl/vscatq */
-			uint32_t base = ops[1].addr;
-			int isq = (byte == 0x37 || byte == 0x9f), issc = (byte == 0x9d || byte == 0x9f);
-			for (i = 0; i < Vlr; i++) {
-				if (!VECON(i))
-					continue;
-				uint32_t a = base + (uint32_t)Vreg[Vb][i];
-				if (issc) {
-					w32(a, (uint32_t)Vreg[Vc][i]);
-					if (isq)
-						w32(a + 4, (uint32_t)(Vreg[Vc][i] >> 32));
-				}
-				else {
-					uint64_t e = r32(a);
-					if (isq)
-						e |= ((uint64_t)r32(a + 4) << 32);
-					Vreg[Vc][i] = e;
-				}
-			}
-			return 1;
-		}
-
-		/* iota: masked-compressed index*stride vector, count -> VCR */
-		if (byte == 0xed) {
-			int32_t stride = (int32_t)ops[1].val;
-			int j = 0;
-			for (i = 0; i < Vlr; i++)
-				if ((int)((Vmr >> i) & 1) == mtf)
-					Vreg[Vc][j++] = (uint32_t)(i * stride);
-			Vcr = j;
-			return 1;
-		}
-
-		/* merge: enabled elements take Va/scalar, others take Vb */
-		if (byte == 0xee || byte == 0xef) {
-			int vs = (byte == 0xef);
-			uint64_t sc = vs ? (uint64_t)ops[1].val : 0;
-			for (i = 0; i < Vlr; i++) {
-				int en = ((int)((Vmr >> i) & 1) == mtf);
-				Vreg[Vc][i] = en ? (vs ? sc : Vreg[Va][i]) : Vreg[Vb][i];
-			}
-			return 1;
-		}
-
-		if (byte == 0xec)
-			return 1; /* vvcvt: convert-function codes are in a manual
-				   * figure (not in the text); recognized, deferred. */
-
-		int vs = byte & 1;	  /* odd opcode = vector-scalar */
-		int dt = (byte >> 1) & 3; /* 0=L,1=G,2=F,3=D */
-		int grp = byte & 0xf8;	  /* operation group: 80 add,88 sub,a0 mul,a8 div,c0 cmp */
-		uint64_t sc = vs ? ((dt == 0 || dt == 2) ? (uint64_t)ops[1].val
-							 : ((uint64_t)ops[1].val | ((uint64_t)ops[1].val2 << 32)))
-				 : 0;
-
-		/* compare: set VMR<i> from the relation (compare fn in cw<3:0>).  Codes
-		 * 1..6 = GTR/EQL/GEQ/LSS/NEQ/LEQ (apsim convention; real codes are in a
-		 * manual figure, immaterial since we encode and decode both sides). */
-		if (grp == 0xc0) {
-			int fn = cw & 0xf;
-			for (i = 0; i < Vlr; i++) {
-				if (!VECON(i))
-					continue;
-				uint64_t a = vs ? sc : Vreg[Va][i], b = Vreg[Vb][i];
-				int rel, t;
-				if (dt == 0) {
-					int32_t x = (int32_t)a, y = (int32_t)b;
-					rel = x < y ? -1 : x > y ? 1
-								 : 0;
-				}
-				else
-					rel = vfp_cmp(vec_unpack(a, dt), vec_unpack(b, dt));
-				switch (fn) {
-				case 1:
-					t = rel > 0;
-					break;
-				case 2:
-					t = rel == 0;
-					break;
-				case 3:
-					t = rel >= 0;
-					break;
-				case 4:
-					t = rel < 0;
-					break;
-				case 5:
-					t = rel != 0;
-					break;
-				case 6:
-					t = rel <= 0;
-					break;
-				default:
-					t = 0;
-				}
-				if (t)
-					Vmr |= (1ULL << i);
-				else
-					Vmr &= ~(1ULL << i);
-			}
-			return 1;
-		}
-
-		/* arithmetic + logical/shift, element-wise under mask */
+	/* memory: strided load/store (base+ i*stride) and gather/scatter (base+Vb[i]) */
+	if (byte == 0x34 || byte == 0x36 || byte == 0x9c || byte == 0x9e) { /* vldl/vldq/vstl/vstq */
+		uint32_t base = ops[1].addr;
+		int32_t stride = (int32_t)ops[2].val;
+		int isq = (byte == 0x36 || byte == 0x9e), isst = (byte == 0x9c || byte == 0x9e);
 		for (i = 0; i < Vlr; i++) {
 			if (!VECON(i))
 				continue;
-			uint64_t a = vs ? sc : Vreg[Va][i], b = Vreg[Vb][i], r;
-			if (dt == 0 && byte >= 0xc8) { /* longword logical/shift */
-				uint32_t x = (uint32_t)a, y = (uint32_t)b, z;
-				switch (byte & 0xfe) {
-				case 0xc8:
-					z = x | y;
-					break; /* bis */
-				case 0xcc:
-					z = y & ~x;
-					break; /* bic: Vb AND NOT Va */
-				case 0xe8:
-					z = x ^ y;
-					break; /* xor */
-				case 0xe0:
-					z = x >> (y & 31);
-					break; /* srl */
-				case 0xe4:
-					z = x << (y & 31);
-					break; /* sll */
-				default:
-					z = 0;
-					break;
-				}
-				r = (uint64_t)z | (b & 0xffffffff00000000ULL); /* Vb<63:32> passthrough */
+			uint32_t a = base + (uint32_t)(i * stride);
+			if (isst) {
+				w32(a, (uint32_t)Vreg[Vc][i]);
+				if (isq)
+					w32(a + 4, (uint32_t)(Vreg[Vc][i] >> 32));
 			}
-			else if (dt == 0) { /* longword integer add/sub/mul */
-				uint32_t x = (uint32_t)a, y = (uint32_t)b, z;
-				z = grp == 0x80 ? x + y : grp == 0x88 ? x - y
-								      : x * y; /* add/sub/mul */
-				r = (uint64_t)z;
+			else {
+				uint64_t e = r32(a);
+				if (isq)
+					e |= ((uint64_t)r32(a + 4) << 32);
+				Vreg[Vc][i] = e;
 			}
-			else { /* F/D/G float add/sub/mul/div */
-				Vfp fa = vec_unpack(a, dt), fb = vec_unpack(b, dt), fr;
-				int fbn = vec_fbits(dt);
-				fr = grp == 0x80 ? vfp_add(fa, fb, fbn) : grp == 0x88 ? vfp_sub(fa, fb, fbn)
-								  : grp == 0xa0	      ? vfp_mul(fa, fb, fbn)
-										      : vfp_div(fa, fb, fbn);
-				r = vec_pack(fr, dt);
-			}
-			Vreg[Vc][i] = r;
 		}
 		return 1;
-#undef VECON
 	}
+	if (byte == 0x35 || byte == 0x37 || byte == 0x9d || byte == 0x9f) { /* vgathl/vgathq/vscatl/vscatq */
+		uint32_t base = ops[1].addr;
+		int isq = (byte == 0x37 || byte == 0x9f), issc = (byte == 0x9d || byte == 0x9f);
+		for (i = 0; i < Vlr; i++) {
+			if (!VECON(i))
+				continue;
+			uint32_t a = base + (uint32_t)Vreg[Vb][i];
+			if (issc) {
+				w32(a, (uint32_t)Vreg[Vc][i]);
+				if (isq)
+					w32(a + 4, (uint32_t)(Vreg[Vc][i] >> 32));
+			}
+			else {
+				uint64_t e = r32(a);
+				if (isq)
+					e |= ((uint64_t)r32(a + 4) << 32);
+				Vreg[Vc][i] = e;
+			}
+		}
+		return 1;
+	}
+
+	/* iota: masked-compressed index*stride vector, count -> VCR */
+	if (byte == 0xed) {
+		int32_t stride = (int32_t)ops[1].val;
+		int j = 0;
+		for (i = 0; i < Vlr; i++)
+			if ((int)((Vmr >> i) & 1) == mtf)
+				Vreg[Vc][j++] = (uint32_t)(i * stride);
+		Vcr = j;
+		return 1;
+	}
+
+	/* merge: enabled elements take Va/scalar, others take Vb */
+	if (byte == 0xee || byte == 0xef) {
+		int vs = (byte == 0xef);
+		uint64_t sc = vs ? (uint64_t)ops[1].val : 0;
+		for (i = 0; i < Vlr; i++) {
+			int en = ((int)((Vmr >> i) & 1) == mtf);
+			Vreg[Vc][i] = en ? (vs ? sc : Vreg[Va][i]) : Vreg[Vb][i];
+		}
+		return 1;
+	}
+
+	if (byte == 0xec)
+		return 1; /* vvcvt: convert-function codes are in a manual
+			   * figure (not in the text); recognized, deferred. */
+
+	int vs = byte & 1;	  /* odd opcode = vector-scalar */
+	int dt = (byte >> 1) & 3; /* 0=L,1=G,2=F,3=D */
+	int grp = byte & 0xf8;	  /* operation group: 80 add,88 sub,a0 mul,a8 div,c0 cmp */
+	uint64_t sc = vs ? ((dt == 0 || dt == 2) ? (uint64_t)ops[1].val
+						 : ((uint64_t)ops[1].val | ((uint64_t)ops[1].val2 << 32)))
+			 : 0;
+
+	/* compare: set VMR<i> from the relation (compare fn in cw<3:0>).  Codes
+	 * 1..6 = GTR/EQL/GEQ/LSS/NEQ/LEQ (apsim convention; real codes are in a
+	 * manual figure, immaterial since we encode and decode both sides). */
+	if (grp == 0xc0) {
+		int fn = cw & 0xf;
+		for (i = 0; i < Vlr; i++) {
+			if (!VECON(i))
+				continue;
+			uint64_t a = vs ? sc : Vreg[Va][i], b = Vreg[Vb][i];
+			int rel, t;
+			if (dt == 0) {
+				int32_t x = (int32_t)a, y = (int32_t)b;
+				rel = x < y ? -1 : x > y ? 1
+							 : 0;
+			}
+			else
+				rel = vfp_cmp(vec_unpack(a, dt), vec_unpack(b, dt));
+			switch (fn) {
+			case 1:
+				t = rel > 0;
+				break;
+			case 2:
+				t = rel == 0;
+				break;
+			case 3:
+				t = rel >= 0;
+				break;
+			case 4:
+				t = rel < 0;
+				break;
+			case 5:
+				t = rel != 0;
+				break;
+			case 6:
+				t = rel <= 0;
+				break;
+			default:
+				t = 0;
+			}
+			if (t)
+				Vmr |= (1ULL << i);
+			else
+				Vmr &= ~(1ULL << i);
+		}
+		return 1;
+	}
+
+	/* arithmetic + logical/shift, element-wise under mask */
+	for (i = 0; i < Vlr; i++) {
+		if (!VECON(i))
+			continue;
+		uint64_t a = vs ? sc : Vreg[Va][i], b = Vreg[Vb][i], r;
+		if (dt == 0 && byte >= 0xc8) { /* longword logical/shift */
+			uint32_t x = (uint32_t)a, y = (uint32_t)b, z;
+			switch (byte & 0xfe) {
+			case 0xc8:
+				z = x | y;
+				break; /* bis */
+			case 0xcc:
+				z = y & ~x;
+				break; /* bic: Vb AND NOT Va */
+			case 0xe8:
+				z = x ^ y;
+				break; /* xor */
+			case 0xe0:
+				z = x >> (y & 31);
+				break; /* srl */
+			case 0xe4:
+				z = x << (y & 31);
+				break; /* sll */
+			default:
+				z = 0;
+				break;
+			}
+			r = (uint64_t)z | (b & 0xffffffff00000000ULL); /* Vb<63:32> passthrough */
+		}
+		else if (dt == 0) { /* longword integer add/sub/mul */
+			uint32_t x = (uint32_t)a, y = (uint32_t)b, z;
+			z = grp == 0x80 ? x + y : grp == 0x88 ? x - y
+							      : x * y; /* add/sub/mul */
+			r = (uint64_t)z;
+		}
+		else { /* F/D/G float add/sub/mul/div */
+			Vfp fa = vec_unpack(a, dt), fb = vec_unpack(b, dt), fr;
+			int fbn = vec_fbits(dt);
+			fr = grp == 0x80 ? vfp_add(fa, fb, fbn) : grp == 0x88 ? vfp_sub(fa, fb, fbn)
+							  : grp == 0xa0	      ? vfp_mul(fa, fb, fbn)
+									      : vfp_div(fa, fb, fbn);
+			r = vec_pack(fr, dt);
+		}
+		Vreg[Vc][i] = r;
+	}
+	return 1;
+#undef VECON
 }
 
 int
@@ -2893,62 +2879,60 @@ fp_dispatch(int op, struct opnd *ops, int type)
 	default:
 		return 0;
 	}
-	{
-		int isd = (op & 0x20) != 0;
-		int fb = isd ? VAXFP_FBITS_D : VAXFP_FBITS_F;
-		/* bit-exact softfloat.  ops[].val (+val2 for D) hold the raw VAX bits. */
-		switch (op) {
-		case 0x56: /* cvtfd: F -> D (exact widening) */
-			return vfp_store(&ops[1], vfp_round_to(vfp_unpack_f(ops[0].val), VAXFP_FBITS_D), 1);
-		case 0x76: /* cvtdf: D -> F (rounds) */
-			return vfp_store(&ops[1], vfp_round_to(vfp_unpack_d(ops[0].val, ops[0].val2), VAXFP_FBITS_F), 0);
-		case 0x50:
-		case 0x70: /* movf/movd */
-			return vfp_store(&ops[1], vfp_op(&ops[0], isd), isd);
-		case 0x52:
-		case 0x72: /* mnegf/mnegd */
-			return vfp_store(&ops[1], vfp_neg(vfp_op(&ops[0], isd)), isd);
-		case 0x53:
-		case 0x73: /* tstf/tstd */
-			vfp_setcc(vfp_op(&ops[0], isd));
-			return 1;
-		case 0x51:
-		case 0x71: { /* cmpf/cmpd */
-			int c = vfp_cmp(vfp_op(&ops[0], isd), vfp_op(&ops[1], isd));
-			CC_N = (c < 0);
-			CC_Z = (c == 0);
-			CC_V = 0;
-			CC_C = 0;
-			return 1;
-		}
-		/* 2-op: dst OP= src (dst=ops[1],src=ops[0]).  3-op: dst = src2 OP src1
-		 * (src1=ops[0],src2=ops[1],dst=ops[2]); non-commutative sub/div follow
-		 * the integer subl3/divl3 convention (ops[1] OP ops[0]). */
-		case 0x40:
-		case 0x60:
-			return vfp_store(&ops[1], vfp_add(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
-		case 0x41:
-		case 0x61:
-			return vfp_store(&ops[2], vfp_add(vfp_op(&ops[0], isd), vfp_op(&ops[1], isd), fb), isd);
-		case 0x42:
-		case 0x62:
-			return vfp_store(&ops[1], vfp_sub(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
-		case 0x43:
-		case 0x63:
-			return vfp_store(&ops[2], vfp_sub(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
-		case 0x44:
-		case 0x64:
-			return vfp_store(&ops[1], vfp_mul(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
-		case 0x45:
-		case 0x65:
-			return vfp_store(&ops[2], vfp_mul(vfp_op(&ops[0], isd), vfp_op(&ops[1], isd), fb), isd);
-		case 0x46:
-		case 0x66:
-			return vfp_store(&ops[1], vfp_div(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
-		case 0x47:
-		case 0x67:
-			return vfp_store(&ops[2], vfp_div(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
-		}
+	int isd = (op & 0x20) != 0;
+	int fb = isd ? VAXFP_FBITS_D : VAXFP_FBITS_F;
+	/* bit-exact softfloat.  ops[].val (+val2 for D) hold the raw VAX bits. */
+	switch (op) {
+	case 0x56: /* cvtfd: F -> D (exact widening) */
+		return vfp_store(&ops[1], vfp_round_to(vfp_unpack_f(ops[0].val), VAXFP_FBITS_D), 1);
+	case 0x76: /* cvtdf: D -> F (rounds) */
+		return vfp_store(&ops[1], vfp_round_to(vfp_unpack_d(ops[0].val, ops[0].val2), VAXFP_FBITS_F), 0);
+	case 0x50:
+	case 0x70: /* movf/movd */
+		return vfp_store(&ops[1], vfp_op(&ops[0], isd), isd);
+	case 0x52:
+	case 0x72: /* mnegf/mnegd */
+		return vfp_store(&ops[1], vfp_neg(vfp_op(&ops[0], isd)), isd);
+	case 0x53:
+	case 0x73: /* tstf/tstd */
+		vfp_setcc(vfp_op(&ops[0], isd));
+		return 1;
+	case 0x51:
+	case 0x71: { /* cmpf/cmpd */
+		int c = vfp_cmp(vfp_op(&ops[0], isd), vfp_op(&ops[1], isd));
+		CC_N = (c < 0);
+		CC_Z = (c == 0);
+		CC_V = 0;
+		CC_C = 0;
+		return 1;
+	}
+	/* 2-op: dst OP= src (dst=ops[1],src=ops[0]).  3-op: dst = src2 OP src1
+	 * (src1=ops[0],src2=ops[1],dst=ops[2]); non-commutative sub/div follow
+	 * the integer subl3/divl3 convention (ops[1] OP ops[0]). */
+	case 0x40:
+	case 0x60:
+		return vfp_store(&ops[1], vfp_add(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
+	case 0x41:
+	case 0x61:
+		return vfp_store(&ops[2], vfp_add(vfp_op(&ops[0], isd), vfp_op(&ops[1], isd), fb), isd);
+	case 0x42:
+	case 0x62:
+		return vfp_store(&ops[1], vfp_sub(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
+	case 0x43:
+	case 0x63:
+		return vfp_store(&ops[2], vfp_sub(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
+	case 0x44:
+	case 0x64:
+		return vfp_store(&ops[1], vfp_mul(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
+	case 0x45:
+	case 0x65:
+		return vfp_store(&ops[2], vfp_mul(vfp_op(&ops[0], isd), vfp_op(&ops[1], isd), fb), isd);
+	case 0x46:
+	case 0x66:
+		return vfp_store(&ops[1], vfp_div(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
+	case 0x47:
+	case 0x67:
+		return vfp_store(&ops[2], vfp_div(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
 	}
 	(void)type;
 	return 1;

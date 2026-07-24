@@ -420,14 +420,12 @@ install_signal_handlers(void)
 	for (i = 0; i < sizeof hs / sizeof hs[0]; i++)
 		sigaction(hs[i], &sa, 0);
 
-	{
-		struct sigaction wa;
+	struct sigaction wa;
 
-		memset(&wa, 0, sizeof wa); /* WAKESIG: no-op, no SA_RESTART */
-		wa.sa_handler = on_wake_signal;
-		sigemptyset(&wa.sa_mask);
-		sigaction(WAKESIG, &wa, 0);
-	}
+	memset(&wa, 0, sizeof wa); /* WAKESIG: no-op, no SA_RESTART */
+	wa.sa_handler = on_wake_signal;
+	sigemptyset(&wa.sa_mask);
+	sigaction(WAKESIG, &wa, 0);
 }
 
 /* Keep the HOST disposition of the tty job-control signals in step with a
@@ -918,11 +916,9 @@ pt_connect_tracer(void)
 		}
 
 		close(fd);
-		{
-			struct timespec t = {0, 20 * 1000 * 1000};
+		struct timespec t = {0, 20 * 1000 * 1000};
 
-			nanosleep(&t, 0);
-		}
+		nanosleep(&t, 0);
 	}
 }
 
@@ -1282,33 +1278,31 @@ pt_wait(int wpid, int *hst, int opts, int *rpid)
 		if (pt_deliverable_pending())
 			return -1; /* interrupted by a caught signal */
 
-		{
-			struct pollfd pfd[PT_TRACEES + 1];
-			int n = 0; /* block on channels + SIGCHLD;
+		struct pollfd pfd[PT_TRACEES + 1];
+		int n = 0; /* block on channels + SIGCHLD;
 
-				    * drop the GIL so a sibling LWP (e.g. gdb's event thread)
-				    * runs while this one waits.  200 ms cap re-probes. */
+			    * drop the GIL so a sibling LWP (e.g. gdb's event thread)
+			    * runs while this one waits.  200 ms cap re-probes. */
 
-			if (PtListen >= 0) {
-				pfd[n].fd = PtListen;
+		if (PtListen >= 0) {
+			pfd[n].fd = PtListen;
+			pfd[n].events = POLLIN;
+			pfd[n].revents = 0;
+			n++;
+		}
+
+		for (i = 0; i < PT_TRACEES; i++)
+
+			if (Tracee[i].fd >= 0) {
+				pfd[n].fd = Tracee[i].fd;
 				pfd[n].events = POLLIN;
 				pfd[n].revents = 0;
 				n++;
 			}
 
-			for (i = 0; i < PT_TRACEES; i++)
-
-				if (Tracee[i].fd >= 0) {
-					pfd[n].fd = Tracee[i].fd;
-					pfd[n].events = POLLIN;
-					pfd[n].revents = 0;
-					n++;
-				}
-
-			gil_block_enter();
-			poll(pfd, n, 200);
-			gil_block_leave();
-		}
+		gil_block_enter();
+		poll(pfd, n, 200);
+		gil_block_leave();
 	}
 }
 

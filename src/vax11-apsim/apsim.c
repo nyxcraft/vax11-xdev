@@ -49,65 +49,61 @@ main(int argc, char **argv)
 	install_signal_handlers();
 
 	Root = getenv("APSIM_ROOT");
-	{
-		char *dv = getenv("APSIM_DBG");
+	char *dv = getenv("APSIM_DBG");
 
-		Dbg = dv ? atoi(dv) : 0;
+	Dbg = dv ? atoi(dv) : 0;
 
-		if (dv && !Dbg)
-			Dbg = 1;
+	if (dv && !Dbg)
+		Dbg = 1;
+
+	char *w = getenv("APSIM_WATCH");
+
+	if (w)
+		g_watch = (uint32_t)strtoul(w, 0, 0);
+
+	char *u = getenv("APSIM_UID"), *g = getenv("APSIM_GID");
+
+	if (u)
+		Guid = atoi(u);
+
+	if (g)
+		Ggid = atoi(g);
+
+	char *k = getenv("APSIM_KERNEL"); /* emulated-kernel era -> ABI defaults */
+
+	if (!k || strstr(k, "auto"))
+		KernAuto = 1; /* default: auto-detect per image */
+	else if (strstr(k, "netbsd") || strstr(k, "nbsd")) {
+		Knetbsd = 1;
+		ForceNetbsd = 1;
+	} /* force NetBSD ABI for an a.out (test probes) */
+	else if (strstr(k, "svr2") || strstr(k, "sysv") || strstr(k, "system v") || strstr(k, "s5")) {
+		Ksys3 = 1;
+		Ksvr2 = 1;
+	} /* System V R2 = sys3 core + SysV IPC */
+	else if (strstr(k, "sys3") || strstr(k, "iii") || strstr(k, "s3"))
+		Ksys3 = 1; /* System III */
+	else if (strstr(k, "4.3") || strstr(k, "43"))
+		Kern = 43;
+	else if (strstr(k, "4.2") || strstr(k, "42"))
+		Kern = 42;
+	else if (strstr(k, "4.1") || strstr(k, "41"))
+		Kern = 41;
+	else if (strchr(k, '3'))
+		Kern = 30; /* 3bsd */
+	else if (strstr(k, "v7") || strstr(k, "V7"))
+		Kern = 7;
+
+	char *df = getenv("APSIM_DIRFMT"); /* explicit directory format overrides the era */
+
+	if (df) {
+		DirfmtExplicit = 1;
+		Dir42 = (strstr(df, "4.2") || strstr(df, "4.3") || strchr(df, 'n'));
 	}
-	{
-		char *w = getenv("APSIM_WATCH");
+	else
+		Dir42 = (Kern >= 42);
 
-		if (w)
-			g_watch = (uint32_t)strtoul(w, 0, 0);
-	}
-	{
-		char *u = getenv("APSIM_UID"), *g = getenv("APSIM_GID");
-
-		if (u)
-			Guid = atoi(u);
-
-		if (g)
-			Ggid = atoi(g);
-	}
-	{
-		char *k = getenv("APSIM_KERNEL"); /* emulated-kernel era -> ABI defaults */
-
-		if (!k || strstr(k, "auto"))
-			KernAuto = 1; /* default: auto-detect per image */
-		else if (strstr(k, "netbsd") || strstr(k, "nbsd")) {
-			Knetbsd = 1;
-			ForceNetbsd = 1;
-		} /* force NetBSD ABI for an a.out (test probes) */
-		else if (strstr(k, "svr2") || strstr(k, "sysv") || strstr(k, "system v") || strstr(k, "s5")) {
-			Ksys3 = 1;
-			Ksvr2 = 1;
-		} /* System V R2 = sys3 core + SysV IPC */
-		else if (strstr(k, "sys3") || strstr(k, "iii") || strstr(k, "s3"))
-			Ksys3 = 1; /* System III */
-		else if (strstr(k, "4.3") || strstr(k, "43"))
-			Kern = 43;
-		else if (strstr(k, "4.2") || strstr(k, "42"))
-			Kern = 42;
-		else if (strstr(k, "4.1") || strstr(k, "41"))
-			Kern = 41;
-		else if (strchr(k, '3'))
-			Kern = 30; /* 3bsd */
-		else if (strstr(k, "v7") || strstr(k, "V7"))
-			Kern = 7;
-	}
-	{
-		char *df = getenv("APSIM_DIRFMT"); /* explicit directory format overrides the era */
-
-		if (df) {
-			DirfmtExplicit = 1;
-			Dir42 = (strstr(df, "4.2") || strstr(df, "4.3") || strchr(df, 'n'));
-		}
-		else
-			Dir42 = (Kern >= 42);
-	} /* era default; "auto" refines it at load */
+/* era default; "auto" refines it at load */
 	Gnet = getenv("APSIM_NET") != 0;       /* opt-in: enable BSD sockets */
 	Gptrace = getenv("APSIM_PTRACE") != 0; /* opt-in: enable ptrace debug channel */
 	LwpDbg = getenv("APSIM_LWPDBG") != 0;  /* opt-in: trace LWP/fork lifecycle */

@@ -18,19 +18,17 @@ text_uses_42_syscall(const unsigned char *b, uint32_t n)
 		if (b[i] != 0xbc)
 			continue; /* chmk */
 
-		{
-			int c = b[i + 1], num;
+		int c = b[i + 1], num;
 
-			if (c < 0x40)
-				num = c; /* short literal */
-			else if (c == 0x8f && i + 3 < n)
-				num = b[i + 2] | (b[i + 3] << 8); /* word immediate */
-			else
-				continue;
+		if (c < 0x40)
+			num = c; /* short literal */
+		else if (c == 0x8f && i + 3 < n)
+			num = b[i + 2] | (b[i + 3] << 8); /* word immediate */
+		else
+			continue;
 
-			if (num >= 64 || num == 38 || num == 40)
-				return 1; /* 4.2-only */
-		}
+		if (num >= 64 || num == 38 || num == 40)
+			return 1; /* 4.2-only */
 	}
 
 	return 0;
@@ -232,11 +230,9 @@ load_image(const char *path)
 	/* publish the guest program name as this host process's comm: it is
 	 * where KERN_PROC2 (guest ps) reads p_comm back from, and it survives
 	 * in-process guest exec, which the host argv does not reflect */
-	{
-		const char *b = strrchr(path, '/');
+	const char *b = strrchr(path, '/');
 
-		prctl(PR_SET_NAME, b ? b + 1 : path);
-	}
+	prctl(PR_SET_NAME, b ? b + 1 : path);
 
 	if (m[0] == 0x7f && m[1] == 'E' && m[2] == 'L' && m[3] == 'F')
 		return load_elf(path);
@@ -282,20 +278,19 @@ load_aout(const char *path)
 	fseek(f, 0, SEEK_END);
 	flen = ftell(f);
 	fseek(f, toff, SEEK_SET);
-	{
-		uint64_t need = (uint64_t)text + data; /* checked: no 32-bit wrap, must fit the file */
+	uint64_t need = (uint64_t)text + data; /* checked: no 32-bit wrap, must fit the file */
 
-		if (flen < 0 || (uint64_t)toff + need > (uint64_t)flen)
-			die("%s: header text/data (0x%x/0x%x) exceed the %ld-byte file", path, text, data, flen);
+	if (flen < 0 || (uint64_t)toff + need > (uint64_t)flen)
+		die("%s: header text/data (0x%x/0x%x) exceed the %ld-byte file", path, text, data, flen);
 
-		buf = malloc(need ? need : 1);
+	buf = malloc(need ? need : 1);
 
-		if (!buf)
-			die("%s: out of memory loading image", path);
+	if (!buf)
+		die("%s: out of memory loading image", path);
 
-		if (fread(buf, 1, need, f) != need)
-			die("%s: short read", path);
-	}
+	if (fread(buf, 1, need, f) != need)
+		die("%s: short read", path);
+
 	fclose(f);
 
 	if (KernAuto) { /* re-detect the era for each loaded image */
@@ -315,17 +310,15 @@ load_aout(const char *path)
 	for (i = 0; i < text; i++)
 		wb(va + i, buf[i]);
 
-	{
-		uint32_t datava = (magic == OMAGIC) ? text : ((text + PGSZ - 1) & ~(PGSZ - 1));
+	uint32_t datava = (magic == OMAGIC) ? text : ((text + PGSZ - 1) & ~(PGSZ - 1));
 
-		/* 4.1 rounds to NBPG=512, not host PGSZ; data VA = round(text,512) */
-		datava = (magic == OMAGIC) ? text : ((text + 511) & ~511u);
+	/* 4.1 rounds to NBPG=512, not host PGSZ; data VA = round(text,512) */
+	datava = (magic == OMAGIC) ? text : ((text + 511) & ~511u);
 
-		for (i = 0; i < data; i++)
-			wb(datava + i, buf[text + i]);
+	for (i = 0; i < data; i++)
+		wb(datava + i, buf[text + i]);
 
-		Brk = datava + data + bss;
-	}
+	Brk = datava + data + bss;
 	free(buf);
 	(void)flen;
 	return entry;
@@ -354,29 +347,27 @@ setup_stack(int argc, char **argv, char **envp)
 	sp = ap;
 	w32(ap, na - ne);
 	ap += 4; /* argc */
-	{
-		uint32_t strp = ucp;
+	uint32_t strp = ucp;
 
-		for (i = 0; i < argc; i++) {
-			w32(ap, strp);
-			ap += 4;
-			guest_write(strp, argv[i], strlen(argv[i]) + 1);
-			strp += strlen(argv[i]) + 1;
-		}
-
-		w32(ap, 0);
-		ap += 4; /* argv null */
-
-		for (i = 0; envp && envp[i]; i++) {
-			w32(ap, strp);
-			ap += 4;
-			guest_write(strp, envp[i], strlen(envp[i]) + 1);
-			strp += strlen(envp[i]) + 1;
-		}
-
-		w32(ap, 0);
-		ap += 4; /* envp null */
+	for (i = 0; i < argc; i++) {
+		w32(ap, strp);
+		ap += 4;
+		guest_write(strp, argv[i], strlen(argv[i]) + 1);
+		strp += strlen(argv[i]) + 1;
 	}
+
+	w32(ap, 0);
+	ap += 4; /* argv null */
+
+	for (i = 0; envp && envp[i]; i++) {
+		w32(ap, strp);
+		ap += 4;
+		guest_write(strp, envp[i], strlen(envp[i]) + 1);
+		strp += strlen(envp[i]) + 1;
+	}
+
+	w32(ap, 0);
+	ap += 4; /* envp null */
 	return sp;
 }
 

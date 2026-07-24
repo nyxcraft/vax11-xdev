@@ -1016,26 +1016,25 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 		return errno;
 	}
 
-	{
-		unsigned char m[4];
-		uint32_t mag;
-		int is_elf;
+	unsigned char m[4];
+	uint32_t mag;
+	int is_elf;
 
-		if (fread(m, 1, 4, tf) != 4) {
-			fclose(tf);
-			free(path);
-			return ENOEXEC;
-		}
-
-		mag = m[0] | m[1] << 8 | m[2] << 16 | (uint32_t)m[3] << 24;
+	if (fread(m, 1, 4, tf) != 4) {
 		fclose(tf);
-		is_elf = (m[0] == 0x7f && m[1] == 'E' && m[2] == 'L' && m[3] == 'F');
-
-		if (!is_elf && mag != 0407 && mag != 0410 && mag != 0413) {
-			free(path);
-			return ENOEXEC;
-		}
+		free(path);
+		return ENOEXEC;
 	}
+
+	mag = m[0] | m[1] << 8 | m[2] << 16 | (uint32_t)m[3] << 24;
+	fclose(tf);
+	is_elf = (m[0] == 0x7f && m[1] == 'E' && m[2] == 'L' && m[3] == 'F');
+
+	if (!is_elf && mag != 0407 && mag != 0410 && mag != 0413) {
+		free(path);
+		return ENOEXEC;
+	}
+
 	/* copy argv strings to host memory (still reading the old image) */
 	for (p = argvva; argc < 255; p += 4) {
 		uint32_t s = r32(p);
@@ -1353,38 +1352,37 @@ hostproc_scan(struct hostproc *hp, int max)
 		if (!(f = fopen(p, "r")))
 			continue;
 
-		{
-			char line[512];
+		char line[512];
 
-			if (!fgets(line, sizeof line, f)) {
-				fclose(f);
-				continue;
-			}
-
+		if (!fgets(line, sizeof line, f)) {
 			fclose(f);
-			cp = strrchr(line, ')');
-
-			if (!cp)
-				continue;
-
-			h->pid = atoi(line);
-			q = strchr(line, '(');
-			h->comm[0] = 0;
-
-			if (q && cp > q) {
-				int cl = (int)(cp - q - 1);
-
-				if (cl > 31)
-					cl = 31;
-
-				memcpy(h->comm, q + 1, cl);
-				h->comm[cl] = 0;
-			}
-
-			if (sscanf(cp + 2, "%c %d %d %d %d %*d %*u %*u %*u %*u %*u %llu %llu %*d %*d %*d %*d %*d %*d %llu",
-				   &h->st, &h->ppid, &h->pgrp, &h->sess, &h->tty, &h->utime, &h->stime, &h->starttime) != 8)
-				continue;
+			continue;
 		}
+
+		fclose(f);
+		cp = strrchr(line, ')');
+
+		if (!cp)
+			continue;
+
+		h->pid = atoi(line);
+		q = strchr(line, '(');
+		h->comm[0] = 0;
+
+		if (q && cp > q) {
+			int cl = (int)(cp - q - 1);
+
+			if (cl > 31)
+				cl = 31;
+
+			memcpy(h->comm, q + 1, cl);
+			h->comm[cl] = 0;
+		}
+
+		if (sscanf(cp + 2, "%c %d %d %d %d %*d %*u %*u %*u %*u %*u %llu %llu %*d %*d %*d %*d %*d %*d %llu",
+			   &h->st, &h->ppid, &h->pgrp, &h->sess, &h->tty, &h->utime, &h->stime, &h->starttime) != 8)
+			continue;
+
 		n++;
 	}
 

@@ -194,12 +194,11 @@ do_syscall(uint32_t code, uint32_t argbase)
 	}
 	case 6: /* close */
 		dir_close((int)sysarg(argbase, 0));
-		{
-			struct kq *q = kq_find((int)sysarg(argbase, 0));
+		struct kq *q = kq_find((int)sysarg(argbase, 0));
 
-			if (q)
-				q->fd = 0;
-		}
+		if (q)
+			q->fd = 0;
+
 		rv = close(sysarg(argbase, 0));
 
 		if (rv < 0)
@@ -380,18 +379,16 @@ do_syscall(uint32_t code, uint32_t argbase)
 		unsigned char b[8];
 		uint32_t sec, usec;
 
-		{
-			char *ep = getenv("APSIM_EPOCH");
+		char *ep = getenv("APSIM_EPOCH");
 
-			if (ep) {
-				sec = (uint32_t)strtoul(ep, 0, 0);
-				usec = 0;
-			} /* base 0: accept hex/octal/decimal */
-			else {
-				gettimeofday(&htv, 0);
-				sec = (uint32_t)htv.tv_sec;
-				usec = (uint32_t)htv.tv_usec;
-			}
+		if (ep) {
+			sec = (uint32_t)strtoul(ep, 0, 0);
+			usec = 0;
+		} /* base 0: accept hex/octal/decimal */
+		else {
+			gettimeofday(&htv, 0);
+			sec = (uint32_t)htv.tv_sec;
+			usec = (uint32_t)htv.tv_usec;
 		}
 
 		if (tvp) {
@@ -1591,14 +1588,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
-			{
-				int r = semctl(sid, num, hc, su); /* GETVAL/GETPID/GETNCNT/GETZCNT */
+			int r = semctl(sid, num, hc, su); /* GETVAL/GETPID/GETNCNT/GETZCNT */
 
-				if (r < 0)
-					e = errno;
-				else
-					rv = r;
-			}
+			if (r < 0)
+				e = errno;
+			else
+				rv = r;
+
 			break;
 		}
 
@@ -1631,12 +1627,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
-		{
-			uint32_t p = sysarg(argbase, 3);
+		uint32_t p = sysarg(argbase, 3);
 
-			w32(p, sv[0]);
-			w32(p + 4, sv[1]);
-		}
+		w32(p, sv[0]);
+		w32(p + 4, sv[1]);
 		rv = 0;
 		break;
 	}
@@ -3100,19 +3094,17 @@ do_syscall(uint32_t code, uint32_t argbase)
 			if (deadline >= 0 && now_ms() >= deadline)
 				break;
 
-			{
-				struct timespec del = {0, 100000000};
+			struct timespec del = {0, 100000000};
 
-				int rc, se; /* 100ms tick */
-				gil_block_enter();
-				rc = nanosleep(&del, 0);
-				se = errno;
-				gil_block_leave();
+			int rc, se; /* 100ms tick */
+			gil_block_enter();
+			rc = nanosleep(&del, 0);
+			se = errno;
+			gil_block_leave();
 
-				if (rc < 0 && se == EINTR) {
-					e = EINTR;
-					break;
-				}
+			if (rc < 0 && se == EINTR) {
+				e = EINTR;
+				break;
 			}
 
 			if (SigRaised) {
@@ -3208,14 +3200,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 		Cur->state = LWP_PARK;
 		Cur->waitlid = -1;
 		Cur->deadline = (ms >= 0) ? lwp_now_ms() + ms : -1;
-		{
-			int w = lwp_park_wait();
+		int w = lwp_park_wait();
 
-			if (w)
-				e = w;
-			else
-				rv = 0;
-		} /* blocks this thread; EINTR
+		if (w)
+			e = w;
+		else
+			rv = 0;
+
+/* blocks this thread; EINTR
 		   * flows through the ERESTART filter (re-park or deliver) */
 		break;
 	}
@@ -3313,14 +3305,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 		Cur->deadline = -1; /* block until one exits */
 		Cur->waitlid = wlid;
 		Cur->waitdep = dep;
-		{
-			int w = lwp_park_wait();
+		int w = lwp_park_wait();
 
-			if (w)
-				e = w;
-			else
-				rv = 0;
-		} /* wake writes *departed */
+		if (w)
+			e = w;
+		else
+			rv = 0;
+
+/* wake writes *departed */
 		break;
 	}
 	case 318: { /* _lwp_kill(lwp, sig) -- deliver sig to a specific LWP */
@@ -3371,12 +3363,11 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
-		{
-			uint32_t nb = sysarg(argbase, 1), nl = sysarg(argbase, 2);
+		uint32_t nb = sysarg(argbase, 1), nl = sysarg(argbase, 2);
 
-			if (nb && nl)
-				wb(nb, 0);
-		}
+		if (nb && nl)
+			wb(nb, 0);
+
 		rv = 0;
 		break;
 	case 325: { /* _lwp_ctl(features, &addr) -- per-LWP fast-info area.
@@ -3513,14 +3504,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		req.tv_sec = (int32_t)r32(rq + 0);
 		req.tv_nsec = (int32_t)r32(rq + 8);
-		{
-			int rc;
+		int rc;
 
-			gil_block_enter();
-			rc = nanosleep(&req, &rem);
-			e = rc < 0 ? errno : 0;
-			gil_block_leave();
-		}
+		gil_block_enter();
+		rc = nanosleep(&req, &rem);
+		e = rc < 0 ? errno : 0;
+		gil_block_leave();
 
 		if (e) { /* EINTR: report remaining */
 			if (rm) {
@@ -4497,18 +4486,17 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
-		{
-			struct stat lst;
-			char *p = hostpath_nf(sysarg(argbase, 0));
+		struct stat lst;
+		char *p = hostpath_nf(sysarg(argbase, 0));
 
-			if (lstat(p, &lst) == 0 && S_ISLNK(lst.st_mode)) {
-				rv = 0;
-				break;
-			} /* modes on symlinks: no-op */
+		if (lstat(p, &lst) == 0 && S_ISLNK(lst.st_mode)) {
+			rv = 0;
+			break;
+		} /* modes on symlinks: no-op */
 
-			if (chmod(p, sysarg(argbase, 1) & 07777) < 0)
-				e = errno;
-		}
+		if (chmod(p, sysarg(argbase, 1) & 07777) < 0)
+			e = errno;
+
 		break;
 	case 275: /* lchown(path, uid, gid) */
 		if (!Knetbsd) {
