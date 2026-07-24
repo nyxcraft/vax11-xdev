@@ -43,6 +43,100 @@ fl_h2g(int hf)
 	return gf;
 }
 
+/* ---- syscall coordinator ------------------------------------------------- *
+ * do_syscall() below is one large switch, one case per syscall number.  A case
+ * decodes its arguments and sets the locals rv/rv2 (the values returned in
+ * R0/R1) and e (an errno, 0 on success), then breaks; the small coordinator
+ * here owns what is common to every syscall -- the entry/exit trace and, most
+ * importantly, the ERESTART decision.  Context-replacing calls (exit, a
+ * successful execve, sigreturn, setcontext, ...) install their own registers
+ * and return from do_syscall directly, bypassing this path.
+ */
+
+/*
+ * Syscalls that a caught signal NEVER transparently restarts: any deliverable
+ * signal makes them return EINTR (the historical BSD behaviour Linux still
+ * documents in signal(7)).  Kept in one named place rather than as a bare
+ * number list buried in the restart code.
+ */
+static int
+syscall_never_restarts(uint32_t code)
+{
+	return code == 93 || code == 417	/* select / __select50	 */
+	    || code == 209			/* poll			 */
+	    || code == 29			/* pause		 */
+	    || code == 111 || code == 294	/* sigpause / __sigsuspend14 */
+	    || code == 435 || code == 501;	/* __kevent50 / __kevent100 */
+}
+
+/*
+ * A blocking call came back EINTR.  The guest may only see that error if a
+ * handler installed with interrupt semantics is about to run (or the call is a
+ * never-restart one).  Otherwise -- a handler with SA_RESTART (the 4.2 sigvec
+ * default), a job-control stop, an ignored signal, or a host signal with no
+ * guest mapping at all -- the interruption must be invisible, so the call is
+ * re-issued.  Returns 1 to restart (the caller backs R[PC] up to the chmk),
+ * 0 to deliver EINTR.  The registers a re-issue depends on (r0/r1 for wait3,
+ * the CC bits selecting it) are saved/restored around any handler, so they are
+ * untouched here.  For a job-control stop or an ignored signal, pause/sigsuspend
+ * simply re-enter the wait -- exactly POSIX's "stops do not wake it".
+ */
+static int
+syscall_should_restart(uint32_t code)
+{
+	int s, handler = 0, interrupts = 0;
+	int never = syscall_never_restarts(code);
+
+	for (s = 1; s < 32; s++) {
+		if ((!Pending[s] && !Cur->tpending[s]) || (Gsigmask & sigbit(s)))
+			continue;
+
+		if (Gsig[s] > 1) {
+			handler = 1;
+
+			if (!(Gsig_flags[s] & 2))
+				interrupts = 1;
+		}
+	}
+
+	return !handler || !(never || interrupts);
+}
+
+/* Trace one syscall entry: "[Ln sys N]". */
+static void
+syscall_trace_enter(uint32_t code)
+{
+	if (TraceSys)
+		fprintf(stderr, "[L%d sys %u]", Cur ? Cur->lid : 0, code);
+}
+
+/*
+ * Commit an ordinary syscall result.  Restart if a blocking EINTR must stay
+ * invisible; otherwise write R0/R1 and the error carry via syscall_ret() and
+ * trace the outcome.
+ */
+static void
+syscall_finish(uint32_t code, long rv, long rv2, int e)
+{
+	if (e == EINTR && syscall_should_restart(code)) {
+		R[PC] = ChmkPC;
+
+		if (TraceSys)
+			fprintf(stderr, " -> restart\n");
+
+		return;
+	}
+
+	syscall_ret((uint32_t)rv, (uint32_t)rv2, e);
+
+	if (TraceSys) {
+		if (e)
+			fprintf(stderr, " -> err %d\n", e);
+		else
+			fprintf(stderr, " -> %ld\n", rv);
+	}
+}
+
 void
 do_syscall(uint32_t code, uint32_t argbase)
 {
@@ -55,8 +149,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 		argbase += 4;
 	} /* indirect */
 
-	if (TraceSys)
-		fprintf(stderr, "[L%d sys %u]", Cur ? Cur->lid : 0, code);
+	syscall_trace_enter(code);
 
 	switch (code) {
 
@@ -5032,52 +5125,5 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break; /* real kernel fails unused/unknown numbers */
 	}
 
-	/* ERESTART: a blocking call came back EINTR, but the guest may only see
-	 * that error if a handler installed with interrupt semantics is about to
-	 * run.  Otherwise -- handler with SA_RESTART (the 4.2 sigvec default), a
-	 * job-control stop, an ignored signal, or a host signal with no guest
-	 * mapping at all -- the interruption must be invisible: back the PC up to
-	 * the chmk so the call re-issues once the boundary action is done.  The
-	 * registers a re-issue depends on (r0/r1 for wait3, the CC bits selecting
-	 * it) are untouched here and are saved/restored around any handler.
-	 * select/poll/pause/sigsuspend are never restarted (any handler => EINTR),
-	 * per the historical BSD behaviour Linux still documents in signal(7);
-	 * for stop/ignore they restart too, which for pause/sigsuspend just
-	 * re-enters the wait -- exactly POSIX's "stops do not wake it".
-	 */
-
-	if (e == EINTR) {
-		int s, handler = 0, interrupts = 0;
-		int never = (code == 93 || code == 417 || code == 209 || code == 29 || code == 111 || code == 294 || code == 435 || code == 501);
-
-		for (s = 1; s < 32; s++) {
-			if ((!Pending[s] && !Cur->tpending[s]) || (Gsigmask & sigbit(s)))
-				continue;
-
-			if (Gsig[s] > 1) {
-				handler = 1;
-
-				if (!(Gsig_flags[s] & 2))
-					interrupts = 1;
-			}
-		}
-
-		if (!handler || !(never || interrupts)) {
-			R[PC] = ChmkPC;
-
-			if (TraceSys)
-				fprintf(stderr, " -> restart\n");
-
-			return;
-		}
-	}
-
-	syscall_ret((uint32_t)rv, (uint32_t)rv2, e);
-
-	if (TraceSys) {
-		if (e)
-			fprintf(stderr, " -> err %d\n", e);
-		else
-			fprintf(stderr, " -> %ld\n", rv);
-	}
+	syscall_finish(code, rv, rv2, e);
 }
