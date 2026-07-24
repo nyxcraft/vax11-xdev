@@ -386,19 +386,16 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 		o->val2 = 0;
 
 		if (type == TYPF || type == TYPD) {
-			/* 6-bit float short literal -> F/D bit pattern */
+			/* 6-bit float short literal -> F/D bit pattern: the
+			 * literal is exp<5:3>:frac<2:0>, denoting the positive
+			 * value (1 + frac/8) * 2^(exp - 1).  F and D both put the
+			 * sign/exponent/high-fraction in the first longword (val)
+			 * and leave the rest of the fraction (val2) zero, so the
+			 * same pattern serves both types.
+			 */
 			int frac = spec & 7, exp = (spec >> 3) & 7;
 			uint32_t f = ((uint32_t)(exp + 128) << 7) | ((uint32_t)frac << 4);
 
-			if (type == TYPF) {
-				o->val = f;
-			}
-			else {
-				o->val = (f << 16);
-				o->val2 = 0;
-			} /* D low word carries the F-ish bits swapped */
-
-			/* NB: exact D short-literal layout handled where used */
 			o->val = f;
 			o->val2 = 0;
 		}
