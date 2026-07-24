@@ -1508,7 +1508,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 					break;
 				}
 
-				hb = malloc(sizeof(long) + sz);
+				hb = gbuf(sizeof(long) + (size_t)sz);
+
+				if (!hb) {
+					e = EINVAL; /* guest msg size too large */
+					break;
+				}
+
 				*(long *)hb = (int32_t)r32(mp); /* mtype (guest 4-byte long) */
 
 				if (sz)
@@ -1539,7 +1545,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 					break;
 				}
 
-				hb = malloc(sizeof(long) + sz);
+				hb = gbuf(sizeof(long) + (size_t)sz);
+
+				if (!hb) {
+					e = EINVAL; /* guest msg size too large */
+					break;
+				}
+
 				gil_block_enter();
 				n = msgrcv(qid, hb, sz, typ, fl);
 
@@ -1647,7 +1659,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 					break;
 				}
 
-				hb = malloc(n * sizeof *hb); /* guest sembuf = 6 bytes each */
+				hb = gbuf_n(n, sizeof *hb); /* guest sembuf = 6 bytes each */
+
+				if (!hb) {
+					e = EINVAL; /* guest op count too large */
+					break;
+				}
 
 				for (i = 0; i < n; i++) {
 					hb[i].sem_num = r16(sp + i * 6 + 0);
@@ -1747,7 +1764,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 					}
 
 					ns = (int)sd.sem_nsems;
-					arr = malloc((ns ? ns : 1) * sizeof(short));
+					arr = gbuf_n(ns ? ns : 1, sizeof(short));
+
+					if (!arr) {
+						e = ENOMEM;
+						break;
+					}
 
 					if (cmd == 9) {
 						for (k = 0; k < ns; k++)
@@ -2716,32 +2738,52 @@ do_syscall(uint32_t code, uint32_t argbase)
 					guest_write(rv + o, zpg, n);
 				}
 			}
-			else if (fd >= 0) { /* file-backed: read it in */
+			else if (fd >= 0) { /* file-backed: copy it in, one bounded chunk
+						* at a time.  The temp buffer is capped at GIOMAX
+						* rather than malloc'd at the full mapping size, so a
+						* huge len can't demand a multi-gigabyte host alloc
+						* (which would also NULL-deref pread on failure).
+						*/
 				off_t pos;
 				unsigned char *tmp;
 				long got;
 				static char zpg[4096];
-				uint32_t o, n;
+				uint32_t o, n, filled = 0;
+				size_t chunk = len > GIOMAX ? GIOMAX : (len ? len : 1);
 
 				pos = (off_t)sysarg(argbase, 6) | ((off_t)sysarg(argbase, 7) << 32);
-				tmp = malloc(len);
-				got = pread(fd, tmp, len, pos);
+				tmp = gbuf(chunk);
 
-				if (got < 0) {
-					e = errno;
-					free(tmp);
+				if (!tmp) {
+					e = ENOMEM;
 					break;
 				}
 
-				if (got > 0)
-					guest_write(rv, (char *)tmp, got);
+				for (o = 0; o < len; o += (uint32_t)got) {
+					n = len - o > chunk ? (uint32_t)chunk : len - o;
+					got = pread(fd, tmp, n, pos + o);
 
-				for (o = got; o < len; o += n) {
-					n = len - o > 4096 ? 4096 : len - o;
-					guest_write(rv + o, zpg, n);
+					if (got < 0) {
+						e = errno;
+						break;
+					}
+
+					if (got == 0) /* EOF: the rest is the zero-fill tail */
+						break;
+
+					guest_write(rv + o, (char *)tmp, got);
+					filled = o + (uint32_t)got;
 				}
 
 				free(tmp);
+
+				if (e)
+					break;
+
+				for (o = filled; o < len; o += n) {
+					n = len - o > 4096 ? 4096 : len - o;
+					guest_write(rv + o, zpg, n);
+				}
 			}
 			else
 				e = EINVAL;
@@ -4637,7 +4679,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
-			pf = malloc(nf * sizeof *pf);
+			pf = gbuf_n(nf, sizeof *pf);
+
+			if (!pf) {
+				e = ENOMEM;
+				break;
+			}
 
 			for (i = 0; i < nf; i++) {
 				pf[i].fd = (int32_t)r32(gp + i * 8);
@@ -4915,7 +4962,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
-			t = malloc(n);
+			t = gbuf(n);
+
+			if (!t) {
+				e = ENOMEM;
+				break;
+			}
+
 			got = pread((int)sysarg(argbase, 0), t, n, off);
 
 			if (got < 0)
@@ -4947,7 +5000,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
-			t = malloc(n);
+			t = gbuf(n);
+
+			if (!t) {
+				e = ENOMEM;
+				break;
+			}
+
 			guest_read(gb, t, n);
 			got = pwrite((int)sysarg(argbase, 0), t, n, off);
 

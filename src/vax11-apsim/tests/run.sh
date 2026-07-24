@@ -45,6 +45,17 @@ else
 	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
 fi
 
+# Guest-driven allocation cap: an oversized SysV semop nsops (~1.6 GiB of
+# sembuf) must be rejected with a prompt EINVAL by the gbuf_n guard, BEFORE the
+# bare malloc + 268M-iteration guest-read fill loop the unfixed path took.
+"$AS" -o "$here/allocbig.out" "$here/allocbig.s"
+printf '%-8s ' allocbig
+if out=$(APSIM_KERNEL=svr2 timeout 15 "$APSIM" "$here/allocbig.out" 2>&1) && [ "$out" = "ok" ]; then
+	echo "ok    oversized guest semop nsops -> EINVAL, not a giant malloc/crash"
+else
+	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
+fi
+
 # ptrace (opt-in APSIM_PTRACE): one binary debugs itself via the cooperative
 # debug channel -- PT_TRACE_ME, trace-stop, GETREGS/READ/WRITE/SETREGS across
 # processes, two single steps (pc advances one byte), continue, and the

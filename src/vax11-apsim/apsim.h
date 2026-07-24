@@ -441,6 +441,8 @@ _Noreturn void die(const char *fmt, ...);
 void *xmalloc(size_t n);
 void *xcalloc(size_t nmemb, size_t size);
 void *xrealloc(void *old, size_t n);
+void *gbuf(size_t n);
+void *gbuf_n(size_t count, size_t size);
 void opcov_dump(void);
 extern unsigned char OpcovHit[0x300];
 extern const char *OpcovPath;

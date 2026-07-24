@@ -54,11 +54,21 @@ The memory-safety work in apsim defends the **emulator** against a *malformed
 or hostile guest image crashing or corrupting apsim itself* — it does **not**
 sandbox the guest from the host. That distinction is the whole point:
 
-- **`GIOMAX` (16 MiB) cap** on every guest-driven buffer allocation
-  (`iov_gather`, `read`/`write`/`readv`/`writev`/`send*`/`recv*`, …): an
-  untrusted guest length cannot make apsim attempt an unbounded allocation, and
-  the accumulation is done in checked `size_t` arithmetic so it cannot overflow
-  into a small allocation followed by a large copy.
+- **`GIOMAX` (16 MiB) cap on each guest-driven buffer allocation**, funnelled
+  through two checked allocators — `gbuf(n)` (refuses `n > GIOMAX`) and
+  `gbuf_n(count, size)` (checked multiply, refuses the product over `GIOMAX`),
+  both returning `NULL` rather than aborting. A guest-supplied length that is
+  too large, or a count×size that would overflow, yields `EINVAL`/`ENOMEM` to
+  the guest instead of a multi-gigabyte `malloc` or a fatal allocator. The
+  covered call sites are the syscall staging buffers whose size a guest
+  controls: the scatter/gather path (`iov_gather`,
+  `read`/`write`/`readv`/`writev`/`send*`/`recv*`), the System V IPC message
+  and semaphore paths (`msgsnd`/`msgrcv`/`semop`/`semctl SETALL`), `poll`,
+  `pread`/`pwrite`, the file-backed `mmap` copy-in (chunked so a large mapping
+  never demands a mapping-sized host buffer), and the ptrace bulk-I/O channel.
+  This was a gap an audit found — several of those paths previously reached a
+  bare `malloc` — and closing it is what makes the claim true rather than
+  aspirational.
 - **Loader size validation** — the `a.out` and ELF loaders validate header
   sizes and segment extents against the actual file length before trusting them
   ([07](07-process-loading.md)), so a truncated or lying header cannot drive an
@@ -73,6 +83,17 @@ sandbox the guest from the host. That distinction is the whole point:
   cleanly rather than dereferencing NULL or leaking on a failed `realloc`.
 - **Bounds on guest-supplied counts** — vector lengths, iov counts, and similar
   guest-controlled counts are clamped before use.
+
+What the caps **do not** provide is an *aggregate* memory bound. `gbuf` limits
+any single guest-driven allocation, but a guest can still drive apsim's total
+resident memory arbitrarily high through legitimate-looking requests — a large
+anonymous `mmap` is populated eagerly, so the guest page table grows to cover
+the whole mapping, and nothing caps the sum of live mappings, open FDs, or LWP
+stacks. That is a denial-of-service surface, not a memory-safety one: apsim (or
+the host) may be pushed to OOM, but it will not corrupt memory or execute guest
+data. Bounding aggregate resident memory belongs to the outer sandbox — run
+apsim under a cgroup memory limit or `setrlimit(RLIMIT_AS)` if a hostile guest's
+memory use must be contained.
 
 None of this constrains what a *well-formed* guest program can ask the host to
 do. It only ensures a broken or malicious guest image degrades to a clean

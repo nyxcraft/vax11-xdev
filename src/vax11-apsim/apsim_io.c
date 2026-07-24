@@ -307,6 +307,35 @@ sysarg(uint32_t argbase, int i)
 	return r32(argbase + 4 * i);
 }
 
+/* Allocate an n-byte buffer for a guest-driven syscall.  Returns NULL if the
+ * guest-controlled size exceeds GIOMAX or the host allocation fails, so a
+ * hostile or nonsensical guest length becomes a guest EINVAL/ENOMEM instead of
+ * a multi-gigabyte allocation or a NULL dereference.  n==0 still yields a valid
+ * 1-byte buffer.  Unlike xmalloc() -- which backs emulator-internal state and
+ * die()s -- these NEVER abort: guest input must not be able to crash apsim.
+ */
+void *
+gbuf(size_t n)
+{
+	if (n > GIOMAX)
+		return NULL;
+
+	return malloc(n ? n : 1);
+}
+
+/* Guest array allocation: `count` elements of `size` bytes, with the product
+ * checked against GIOMAX (which also precludes size_t overflow).  NULL on a
+ * too-large count or OOM.
+ */
+void *
+gbuf_n(size_t count, size_t size)
+{
+	if (size != 0 && count > GIOMAX / size)
+		return NULL;
+
+	return gbuf(count * size);
+}
+
 /* ---- BSD sockets (AF_UNIX + AF_INET), opt-in via APSIM_NET ------------- *
  * The 4.2BSD socket API is the direct ancestor of Linux's: AF_UNIX=1,
  * AF_INET=2, SOCK_STREAM=1, and struct sockaddr{_in} are byte-compatible, so
@@ -1057,6 +1086,9 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 	FILE *tf;
 	uint32_t entry, sp;
 
+	if (!path)
+		return ENOMEM;
+
 	/* verify it exists and is a VAX a.out before destroying the old image */
 	tf = fopen(path, "rb");
 
@@ -1104,7 +1136,17 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 		}
 
 		b[n] = 0;
-		argv[argc++] = strdup(b);
+		argv[argc] = strdup(b);
+
+		if (!argv[argc]) { /* still before teardown -- safe to bail cleanly */
+			while (argc > 0)
+				free(argv[--argc]);
+
+			free(path);
+			return ENOMEM;
+		}
+
+		argc++;
 	}
 
 	argv[argc] = 0;
@@ -1128,7 +1170,20 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 		}
 
 		b[n] = 0;
-		envp[envc++] = strdup(b);
+		envp[envc] = strdup(b);
+
+		if (!envp[envc]) {
+			while (envc > 0)
+				free(envp[--envc]);
+
+			while (argc > 0)
+				free(argv[--argc]);
+
+			free(path);
+			return ENOMEM;
+		}
+
+		envc++;
 	}
 
 	envp[envc] = 0;

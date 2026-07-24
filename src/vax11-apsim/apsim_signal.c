@@ -1072,6 +1072,12 @@ trace_stop(int gsig)
 				}
 
 				b = malloc(n ? n : 1);
+
+				if (!b) {
+					rep[0] = ENOMEM;
+					break;
+				}
+
 				guest_read(addr, b, n);
 
 				if (wrall(PtToTracer, rep, sizeof rep) < 0 || wrall(PtToTracer, b, n) < 0) {
@@ -1094,6 +1100,11 @@ trace_stop(int gsig)
 				}
 
 				b = malloc(n ? n : 1);
+
+				if (!b) {
+					rep[0] = ENOMEM;
+					break;
+				}
 
 				if (rdall(PtToTracer, b, n) < 0) {
 					free(b);
@@ -1576,6 +1587,9 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
 			return EINVAL;
 
 		b = malloc(len ? len : 1);
+
+		if (!b)
+			return ENOMEM;
 
 		if (wr) {
 			int cq[3];
