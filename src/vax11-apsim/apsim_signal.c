@@ -188,7 +188,7 @@ sig_g2h(int g) /* guest (BSD) signal -> Linux host (0=none) */
 	}
 }
 
-int
+static int
 sig_h2g(int h) /* Linux host signal -> guest (BSD) (0=not forwarded) */
 {
 	if (h == SIGHUP)
@@ -292,7 +292,7 @@ sig_h2g(int h) /* Linux host signal -> guest (BSD) (0=not forwarded) */
 
 struct gsiginfo GSI[32];
 
-void
+static void
 on_host_signal(int hs, siginfo_t *hi, void *uc)
 {
 	int g = sig_h2g(hs);
@@ -346,7 +346,7 @@ on_host_signal(int hs, siginfo_t *hi, void *uc)
 
 /* SIG_DFL action for guest signal s: 0 = terminate, 1 = ignore, 2 = stop */
 
-int
+static int
 sig_dfl_action(int s)
 {
 	switch (s) {
@@ -408,7 +408,7 @@ wait_status_42(int st)
 
 #define WAKESIG (SIGRTMIN + 2)
 
-void
+static void
 on_wake_signal(int hs)
 {
 	(void)hs;
@@ -579,7 +579,7 @@ sig_suspend(uint32_t newmask)
 #define NB_UC_SZ 104
 #define NB_SI_SZ 128
 
-void
+static void
 deliver_native_nb(int s, uint32_t h)
 {
 	uint32_t oldmask = Susp_pending ? Susp_mask : Gsigmask;
@@ -846,7 +846,7 @@ pt_is_internal(int fd)
 	return 0;
 }
 
-int
+static int
 pt_reserve(int fd)
 { 
 	/* move fd >=300 + CLOEXEC, register it */
@@ -863,7 +863,7 @@ pt_reserve(int fd)
 	return fd;
 }
 
-void
+static void
 pt_release(int fd)
 {
 	int i;
@@ -878,7 +878,7 @@ pt_release(int fd)
 		}
 }
 
-int
+static int
 rdall(int fd, void *b, size_t n)
 {
 	char *p = b;
@@ -903,7 +903,7 @@ rdall(int fd, void *b, size_t n)
 	return 0;
 }
 
-int
+static int
 wrall(int fd, const void *b, size_t n)
 {
 	const char *p = b;
@@ -925,7 +925,7 @@ wrall(int fd, const void *b, size_t n)
 	return 0;
 }
 
-socklen_t
+static socklen_t
 pt_addr(struct sockaddr_un *sa, int pid)
 {
 	memset(sa, 0, sizeof *sa);
@@ -934,7 +934,7 @@ pt_addr(struct sockaddr_un *sa, int pid)
 	return (socklen_t)(2 + 1 + strlen(sa->sun_path + 1));
 }
 
-void
+static void
 pt_getregs(uint32_t *g)
 {
 	int i;
@@ -945,7 +945,7 @@ pt_getregs(uint32_t *g)
 	g[16] = pack_ps();
 }
 
-void
+static void
 pt_setregs(const uint32_t *g)
 {
 	int i;
@@ -958,7 +958,7 @@ pt_setregs(const uint32_t *g)
 
 /* --- tracee side: connect to the tracer (parent) and serve until resume --- */
 
-int
+static int
 pt_connect_tracer(void)
 {
 	struct sockaddr_un sa;
@@ -1106,7 +1106,8 @@ trace_stop(int gsig)
 				break;
 
 			case PT_STEP:
-				TraceStep = 1; /* fallthrough: resume like CONTINUE */
+				TraceStep = 1; /* then resume like CONTINUE */
+				__attribute__((fallthrough));
 
 			case PT_CONTINUE:
 				if (addr && addr != 1)
@@ -1145,7 +1146,7 @@ trace_stop(int gsig)
 
 /* --- tracer side: listener, tracee table, and the virtualized wait ------- */
 
-struct tracee *
+static struct tracee *
 tracee_by_pid(int pid)
 {
 	int i;
@@ -1159,7 +1160,7 @@ tracee_by_pid(int pid)
 	return 0;
 }
 
-struct tracee *
+static struct tracee *
 tracee_alloc(int pid, int fd)
 {
 	int i;
@@ -1178,7 +1179,7 @@ tracee_alloc(int pid, int fd)
 	return 0;
 }
 
-int
+static int
 pt_ntracees(void)
 {
 	int i, n = 0;
@@ -1203,7 +1204,7 @@ pt_init_tracer_state(void)
 	}
 }
 
-int
+static int
 pt_listener(void)
 {
 	struct sockaddr_un sa;
@@ -1231,7 +1232,7 @@ pt_listener(void)
 	return PtListen;
 }
 
-void
+static void
 pt_accept_new(void)
 { 
 	/* accept connects; read each tracee's first STOP */
@@ -1258,7 +1259,7 @@ pt_accept_new(void)
 	}
 }
 
-void
+static void
 pt_pump_stops(void)
 { 
 	/* read a queued STOP off any readable channel */
@@ -1290,7 +1291,7 @@ pt_pump_stops(void)
 	}
 }
 
-int
+static int
 pt_deliverable_pending(void)
 { 
 	/* a caught signal that would interrupt wait */
@@ -1304,7 +1305,7 @@ pt_deliverable_pending(void)
 	return 0;
 }
 
-/* Virtualized wait: returns 1 with *rpid/*hst set (rpid>0 event, 0=WNOHANG-none),
+/* Virtualized wait: returns 1 with *rpid and *hst set (rpid>0 event, 0=WNOHANG-none),
  * -1 = EINTR, -2 = ECHILD.  hst is a host-format status (a trace-stop is
  * (host_sig<<8)|0177, so the callers' wait_status_42 maps it back uniformly).
  */

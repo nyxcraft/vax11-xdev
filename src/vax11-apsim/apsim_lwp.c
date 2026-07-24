@@ -129,7 +129,7 @@ blk_waitpid(pid_t pid, int *st, int opts)
 
 pthread_condattr_t Cond_attr; /* monotonic-clock condvars (park deadlines) */
 
-void
+static void
 lwp_cond_init(pthread_cond_t *c)
 {
 	pthread_cond_init(c, &Cond_attr);
@@ -289,20 +289,6 @@ lwp_park_wait(void)
  */
 
 void
-lwp_wake(struct glwp *t, int err)
-{
-	pthread_mutex_lock(&Gil_mtx);
-
-	if (t->state == LWP_PARK) {
-		t->state = LWP_RUN;
-		t->wake_err = err;
-		pthread_cond_signal(&t->cond);
-	}
-
-	pthread_mutex_unlock(&Gil_mtx);
-}
-
-void
 lwp_wake_waiters(int dead_lid)
 { 
 	/* an LWP exited: wake _lwp_wait blockers */
@@ -448,7 +434,7 @@ lwp_fork_child_reset(void)
  * orphan the second.  Called under the GIL, so reading Lwp[] is safe.
  */
 
-int
+static int
 sigs_pending_any(void)
 {
 	int i, s;
@@ -632,7 +618,7 @@ raise_fault(int s)
  * a few hops or on any non-link.
  */
 
-void
+static void
 reroot_links(char *b, size_t bsz)
 {
 	char t[1024];

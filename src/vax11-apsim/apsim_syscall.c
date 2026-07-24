@@ -9,7 +9,7 @@
  * drain read (serial_event_clear) forever on the first empty poll.
  */
 
-int
+static int
 fl_g2h(int gf)
 {
 	int hf = 0;
@@ -26,7 +26,7 @@ fl_g2h(int gf)
 	return hf;
 }
 
-int
+static int
 fl_h2g(int hf)
 {
 	int gf = hf & 3; /* access mode matches */
@@ -192,11 +192,15 @@ do_syscall(uint32_t code, uint32_t argbase)
 			if (ds) { /* directory: serve struct-direct blocks from the snapshot */
 				long avail = ds->len - ds->off;
 
-				if ((long)n > avail)
-					n = avail;
-
-				if ((long)n < 0)
+				/* clamp n (uint32) to the bytes left.  avail<=0 means EOF; the
+				 * old `(long)n < 0' test was always false on LP64 (a uint32
+				 * always fits a signed long) and would let a negative avail
+				 * become a huge unsigned count if the offset invariant broke.
+				 */
+				if (avail <= 0)
 					n = 0;
+				else if ((uint64_t)n > (uint64_t)avail)
+					n = (uint32_t)avail;
 
 				guest_write(buf, ds->buf + ds->off, n);
 				ds->off += n;
@@ -542,7 +546,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			ep = getenv("APSIM_EPOCH");
-			rv = ep ? strtoul(ep, 0, 0) : (getenv("APSIM_DET") ? 1000000000 : time(0));
+			rv = ep ? (long)strtoul(ep, 0, 0) : (getenv("APSIM_DET") ? 1000000000 : time(0));
 			break;
 		} /* base 0: accept hex/octal/decimal */
 
@@ -2872,7 +2876,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 							break;
 						case 5:
 						case 6:
-							keep = (arg == Guid);
+							keep = (arg == (uint32_t)Guid);
 							break; /* UID/RUID */
 						default:
 							break; /* ALL */

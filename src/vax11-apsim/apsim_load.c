@@ -11,7 +11,7 @@
  * 0xbc + short-literal or word-immediate operand).
  */
 
-int
+static int
 text_uses_42_syscall(const unsigned char *b, uint32_t n)
 {
 	uint32_t i;
@@ -54,13 +54,13 @@ uint32_t NB_mmap_next = 0x40000000; /* bump allocator for anonymous mmap */
 
 /* NB_lwp_private is declared _Thread_local near the LWP scheduler (per-LWP TLS). */
 
-uint32_t
+static uint32_t
 rd32le(const unsigned char *p)
 {
 	return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-uint32_t
+static uint32_t
 rd16le(const unsigned char *p)
 {
 	return p[0] | p[1] << 8;
@@ -75,7 +75,7 @@ rd16le(const unsigned char *p)
 
 uint32_t NB_interp_base;      /* 0 = static; else AT_BASE for rtld */
 
-uint32_t
+static uint32_t
 load_elf_obj(const char *path, uint32_t base, char *interp,
 	     uint32_t *ptop, int is_main)
 {

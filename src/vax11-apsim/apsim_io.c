@@ -44,7 +44,7 @@ dir_find(int fd)
 	return 0;
 }
 
-unsigned char *
+static unsigned char *
 dir_build(const char *hp, long *plen)
 {
 	DIR *d = opendir(hp);
@@ -539,7 +539,7 @@ iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long n)
 #define B_TIOCGPGRP 0x7477  /* _IOR('t',119): get tty foreground process group */
 #define B_TIOCSPGRP 0x7476  /* _IOW('t',118): set tty foreground process group */
 
-int
+static int
 guest_flags_of(int fd)
 {
 	struct termios t;
@@ -562,7 +562,7 @@ guest_flags_of(int fd)
 	return fl;
 }
 
-void
+static void
 apply_guest_flags(int fd, int fl)
 {
 	struct termios t;
@@ -571,7 +571,9 @@ apply_guest_flags(int fd, int fl)
 		char b[80];
 
 		sprintf(b, "[TIOCSETP fd=%d fl=0x%x raw=%d cbreak=%d echo=%d crmod=%d]\n", fd, fl, !!(fl & SG_RAW), !!(fl & SG_CBREAK), !!(fl & SG_ECHO), !!(fl & SG_CRMOD));
-		write(2, b, strlen(b));
+		if (write(2, b, strlen(b)) < 0) {
+			/* best-effort diagnostic to stderr; ignore failure */
+		}
 	}
 
 	if (tcgetattr(fd, &t) != 0)
@@ -632,7 +634,7 @@ const struct {
 } nbt_cc[] = {
 	{0, VEOF}, {1, VEOL}, {3, VERASE}, {4, VWERASE}, {5, VKILL}, {6, VREPRINT}, {8, VINTR}, {9, VQUIT}, {10, VSUSP}, {12, VSTART}, {13, VSTOP}, {14, VLNEXT}, {15, VDISCARD}, {16, VMIN}, {17, VTIME}};
 
-void
+static void
 termios_h2g(uint32_t g, const struct termios *t)
 {
 	uint32_t il = 0, ol = 0, ll = 0;
@@ -715,7 +717,7 @@ termios_h2g(uint32_t g, const struct termios *t)
  * cflag/speed the host chose for the pty are preserved)
  */
 
-void
+static void
 termios_g2h(uint32_t g, struct termios *t)
 {
 	uint32_t il = r32(g + 0), ol = r32(g + 4), ll = r32(g + 12);
@@ -993,7 +995,7 @@ put_guest_stat_nb(uint32_t d, struct stat *st)
  */
 #define NB_STATVFS_SZ 3268
 
-void
+static void
 w64(uint32_t va, uint64_t v)
 {
 	w32(va, (uint32_t)v);
@@ -1209,7 +1211,7 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
  * Guest ipc_perm: uid@0 gid@2 cuid@4 cgid@6 mode@8 seq@10 (ushort) key@12(long) = 16B
  */
 
-void
+static void
 ipcperm_h2g(uint32_t g, const struct ipc_perm *p)
 {
 	w16(g + 0, p->uid);
@@ -1231,7 +1233,7 @@ ipcperm_g2h(uint32_t g, struct ipc_perm *p)
 
 /* clamp a host counter to the 16-bit SVR2 field it must fit in */
 
-uint16_t
+static uint16_t
 clamp16(unsigned long v)
 {
 	return v > 0xffff ? 0xffff : (uint16_t)v;

@@ -20,7 +20,7 @@
 
 unsigned char **L1[1u << L1BITS];     /* [1024] -> [1024] -> page */
 
-unsigned char *
+static unsigned char *
 pageptr(uint32_t va, int alloc)
 {
 	uint32_t i1 = va >> (PGBITS + L2BITS);
@@ -244,7 +244,8 @@ trace_reopen(void)
 		return;
 
 	snprintf(path, sizeof path, "%s/trace.%d", d, (int)getpid());
-	freopen(path, "w", stderr);
+	if (freopen(path, "w", stderr) == NULL)
+		return; /* keep the existing stderr if the reopen fails */
 	setvbuf(stderr, 0, _IOLBF, 0);
 }
 
@@ -266,7 +267,7 @@ uint32_t g_pcring[PCRING_N];
 int g_pcri; /* next slot to write */
 int g_pcn;  /* entries recorded so far (saturates at PCRING_N) */
 
-void
+static void
 pcring_dump(void)
 {
 	int k, cnt = g_pcn, first = (g_pcn < PCRING_N) ? 0 : g_pcri;
@@ -329,14 +330,14 @@ struct opnd {
 
 int fp_dispatch(int op, struct opnd *ops, int type);
 
-uint32_t
+static uint32_t
 loadn(uint32_t a, int nb)
 {
 	return nb == 1 ? (uint32_t)rb(a) : nb == 2 ? (uint32_t)r16(a)
 						   : r32(a);
 }
 
-void
+static void
 storen(uint32_t a, int nb, uint32_t v)
 {
 	if (nb == 1)
@@ -349,7 +350,7 @@ storen(uint32_t a, int nb, uint32_t v)
 
 /* decode one operand specifier at *pc, advancing *pc; access=ACCx, type=TYPx */
 
-void
+static void
 decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 {
 	int nb = tybytes(type);
@@ -541,7 +542,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 
 /* store a result back to a write/modify operand */
 
-void
+static void
 store_opnd(struct opnd *o, int type, uint32_t v)
 {
 	int nb = tybytes(type);
@@ -558,7 +559,7 @@ store_opnd(struct opnd *o, int type, uint32_t v)
 		storen(o->addr, nb, v);
 }
 
-void
+static void
 store_opnd_q(struct opnd *o, uint32_t lo, uint32_t hi)
 {
 	if (o->isreg) {
@@ -573,7 +574,7 @@ store_opnd_q(struct opnd *o, uint32_t lo, uint32_t hi)
 
 /* store an octaword / H_floating result (16 bytes = 4 longwords) */
 
-void
+static void
 store_opnd_o(struct opnd *o, uint32_t v0, uint32_t v1, uint32_t v2, uint32_t v3)
 {
 	if (o->isreg) {
@@ -592,7 +593,7 @@ store_opnd_o(struct opnd *o, uint32_t v0, uint32_t v1, uint32_t v2, uint32_t v3)
 
 /* sign-extend a loaded operand value of the given type to 32 bits */
 
-int32_t
+static int32_t
 sext(uint32_t v, int type)
 {
 	if (type == TYPB)
@@ -616,7 +617,7 @@ sext(uint32_t v, int type)
 
 /* condition-code helpers for the common 2/3-operand integer results */
 
-void
+static void
 cc_logical(uint32_t r, int type)
 {
 	CC_N = (sext(r, type) < 0);
@@ -640,7 +641,7 @@ cc_logical(uint32_t r, int type)
  * terminated stdio's buffer-drain loop.
  */
 
-int
+static int
 field_bit(struct opnd *o, uint32_t pos)
 {
 	if (o->isreg)
@@ -649,7 +650,7 @@ field_bit(struct opnd *o, uint32_t pos)
 	return (rb(o->addr + (pos >> 3)) >> (pos & 7)) & 1;
 }
 
-void
+static void
 field_setbit(struct opnd *o, uint32_t pos, int v)
 {
 	if (o->isreg) {
@@ -665,7 +666,7 @@ field_setbit(struct opnd *o, uint32_t pos, int v)
 	wb(ba, v ? c | m : c & ~m);
 }
 
-uint32_t
+static uint32_t
 field_extract(struct opnd *o, int32_t pos, int size)
 {
 	uint32_t v = 0;
@@ -2524,13 +2525,13 @@ exec(void)
  * the genuine libnm.a byte-for-byte).
  */
 
-Vfp
+static Vfp
 vfp_op(struct opnd *o, int isd)
 {
 	return isd ? vfp_unpack_d(o->val, o->val2) : vfp_unpack_f(o->val);
 }
 
-void
+static void
 vfp_setcc(Vfp v)
 {
 	CC_N = (v.cls == VFP_NORM && v.sign);
@@ -2539,7 +2540,7 @@ vfp_setcc(Vfp v)
 	CC_C = 0;
 }
 
-int
+static int
 vfp_store(struct opnd *o, Vfp v, int isd)
 {
 	if (isd) {
@@ -2561,13 +2562,13 @@ vfp_store(struct opnd *o, Vfp v, int isd)
  * the 128-bit Hfp path over the 16-byte (val..val4) operand descriptor.
  */
 
-Vfp
+static Vfp
 vfp_op_g(struct opnd *o)
 {
 	return vfp_unpack_g(o->val, o->val2);
 }
 
-int
+static int
 vfp_store_g(struct opnd *o, Vfp v)
 {
 	uint32_t lo, hi;
@@ -2578,13 +2579,13 @@ vfp_store_g(struct opnd *o, Vfp v)
 	return 1;
 }
 
-Hfp
+static Hfp
 hfp_op(struct opnd *o)
 {
 	return hfp_unpack(o->val, o->val2, o->val3, o->val4);
 }
 
-void
+static void
 hfp_setcc(Hfp v)
 {
 	CC_N = (v.cls == VFP_NORM && v.sign);
@@ -2593,7 +2594,7 @@ hfp_setcc(Hfp v)
 	CC_C = 0;
 }
 
-int
+static int
 hfp_store(struct opnd *o, Hfp v)
 {
 	uint32_t a, b, c, d;
@@ -2604,7 +2605,7 @@ hfp_store(struct opnd *o, Hfp v)
 	return 1;
 }
 
-int
+static int
 fp_dispatch_gh(int op, struct opnd *ops)
 {
 	switch (op) {
@@ -2963,7 +2964,7 @@ int Vlr = 0;	       /* vector length register (0..64) */
 uint64_t Vmr = 0;      /* vector mask register (bit i = element i) */
 int Vcr = 0;	       /* vector count register */
 
-Vfp
+static Vfp
 vec_unpack(uint64_t e, int dt) /* dt: 1=G,2=F,3=D */
 {
 	if (dt == 2)
@@ -2975,7 +2976,7 @@ vec_unpack(uint64_t e, int dt) /* dt: 1=G,2=F,3=D */
 	return vfp_unpack_d((uint32_t)e, (uint32_t)(e >> 32));
 }
 
-uint64_t
+static uint64_t
 vec_pack(Vfp v, int dt)
 {
 	uint32_t lo, hi;
@@ -2991,14 +2992,14 @@ vec_pack(Vfp v, int dt)
 	return (uint64_t)lo | ((uint64_t)hi << 32);
 }
 
-int
+static int
 vec_fbits(int dt)
 {
 	return dt == 2 ? VAXFP_FBITS_F : dt == 1 ? VAXFP_FBITS_G
 						 : VAXFP_FBITS_D;
 }
 
-int
+static int
 vec_dispatch(int op, struct opnd *ops)
 {
 	int byte = op & 0xff, i;

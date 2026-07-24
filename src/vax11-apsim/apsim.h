@@ -332,7 +332,6 @@ extern volatile sig_atomic_t Pending[32];
 extern volatile sig_atomic_t SigRaised;
 extern struct glwp Lwp[NLWP];
 extern struct gsiginfo GSI[32];
-extern _Thread_local struct sigsave SigSave[SIG_MAXNEST];
 extern struct shmatt Shmatt[SHMATT_MAX];
 extern struct tracee Tracee[PT_TRACEES];
 extern struct kq Kq[KQ_MAX];
