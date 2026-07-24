@@ -31,7 +31,7 @@ pageptr(uint32_t va, int alloc)
 		if (!alloc)
 			return 0;
 
-		l2 = calloc(1u << L2BITS, sizeof *l2);
+		l2 = xcalloc(1u << L2BITS, sizeof *l2);
 		L1[i1] = l2;
 	}
 
@@ -39,7 +39,7 @@ pageptr(uint32_t va, int alloc)
 		if (!alloc)
 			return 0;
 
-		l2[i2] = calloc(PGSZ, 1);
+		l2[i2] = xcalloc(PGSZ, 1);
 	}
 
 	return l2[i2];
@@ -92,7 +92,7 @@ set_page(uint32_t va, unsigned char *p)
 		if (!p)
 			return;
 
-		l2 = calloc(1u << L2BITS, sizeof *l2);
+		l2 = xcalloc(1u << L2BITS, sizeof *l2);
 		L1[i1] = l2;
 	}
 
@@ -296,6 +296,52 @@ die(const char *fmt, ...)
 	va_end(ap);
 	pcring_dump();
 	exit(2);
+}
+
+/* ---- checked allocation for emulator-internal state ---------------------- *
+ * These back the emulator's OWN bookkeeping (page tables, opcode metadata,
+ * directory snapshots) -- allocations whose size the guest does not control
+ * and whose failure is not recoverable.  They die() rather than return NULL,
+ * so a caller uses the result unconditionally (no NULL deref, no realloc
+ * leak-on-failure).  Guest-driven syscall buffers must NOT use these: those
+ * are bounded (GIOMAX) and return ENOMEM to the guest instead.
+ */
+void *
+xmalloc(size_t n)
+{
+	void *p = malloc(n ? n : 1);
+
+	if (!p)
+		die("out of memory (malloc %zu)", n);
+
+	return p;
+}
+
+void *
+xcalloc(size_t nmemb, size_t size)
+{
+	void *p;
+
+	if (size && nmemb > SIZE_MAX / size)
+		die("allocation overflow (calloc %zu x %zu)", nmemb, size);
+
+	p = calloc(nmemb ? nmemb : 1, size ? size : 1);
+
+	if (!p)
+		die("out of memory (calloc %zu x %zu)", nmemb, size);
+
+	return p;
+}
+
+void *
+xrealloc(void *old, size_t n)
+{
+	void *p = realloc(old, n ? n : 1);
+
+	if (!p)
+		die("out of memory (realloc %zu)", n);
+
+	return p;
 }
 
 void

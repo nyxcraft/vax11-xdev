@@ -438,5 +438,8 @@ void w16(uint32_t va, uint16_t v);
 void w32(uint32_t va, uint32_t v);
 void wb(uint32_t va, unsigned char v);
 _Noreturn void die(const char *fmt, ...);
+void *xmalloc(size_t n);
+void *xcalloc(size_t nmemb, size_t size);
+void *xrealloc(void *old, size_t n);
 
 #endif /* APSIM_H */

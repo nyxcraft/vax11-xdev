@@ -68,7 +68,7 @@ dir_build(const char *hp, long *plen)
 
 			if (len + 16 > cap) {
 				cap = len + 16 * 64;
-				buf = realloc(buf, cap);
+				buf = xrealloc(buf, cap);
 				memset(buf + len, 0, cap - len);
 			}
 
@@ -101,7 +101,7 @@ dir_build(const char *hp, long *plen)
 			if (len + rl > cap) {
 				long nc = len + rl + DIRBLKSIZ;
 
-				buf = realloc(buf, nc);
+				buf = xrealloc(buf, nc);
 				memset(buf + cap, 0, nc - cap);
 				cap = nc;
 			}
@@ -136,7 +136,7 @@ dir_build(const char *hp, long *plen)
 	if (len == 0) {
 		long z = Dir42 ? DIRBLKSIZ : 16;
 
-		buf = realloc(buf, z);
+		buf = xrealloc(buf, z);
 		memset(buf, 0, z);
 		len = z;
 	}
