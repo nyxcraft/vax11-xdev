@@ -57,7 +57,6 @@ __thread uint32_t ChmkPC;	    /* start address of the executing chmk: backing
 uint32_t NbTramp[32];		    /* NetBSD per-signal trampoline (__sigaction_sigtramp
 				     * vers 3): nonzero = deliver via the NATIVE frame
 				     */
-int Knetbsd;			    /* NetBSD ELF personality (set when an ELF loads) */
 int ForceNetbsd;		    /* APSIM_KERNEL=netbsd: keep NetBSD ABI for an a.out */
 __thread uint32_t Gsigmask;	    /* current LWP blocked-signal mask (per-thread) */
 __thread int Gonstack;		    /* nonzero while running on the signal stack */

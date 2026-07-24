@@ -1005,9 +1005,10 @@ uint32_t load_aout(const char *path);
 uint32_t load_image(const char *path);
 uint32_t setup_stack(int argc, char **argv, char **envp);
 uint32_t setup_stack_nb(int argc, char **argv, char **envp);
-int Knetbsd;		/* NetBSD ELF personality (defined at load_elf) */
-uint32_t NB_ps_strings; /* r9 (ps_strings) for the started image */
-uint32_t NB_mmap_next;	/* anonymous-mmap bump allocator */
+
+/* Knetbsd, NB_ps_strings, NB_mmap_next are defined by the loader (apsim_load.c)
+ * and declared extern in apsim.h; used here read-only for the NetBSD ABI.
+ */
 
 /* execve: gather argv/envp out of the OLD guest image, tear it down, load
  * the new binary, and rebuild the stack -- then the exec() loop resumes at

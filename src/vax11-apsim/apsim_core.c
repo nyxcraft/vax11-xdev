@@ -568,7 +568,7 @@ sext(uint32_t v, int type)
 
 /* clang-format off -- hand-laid instruction/FP/vector dispatch; keep clang-format from rewrapping it. */
 /*
- * apsim_exec.h -- the instruction execution core, #included into apsim.c.
+ * The instruction execution core.
  *
  * Each instruction: look up its operand signature in Optab (built from
  * as/instrs), decode every operand generically (loading read/modify

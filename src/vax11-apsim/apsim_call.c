@@ -5,14 +5,16 @@
  * a call frame [saved PSW+mask+regs+ap+fp+pc], set ap/fp, enter at
  * entry+2 (past the 2-byte register save mask).
  */
+
 void
 do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount)
 {
 	uint16_t mask = r16(dest);
 	uint32_t sp = R[SP], i;
-
 	int spa = sp & 3; /* stack-alignment bytes, recorded in frame */
+
 	sp &= ~3u;
+
 	/* push saved registers r11..r0 per mask: r11 highest address, r0 the
 	 * lowest, so a ret restoring r0..r11 from low to high matches
 	 */
@@ -40,7 +42,7 @@ do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount)
 	R[SP] = sp;
 	CC_N = CC_Z = CC_V = CC_C = 0; /* entry mask would set trap-enables; cc cleared */
 	R[PC] = dest + 2;	       /* enter past the 2-byte register-save mask */
-	(void)argcount;
+	(void)argcount; /* unused: the count is in guest memory via AP; do_ret reads it off the stack */
 }
 
 void
