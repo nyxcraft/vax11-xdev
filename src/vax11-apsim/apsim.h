@@ -420,6 +420,7 @@ void msqid_g2h(uint32_t g, struct msqid_ds *m);
 void msqid_h2g(uint32_t g, const struct msqid_ds *m);
 void pt_init_tracer_state(void);
 void pt_seed_nonce(void);
+void sig_pipe_init(void);
 void put_guest_stat(uint32_t dst, struct stat *st);
 void put_guest_stat42(uint32_t d, struct stat *st);
 void put_guest_stat_nb(uint32_t d, struct stat *st);

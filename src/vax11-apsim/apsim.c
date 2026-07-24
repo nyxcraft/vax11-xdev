@@ -48,6 +48,7 @@ main(int argc, char **argv)
 	 * that guest handlers actually run; an armed alarm() with no guest
 	 * handler now terminates the guest cleanly (SIG_DFL), as on real Unix.
 	 */
+	sig_pipe_init();	  /* self-pipe must exist before any handler can fire */
 	install_signal_handlers();
 
 	Root = getenv("APSIM_ROOT");

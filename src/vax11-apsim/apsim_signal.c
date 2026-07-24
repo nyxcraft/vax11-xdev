@@ -71,6 +71,12 @@ _Thread_local uint32_t AltSp;	    /* signal stack pointer (sigstack ss_sp), 0 = 
 int Gsig_onstack[32];		    /* per-signal SV_ONSTACK: run this handler on AltSp */
 volatile sig_atomic_t Pending[32];  /* per-signal pending flags (set by catcher) */
 volatile sig_atomic_t SigRaised;    /* cheap "something may be deliverable" gate */
+static int SigPipe[2] = {-1, -1};   /* self-pipe: the async catcher writes each
+				     * signal's siginfo body here; deliver_one/trace_stop
+				     * drain it synchronously (under the GIL), so the
+				     * multi-field GSI[] slot is never written from
+				     * async-handler context and cannot be torn by a
+				     * concurrent reader on another LWP thread. */
 int Gptrace;			    /* APSIM_PTRACE: ptrace debug channel enabled */
 int Traced;			    /* this process is a tracee (parks on trace events) */
 int Nlwp;			    /* live LWP count (shared, under the GIL) */
@@ -292,34 +298,96 @@ sig_h2g(int h) /* Linux host signal -> guest (BSD) (0=not forwarded) */
 
 struct gsiginfo GSI[32];
 
+/* One record on the self-pipe: which guest signal, and its siginfo body. */
+struct sigrec {
+	int32_t g;
+	struct gsiginfo gi;
+};
+
+/* (Re)create the self-pipe that carries siginfo from the async catcher to the
+ * synchronous drain.  Called once at startup, and again in every fork child so
+ * a child never shares the parent's pipe (their catchers would otherwise cross
+ * signals into one buffer).  The ends are moved off the guest fd space (>=300),
+ * CLOEXEC (so they don't leak into an in-process execve), and non-blocking (the
+ * catcher must never block; the drain must never block when empty).
+ */
+void
+sig_pipe_init(void)
+{
+	int p[2], i;
+
+	if (SigPipe[0] >= 0)
+		close(SigPipe[0]);
+
+	if (SigPipe[1] >= 0)
+		close(SigPipe[1]);
+
+	SigPipe[0] = SigPipe[1] = -1;
+
+	if (pipe(p) < 0)
+		return; /* degrade: on_host_signal skips the body write (below) */
+
+	for (i = 0; i < 2; i++) {
+		int h = fcntl(p[i], F_DUPFD_CLOEXEC, 300);
+
+		if (h >= 0) {
+			close(p[i]);
+			p[i] = h;
+		}
+
+		fcntl(p[i], F_SETFL, fcntl(p[i], F_GETFL, 0) | O_NONBLOCK);
+	}
+
+	SigPipe[0] = p[0];
+	SigPipe[1] = p[1];
+}
+
+/* Drain queued siginfo into GSI[], synchronously, under the GIL.  Every write
+ * is one whole record atomic (sizeof(struct sigrec) << PIPE_BUF), so a read of
+ * exactly that size never straddles records.  Called from deliver_one and
+ * trace_stop right before they read GSI[s]; because the catcher writes the
+ * record BEFORE setting Pending[s], a delivery that observed Pending[s] is
+ * guaranteed to find s's record here.
+ */
+static void
+sig_drain(void)
+{
+	struct sigrec r;
+
+	if (SigPipe[0] < 0)
+		return;
+
+	while (read(SigPipe[0], &r, sizeof r) == (ssize_t)sizeof r)
+
+		if (r.g > 0 && r.g < 32)
+			GSI[r.g] = r.gi;
+}
+
 static void
 on_host_signal(int hs, siginfo_t *hi, void *uc)
 {
 	int g = sig_h2g(hs);
+	struct gsiginfo gi;
 
 	(void)uc;
 
 	if (!g)
 		return;
 
-	if (hi) {
-		struct gsiginfo *gi = &GSI[g];
+	memset(&gi, 0, sizeof gi);
 
-		gi->code = hi->si_code;
-		gi->pid = hi->si_pid;
-		gi->uid = hi->si_uid;
-		gi->status = 0;
-		gi->addr = 0;
-		gi->utime = 0;
-		gi->stime = 0;
+	if (hi) {
+		gi.code = hi->si_code;
+		gi.pid = hi->si_pid;
+		gi.uid = hi->si_uid;
 
 		if (g == 20) { /* SIGCHLD: status is an exit code for
 				* CLD_EXITED, else a SIGNAL number that
 				* must cross to guest numbering
 				*/
-			gi->status = hi->si_status;
-			gi->utime = (int32_t)hi->si_utime; /* child CPU times (real host data) */
-			gi->stime = (int32_t)hi->si_stime; /* ...forwarded to the guest _child */
+			gi.status = hi->si_status;
+			gi.utime = (int32_t)hi->si_utime; /* child CPU times (real host data) */
+			gi.stime = (int32_t)hi->si_stime; /* ...forwarded to the guest _child */
 
 			if (hi->si_code == CLD_KILLED || hi->si_code == CLD_DUMPED ||
 
@@ -327,17 +395,35 @@ on_host_signal(int hs, siginfo_t *hi, void *uc)
 				int gs = sig_h2g(hi->si_status);
 
 				if (gs)
-					gi->status = gs;
+					gi.status = gs;
 			}
 		}
 		else if (hi->si_code == SI_KERNEL) {
-			gi->code = -2; /* timer expiry: NetBSD SI_TIMER */
-			gi->pid = 0;
-			gi->uid = 0;
+			gi.code = -2; /* timer expiry: NetBSD SI_TIMER */
+			gi.pid = 0;
+			gi.uid = 0;
 		}
 		else if (hi->si_code < 0) { /* SI_TKILL etc: present as SI_USER */
-			gi->code = 0;
+			gi.code = 0;
 		}
+	}
+
+	/* Hand the body to the synchronous drain instead of writing the shared
+	 * multi-field GSI[g] from this async context.  Order matters: publish the
+	 * record BEFORE flagging Pending[g], so any delivery that later observes
+	 * Pending[g] is guaranteed to drain this record (deliver_one/sig_drain).
+	 * write() is async-signal-safe and atomic for a record this small; a full
+	 * pipe (never, in practice -- the drain runs every delivery) would just
+	 * leave a stale body, and the signal is still delivered.
+	 */
+	if (SigPipe[1] >= 0) {
+		struct sigrec r;
+		ssize_t wn;
+
+		r.g = g;
+		r.gi = gi;
+		wn = write(SigPipe[1], &r, sizeof r);
+		(void)wn;
 	}
 
 	Pending[g] = 1;
@@ -675,6 +761,8 @@ deliver_one(int s)
 	uint32_t h = Gsig[s], arglist, scp, isp, ifp, iap, ipc, ips;
 	int k;
 
+	sig_drain(); /* fill GSI[s] from the catcher's queued record before we read it */
+
 	if (h == 1) {
 		susp_restore();
 		return;
@@ -854,6 +942,9 @@ int
 pt_is_internal(int fd)
 {
 	int i;
+
+	if (fd >= 0 && (fd == SigPipe[0] || fd == SigPipe[1]))
+		return 1; /* the signal self-pipe is ours, not the guest's */
 
 	for (i = 0; i < PtFdN; i++)
 
@@ -1133,6 +1224,8 @@ trace_stop(int gsig)
 {
 	uint32_t regs[17];
 	int msg[4];
+
+	sig_drain(); /* fill GSI[gsig] from the catcher's queued record before we read it */
 
 	if (pt_connect_tracer() < 0) {
 		Traced = 0;

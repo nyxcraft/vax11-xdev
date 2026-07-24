@@ -233,17 +233,37 @@ apsim visibly.
 ### 4.1 What the catcher records
 
 The catcher runs in host signal context, where almost nothing is safe, so it
-does the minimum: translate, record, set a gate.
+does the minimum: translate, marshal the siginfo into an async-signal-safe
+pipe, set a gate.
 
 ```c
 static void on_host_signal(int hs, siginfo_t *hi, void *uc) {
     int g = sig_h2g(hs);
+    struct gsiginfo gi = {0};
     if (!g) return;                 /* host signal with no guest meaning: drop */
-    if (hi) { ...capture siginfo into GSI[g]... }
+    if (hi) { ...compute gi from hi... }
+    write(SigPipe[1], &(struct sigrec){g, gi}, sizeof ...); /* publish BEFORE the flag */
     Pending[g] = 1;                 /* per-signal pending flag (guest numbering) */
     SigRaised  = 1;                 /* cheap "something may be deliverable" gate */
 }
 ```
+
+The catcher does **not** write the shared `GSI[g]` slot. Because a host signal
+can be delivered on *any* LWP thread (§7), an async multi-field write to `GSI[g]`
+could be read torn by another thread building a frame — a genuine data race on a
+non-atomic struct. Instead the catcher marshals the siginfo body into one record
+on a **self-pipe** (`SigPipe`), and the delivering thread drains it into `GSI[g]`
+synchronously, under the GIL, in `sig_drain` (called at the top of `deliver_one`
+and `trace_stop`, right before they read the slot). So every write to `GSI[]` now
+happens on the GIL-holding thread; the only cross-thread hand-off is the pipe,
+whose `write`/`read` are async-signal-safe and atomic for a record this small.
+The ordering is deliberate — the catcher writes the record **before** setting
+`Pending[g]`, and the drain runs **after** the deliverer has observed
+`Pending[g]` — so a delivery that sees the signal pending is guaranteed to find
+its record already in the pipe, closing the window rather than merely narrowing
+it. `sig_pipe_init` (re)creates the pipe at startup and in each fork child (a
+child must not share the parent's pipe); the ends are moved off the guest fd
+space, `CLOEXEC`, and non-blocking.
 
 - `Pending[32]` is `volatile sig_atomic_t`: a per-guest-signal pending flag set
   in signal context and cleared by the deliverer. It is the process-directed
@@ -270,12 +290,14 @@ The handler is installed with `SA_SIGINFO` and, importantly, **without
 `struct gsiginfo GSI[32]` holds one captured siginfo per guest signal, in guest
 numbering/layout: `{ code, pid, uid, status, utime, stime, addr }`. A single
 slot per signal mirrors the kernel's own non-queued behaviour (BSD signals do
-not queue). It is filled from three sources: the `SA_SIGINFO` catcher above, the
-self-`kill` path (`apsim_syscall.c` `case 37`, which sets `code=0` = `SI_USER`,
-`pid`/`uid` = ourselves), and the emulated-fault path (`raise_fault`, which sets
-`addr`/`code`). It is consumed when a frame is built — as the `code` argument of
-the synthetic frame and as the `siginfo_t` body of the native frame — and then
-zeroed (native path) so it is one-shot like the kernel's.
+not queue). It is filled from three sources, all writing the slot **under the
+GIL**: the async catcher's record via `sig_drain` (§4.1), the self-`kill` path
+(`apsim_syscall.c` `case 37`, which sets `code=0` = `SI_USER`, `pid`/`uid` =
+ourselves), and the emulated-fault path (`raise_fault`, which sets `addr`/`code`)
+— the latter two already run synchronously. It is consumed when a frame is built
+— as the `code` argument of the synthetic frame and as the `siginfo_t` body of
+the native frame — and then zeroed (native path) so it is one-shot like the
+kernel's.
 
 `SIGCHLD` (guest 20) gets special handling in the catcher: `si_status` is an
 exit code for `CLD_EXITED` but a *signal number* for `CLD_KILLED/DUMPED/

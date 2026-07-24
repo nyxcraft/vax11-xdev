@@ -947,6 +947,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				R[0] = getppid();
 				R[1] = 1;
 				trace_reopen(); /* child: own trace file */
+				sig_pipe_init(); /* child: own signal self-pipe, not the parent's */
 
 				if (Gptrace) {	/* a forked child is untraced and is nobody's tracer
 						* yet: drop inherited channels/table (real ptrace has
