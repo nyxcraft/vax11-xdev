@@ -75,6 +75,14 @@ for t in "lwp:create+exit+wait (shared memory across LWPs)" \
 	else echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1; fi
 done
 
+# Integer divide overflow (INT_MIN/-1, ediv INT64_MIN/-1): the host would SIGFPE;
+# a faithful VAX sets V and keeps running.  Guards against that host crash.
+"$AS" -o "$here/divovf.out" "$here/divovf.s"
+printf '%-8s ' divovf
+if out=$(APSIM_KERNEL=netbsd timeout 10 "$APSIM" "$here/divovf.out" 2>&1) && [ "$out" = "ok" ]; then
+	echo "ok    divl2/ediv INT_MIN/-1 set V instead of trapping (no host SIGFPE)"
+else echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1; fi
+
 # WAKESIG: _lwp_kill must interrupt a target blocked in a host read (rc 137 =
 # killed by SIGKILL, promptly).  A timeout (124) would mean the read never woke.
 "$AS" -o "$here/lwpwake.out" "$here/lwpwake.s"

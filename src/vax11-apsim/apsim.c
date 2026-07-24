@@ -1631,15 +1631,25 @@ static int sockopt_g2h(int lvl, int opt, int *hl, int *ho)
 	*hl=lvl; *ho=opt; return 0;
 }
 /* gather guest iov[iovc] into a fresh host buffer (*ptotal = byte count) */
+/* Upper bound on any single guest-driven host allocation (read/write/iov/...).
+ * A guest that asks for more gets a short transfer, which is always legal; the
+ * point is that a bogus or extreme length can neither overflow a size nor make
+ * the host allocate gigabytes.  16 MiB comfortably covers real guest I/O. */
+#define GIOMAX (16u*1024*1024)
+
 static char *iov_gather(uint32_t iovp, uint32_t iovc, long *ptotal)
 {
-	long total=0, off=0; uint32_t i; char *b;
-	for(i=0;i<iovc;i++) total += (int32_t)r32(iovp+i*8+4);
-	if(total<0) total=0;
-	b=malloc(total?total:1);
-	for(i=0;i<iovc;i++){ uint32_t base=r32(iovp+i*8), len=r32(iovp+i*8+4);
-		guest_read(base, b+off, len); off+=len; }
-	*ptotal=total; return b;
+	size_t total=0, off=0; uint32_t i; char *b;
+	if(iovc>1024) iovc=1024;			/* bound the vector count (IOV_MAX) */
+	for(i=0;i<iovc;i++){ int32_t l=(int32_t)r32(iovp+i*8+4);	/* checked, non-negative sum */
+		if(l<=0) continue;
+		if((size_t)l > GIOMAX-total){ total=GIOMAX; break; }
+		total+=(size_t)l; }
+	b=malloc(total?total:1); if(!b){ *ptotal=0; return 0; }
+	for(i=0;i<iovc && off<total;i++){ uint32_t base=r32(iovp+i*8); int32_t l=(int32_t)r32(iovp+i*8+4);
+		size_t c; if(l<=0) continue; c=(size_t)l; if(c>total-off) c=total-off;
+		guest_read(base, b+off, c); off+=c; }
+	*ptotal=(long)off; return b;
 }
 /* scatter n bytes from b into guest iov[iovc] */
 static void iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long n)
@@ -2163,7 +2173,8 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 4: {	/* write(fd,buf,n) */
 		uint32_t fd=sysarg(argbase,0), buf=sysarg(argbase,1), n=sysarg(argbase,2);
 		char *tmp;
-		tmp=malloc(n?n:1); guest_read(buf,tmp,n);
+		if(n>GIOMAX) n=GIOMAX;			/* clamp: a short write is legal */
+		tmp=malloc(n?n:1); if(!tmp){ e=ENOMEM; break; } guest_read(buf,tmp,n);
 		gil_block_enter();			/* a write to a full pipe/socket blocks;
 					 * drop the GIL so siblings run meanwhile */
 		rv=write(fd,tmp,n); if(rv<0)e=errno;
@@ -2358,9 +2369,12 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 121: {	/* writev(fd, iov, iovcnt) -- 4.2 perror() uses this */
 		uint32_t fd=sysarg(argbase,0), iovp=sysarg(argbase,1), n=sysarg(argbase,2), i;
 		long tot=0;
+		if(n>1024) n=1024;
 		for(i=0;i<n;i++){
 			uint32_t base=r32(iovp+i*8), len=r32(iovp+i*8+4);
-			if(len){ char *tmp=malloc(len); guest_read(base,tmp,len);
+			if(len){ char *tmp; if(len>GIOMAX) len=GIOMAX;
+				tmp=malloc(len); if(!tmp){ if(tot==0)e=ENOMEM; break; }
+				guest_read(base,tmp,len);
 				long w=write(fd,tmp,len); free(tmp);
 				if(w<0){ if(tot==0)e=errno; break; }
 				tot+=w; if(w<(long)len) break; }
@@ -2694,20 +2708,23 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		sockaddr_h2g((struct sockaddr*)&ss, sysarg(argbase,1), sysarg(argbase,2)); break; }
 	case 101: {	/* send(fd, buf, len, flags) */
 		uint32_t fd=sysarg(argbase,0),b=sysarg(argbase,1),n=sysarg(argbase,2),fl=sysarg(argbase,3);
-		char *t=malloc(n?n:1); guest_read(b,t,n); rv=send(fd,t,n,fl); if(rv<0)e=errno; free(t); break; }
+		char *t; if(n>GIOMAX) n=GIOMAX; t=malloc(n?n:1); if(!t){ e=ENOMEM; break; }
+		guest_read(b,t,n); rv=send(fd,t,n,fl); if(rv<0)e=errno; free(t); break; }
 	case 102: {	/* recv(fd, buf, len, flags) */
 		uint32_t fd=sysarg(argbase,0),b=sysarg(argbase,1),n=sysarg(argbase,2),fl=sysarg(argbase,3);
-		char *t=malloc(n?n:1); gil_block_enter(); rv=recv(fd,t,n,fl); if(rv<0)e=errno; gil_block_leave();
+		char *t; if(n>GIOMAX) n=GIOMAX; t=malloc(n?n:1); if(!t){ e=ENOMEM; break; }
+		gil_block_enter(); rv=recv(fd,t,n,fl); if(rv<0)e=errno; gil_block_leave();
 		if(rv>=0) guest_write(b,t,rv); free(t); break; }
 	case 133: {	/* sendto(fd, buf, len, flags, to, tolen) */
 		uint32_t fd=sysarg(argbase,0),b=sysarg(argbase,1),n=sysarg(argbase,2),fl=sysarg(argbase,3),to=sysarg(argbase,4);
 		struct sockaddr_storage ss; int hl = to? sockaddr_g2h(to,&ss) : 0;
-		char *t=malloc(n?n:1); guest_read(b,t,n);
+		char *t; if(n>GIOMAX) n=GIOMAX; t=malloc(n?n:1); if(!t){ e=ENOMEM; break; } guest_read(b,t,n);
 		rv=sendto(fd,t,n,fl, (to&&hl>=0)?(struct sockaddr*)&ss:0, hl>0?hl:0); if(rv<0)e=errno; free(t); break; }
 	case 125: {	/* recvfrom(fd, buf, len, flags, from, fromlen) */
 		uint32_t fd=sysarg(argbase,0),b=sysarg(argbase,1),n=sysarg(argbase,2),fl=sysarg(argbase,3),from=sysarg(argbase,4),flp=sysarg(argbase,5);
 		struct sockaddr_storage ss; socklen_t sl=sizeof ss;
-		char *t=malloc(n?n:1); gil_block_enter(); rv=recvfrom(fd,t,n,fl,(struct sockaddr*)&ss,&sl); if(rv<0)e=errno; gil_block_leave();
+		char *t; if(n>GIOMAX) n=GIOMAX; t=malloc(n?n:1); if(!t){ e=ENOMEM; break; }
+		gil_block_enter(); rv=recvfrom(fd,t,n,fl,(struct sockaddr*)&ss,&sl); if(rv<0)e=errno; gil_block_leave();
 		if(rv>=0){ guest_write(b,t,rv); if(from) sockaddr_h2g((struct sockaddr*)&ss,from,flp); } free(t); break; }
 	case 134:	/* shutdown(fd, how) */
 		if(shutdown(sysarg(argbase,0),sysarg(argbase,1))<0) e=errno; break;
@@ -2752,10 +2769,12 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 		uint32_t fd=sysarg(argbase,0), mp=sysarg(argbase,1), fl=sysarg(argbase,2);
 		uint32_t np=r32(mp+0), iovp=r32(mp+8), iovc=r32(mp+12), arp=r32(mp+16), arl=r32(mp+20);
 		struct msghdr mh; struct iovec iv; struct sockaddr_storage ss;
-		char *rb; long total=0; uint32_t i; char cbuf[CMSG_SPACE(16*sizeof(int))];
+		char *rb; size_t total=0; uint32_t i; char cbuf[CMSG_SPACE(16*sizeof(int))];
 		memset(&mh,0,sizeof mh);
-		for(i=0;i<iovc;i++) total += (int32_t)r32(iovp+i*8+4);
-		if(total<0) total=0; rb=malloc(total?total:1);
+		if(iovc>1024) iovc=1024;
+		for(i=0;i<iovc;i++){ int32_t l=(int32_t)r32(iovp+i*8+4);	/* checked, capped sum */
+			if(l<=0) continue; if((size_t)l > GIOMAX-total){ total=GIOMAX; break; } total+=(size_t)l; }
+		rb=malloc(total?total:1); if(!rb){ e=ENOMEM; break; }
 		iv.iov_base=rb; iv.iov_len=total; mh.msg_iov=&iv; mh.msg_iovlen=1;
 		if(np){ mh.msg_name=&ss; mh.msg_namelen=sizeof ss; }
 		if(arp && arl>0){ mh.msg_control=cbuf; mh.msg_controllen=sizeof cbuf; }
@@ -2820,9 +2839,11 @@ static void do_syscall(uint32_t code, uint32_t argbase)
 	case 120: {	/* readv(fd, iov, iovcnt) -- mirror of writev */
 		uint32_t fd=sysarg(argbase,0), iovp=sysarg(argbase,1), n=sysarg(argbase,2), i;
 		long tot=0;
+		if(n>1024) n=1024;
 		for(i=0;i<n;i++){
 			uint32_t base=r32(iovp+i*8), len=r32(iovp+i*8+4);
-			if(len){ char *t=malloc(len); long rd; int se;
+			if(len){ char *t; long rd; int se; if(len>GIOMAX) len=GIOMAX;
+				t=malloc(len); if(!t){ if(tot==0)e=ENOMEM; break; }
 				gil_block_enter(); rd=read(fd,t,len); se=errno; gil_block_leave();
 				if(rd<0){ free(t); if(tot==0)e=se; break; }
 				guest_write(base,t,rd); free(t);
@@ -4371,7 +4392,9 @@ static uint32_t load_elf_obj(const char *path, uint32_t base, char *interp,
 	FILE *f=fopen(path,"rb");
 	unsigned char eh[52], ph[32];
 	uint32_t entry, phoff, phnum, phentsize, i, top=0;
+	long flen;
 	if(!f) die("%s: cannot open", path);
+	fseek(f,0,SEEK_END); flen=ftell(f); fseek(f,0,SEEK_SET);
 	if(fread(eh,1,52,f)!=52) die("%s: short ELF header", path);
 	if(eh[4]!=1 || eh[5]!=1) die("%s: not ELF32 little-endian", path);
 	if(rd16le(eh+18)!=75) die("%s: not EM_VAX (e_machine=%u)", path, rd16le(eh+18));
@@ -4398,9 +4421,12 @@ static uint32_t load_elf_obj(const char *path, uint32_t base, char *interp,
 		}
 		if(ptype!=1) continue;			/* PT_LOAD only */
 		if(pfilesz){
-			unsigned char *seg=malloc(pfilesz);
+			unsigned char *seg;
+			if(flen<0 || (uint64_t)poff+pfilesz > (uint64_t)flen)	/* must fit the file */
+				die("%s: PT_LOAD off/filesz (0x%x/0x%x) exceed the %ld-byte file", path, poff, pfilesz, flen);
+			seg=malloc(pfilesz); if(!seg) die("%s: out of memory loading segment", path);
 			fseek(f, poff, SEEK_SET);
-			if(fread(seg,1,pfilesz,f)!=pfilesz) die("%s: short PT_LOAD read", path);
+			if(fread(seg,1,pfilesz,f)!=pfilesz){ free(seg); die("%s: short PT_LOAD read", path); }
 			guest_write(pvaddr, seg, pfilesz);
 			free(seg);
 		}
@@ -4480,8 +4506,11 @@ static uint32_t load_aout(const char *path)
 		die("%s: not a VAX a.out (magic 0%o)", path, magic);
 	toff = (magic==ZMAGIC)?1024:32;
 	fseek(f,0,SEEK_END); flen=ftell(f); fseek(f,toff,SEEK_SET);
-	buf=malloc(text+data);
-	if(fread(buf,1,text+data,f)!=text+data) die("%s: short read", path);
+	{ uint64_t need=(uint64_t)text+data;		/* checked: no 32-bit wrap, must fit the file */
+	  if(flen<0 || (uint64_t)toff+need > (uint64_t)flen)
+		die("%s: header text/data (0x%x/0x%x) exceed the %ld-byte file", path, text, data, flen);
+	  buf=malloc(need?need:1); if(!buf) die("%s: out of memory loading image", path);
+	  if(fread(buf,1,need,f)!=need) die("%s: short read", path); }
 	fclose(f);
 	if(KernAuto){				/* re-detect the era for each loaded image */
 		Kern = text_uses_42_syscall(buf, text) ? 42 : 41;

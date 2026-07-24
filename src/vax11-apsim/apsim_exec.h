@@ -246,12 +246,20 @@ static void exec(void)
 			int64_t r=sext64(ops[0].val,type)*sext64(ops[1].val,type);
 			store_opnd(&ops[2],type,(uint32_t)r); setNZ(sext((uint32_t)r,type)); CC_V=(sext64((uint32_t)r,type)!=r);CC_C=0; break; }
 		case 0x86: case 0xa6: case 0xc6: {	/* divb2/divw2/divl2 */
-			int32_t a=sext(ops[1].val,type), b=sext(ops[0].val,type);
-			if(b==0){ if(raise_fault(8)) break; CC_V=1; break; } int32_t r=a/b;	/* div0 -> SIGFPE / V */
+			int32_t a=sext(ops[1].val,type), b=sext(ops[0].val,type), r;
+			if(b==0){ if(raise_fault(8)) break; CC_V=1; break; }	/* divide by zero */
+			if(b==-1 && a==(int32_t)0x80000000){			/* INT_MIN/-1: quotient
+					 * unrepresentable -- would trap (SIGFPE) on the host, so guard
+					 * it and set overflow the way the VAX does */
+				store_opnd(&ops[1],type,(uint32_t)a); setNZ(a); CC_V=1; CC_C=0; break; }
+			r=a/b;
 			store_opnd(&ops[1],type,(uint32_t)r); setNZ(sext((uint32_t)r,type)); CC_V=0;CC_C=0; break; }
 		case 0x87: case 0xa7: case 0xc7: {	/* divb3/divw3/divl3 */
-			int32_t a=sext(ops[1].val,type), b=sext(ops[0].val,type);
-			if(b==0){ if(raise_fault(8)) break; CC_V=1; break; } int32_t r=a/b;	/* div0 -> SIGFPE / V */
+			int32_t a=sext(ops[1].val,type), b=sext(ops[0].val,type), r;
+			if(b==0){ if(raise_fault(8)) break; CC_V=1; break; }	/* divide by zero */
+			if(b==-1 && a==(int32_t)0x80000000){
+				store_opnd(&ops[2],type,(uint32_t)a); setNZ(a); CC_V=1; CC_C=0; break; }
+			r=a/b;
 			store_opnd(&ops[2],type,(uint32_t)r); setNZ(sext((uint32_t)r,type)); CC_V=0;CC_C=0; break; }
 
 		/* ---- BIT logic ---- */
@@ -304,6 +312,9 @@ static void exec(void)
 			int32_t dvr=(int32_t)ops[0].val;
 			if(dvr==0){ if(raise_fault(8)) break;		/* div0 -> SIGFPE */
 				CC_V=1; store_opnd(&ops[2],TYPL,0); store_opnd(&ops[3],TYPL,(uint32_t)dvd); break; }
+			if(dvr==-1 && dvd==INT64_MIN){			/* would trap; quotient overflows */
+				CC_V=1; store_opnd(&ops[2],TYPL,(uint32_t)dvd); store_opnd(&ops[3],TYPL,0);
+				setNZ((int32_t)dvd); CC_C=0; break; }
 			{ int64_t q=dvd/dvr, r=dvd%dvr;
 			  CC_V=(q<-2147483648LL||q>2147483647LL);
 			  store_opnd(&ops[2],TYPL,(uint32_t)q); store_opnd(&ops[3],TYPL,(uint32_t)r);
@@ -312,11 +323,13 @@ static void exec(void)
 		/* ---- shift / rotate (EIS) ---- */
 		case 0x78: {	/* ashl  count.rb, src.rl, dst.wl */
 			int cnt=(int8_t)ops[0].val; int32_t s=ops[1].val; int32_t r;
-			if(cnt>=0) r = (cnt>=32)?0:(s<<cnt); else r = (cnt<=-32)?(s<0?-1:0):(s>>(-cnt));
+			/* left shift through unsigned (shifting a negative signed value is UB);
+			 * negative count is an arithmetic right shift, which signed >> already is */
+			if(cnt>=0) r = (cnt>=32)?0:(int32_t)((uint32_t)s<<cnt); else r = (cnt<=-32)?(s<0?-1:0):(s>>(-cnt));
 			store_opnd(&ops[2],TYPL,(uint32_t)r); setNZ(r);CC_V=0;CC_C=0; break; }
 		case 0x79: {	/* ashq  count.rb, src.rq, dst.wq */
 			int cnt=(int8_t)ops[0].val; int64_t s=((int64_t)ops[1].val2<<32)|ops[1].val; int64_t r;
-			if(cnt>=0) r=(cnt>=64)?0:(s<<cnt); else r=(cnt<=-64)?(s<0?-1:0):(s>>(-cnt));
+			if(cnt>=0) r=(cnt>=64)?0:(int64_t)((uint64_t)s<<cnt); else r=(cnt<=-64)?(s<0?-1:0):(s>>(-cnt));
 			store_opnd_q(&ops[2],(uint32_t)r,(uint32_t)(r>>32)); CC_N=r<0;CC_Z=r==0;CC_V=0;CC_C=0; break; }
 		case 0x9c: {	/* rotl  count.rb, src.rl, dst.wl (rotate, count mod 32) */
 			int n=(((int8_t)ops[0].val)%32+32)%32; uint32_t s=ops[1].val;

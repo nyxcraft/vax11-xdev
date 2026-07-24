@@ -25,6 +25,30 @@ itself uses.
     APSIM_DIRFMT directory read() format override: 16-byte (V7/4.1) or 4.2 (FFS)
     APSIM_NET    set to enable BSD sockets (AF_UNIX + AF_INET); off by default
 
+## Threat model — not a sandbox
+
+apsim runs the guest **with the full privileges of the host process/user**.
+Guest `chmk` syscalls become real host syscalls, guest `fork` is a real host
+`fork`, and guest file operations act on real host files.  A guest program can
+therefore do anything the invoking user can do; apsim provides **no isolation
+or confinement**.  Run only guest binaries you trust, exactly as you would trust
+any native program you execute.
+
+`APSIM_ROOT` is a path-remapping **convenience** (so a bundled userland finds
+`/bin`, `/etc`, `/lib`…), **not** a security boundary: a guest path such as
+`/../../etc/passwd`, an intermediate symlink, or a relative path resolved
+against the host CWD can reach files outside the root, and even without that the
+guest could open any host path via ordinary syscalls.  If you need to run
+untrusted guests, wrap the whole apsim process in a real OS sandbox
+(a container, `bwrap`, seccomp, a dedicated unprivileged uid, a VM) — that is
+where confinement belongs, not inside the emulator's path layer.
+
+The interpreter and syscall layer are nonetheless hardened against a *buggy or
+extreme* guest crashing or corrupting the host process: guest-driven host
+allocations are size-capped and NULL-checked, iovec/`a.out`/ELF sizes are
+range-checked against the file, and integer-divide overflow (`INT_MIN / -1`) is
+trapped in-emulator rather than raising a host `SIGFPE`.
+
 ## Status
 
 Verified running genuine 1981 4.1BSD VAX binaries straight off the tape
