@@ -82,7 +82,9 @@ Supporting all of that:
 For the architecture behind these, see the
 **[design documentation](docs/design/00-overview.md)** (a 12-part set). For the
 development history and the bug hunts along the way, see
-**[docs/history.md](docs/history.md)**.
+**[docs/history.md](docs/history.md)**. For what is deliberately *not* done —
+deferred work, approximations, permanent boundaries and known caveats — see
+**[docs/deferred-work.md](docs/deferred-work.md)**.
 
 ## Platform contract
 

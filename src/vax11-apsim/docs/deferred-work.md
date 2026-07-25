@@ -1,0 +1,316 @@
+# Deferred work, caveats and known limitations
+
+A living inventory of what is **not** done in apsim: work deliberately deferred,
+behaviour that is approximate, boundaries that are permanent by design, and
+ideas parked as out-of-scope-but-interesting.
+
+Current as of commit `6331028` (2026-07-25). There are no `TODO`/`FIXME` markers
+in the sources — the code documents decisions at the point they are made, and
+this file is the single place open work is tracked. Keep it that way: when an
+item is closed, delete it here and say so in the commit message.
+
+**Status key** — `OPEN` not started · `PARTIAL` some of it landed · `BY DESIGN`
+a deliberate boundary, not a bug · `WON'T FIX` considered and declined.
+
+**Working rule.** Every behavioural fix lands with a regression probe that fails
+against the pre-fix binary (see [tests/README.md](../tests/README.md)). An item
+below is not "done" until that exists.
+
+---
+
+## 1. Permanent boundaries (BY DESIGN — do not re-litigate)
+
+These are not bugs and are not on the roadmap. They are recorded so a reviewer
+does not file them again.
+
+| Boundary | Why |
+|---|---|
+| **Not a sandbox.** Guest syscalls become real host syscalls with the invoking user's privileges; `APSIM_ROOT` is path convenience, not confinement. | Stated in [README.md](../README.md) and [11-threat-model.md](design/11-threat-model.md). Run untrusted guests inside a real OS sandbox. |
+| **User mode only** — no MMU, no privileged processor state, no device model, no guest kernel. | apsim stands in for the kernel at the `chmk` boundary. Privileged opcodes (`rei`, `ldpctx`, `svpctx`, `mtpr`, `mfpr`, `prober`, `probew`, `chme`/`chms`/`chmu`) correctly fault rather than execute. |
+| **Little-endian LP64 Linux/glibc host**, GCC or Clang, with `-fwrapv` and `-fno-strict-aliasing` required. | Enforced at compile time by `_Static_assert`s in [apsim.h](../apsim.h); documented in the README's *Platform contract*. |
+| **Guest process table _is_ the host process table** — `fork`/`execve`/`wait` are real host operations. | Deliberate: it is what makes job control, ptrace and `ps` work against real host state. |
+
+---
+
+## 2. Instruction set (ISA)
+
+The condition-code, RET-frame, operand-signature and mandatory-fault work is
+done (commits `3951d36`, `6331028`). What remains:
+
+### 2.1 Floating-point exceptional semantics — `OPEN`, highest ISA value
+
+The normal arithmetic is bit-exact softfloat and well tested; the *exceptional*
+paths are not architectural:
+
+- **Reserved operands are not faulted.** A VAX float with sign=1, exponent=0 is
+  a reserved operand and must raise a fault on any read. apsim propagates it as
+  an ordinary value.
+- **Floating overflow saturates** instead of faulting and leaving the
+  destination untouched.
+- **Underflow** is flushed silently; there is no FU trap-enable modelling.
+- **`EMOD` ignores its multiplier-extension operand** (`mulrx`), so the extra
+  8/11/15 fraction bits contribute nothing.
+
+The blocker is structural, and the ISA review named it correctly: the softfloat
+helpers return a bare `Vfp`/`Hfp`, so there is nowhere to report an exception.
+The fix is a result struct (`{value, overflow, underflow, reserved,
+integer_overflow}`) threaded through [vaxfp.h](../../common/vaxfp.h) — the
+bit-exact arithmetic itself does **not** change. The float→integer half of this
+is already done that way (`vfp_to_long_ovf` / `hfp_to_long_ovf` report range
+loss, with the old entry points kept as thin wrappers); extending the same
+pattern to add/sub/mul/div is the remaining work.
+
+**Effort** medium-large · **Risk** medium (touches every FP op) · **Impact** low
+for real binaries (compilers do not emit reserved operands), high for
+conformance.
+
+### 2.2 Interlocked queue validation — `OPEN`
+
+`INSQHI`/`INSQTI`/`REMQHI`/`REMQTI` implement the link manipulation but omit
+quadword-alignment checks, header/entry alias checks, the secondary interlock
+bit, and the reserved-operand faults. Assuming the interlock is always free is
+fine on a uniprocessor user-mode simulator, but the alignment faults and the
+interlock bit are architecturally visible to guest code.
+
+**Effort** small · **Risk** low · **Impact** low (no known consumer).
+
+### 2.3 Field-base access class — `OPEN`, minor
+
+A variable-bit-field base (`.vb`) is encoded in the shared ISA table as
+`ACCR+TYPB`, not a distinct field access class, so the decoder cannot tell a
+field base from an ordinary byte read. Consequence: a **short literal used as a
+field base** — reserved on real hardware — is not faulted. Fixing it means
+adding a field access class to [instrs](../../common/instrs) (or a fixup in
+[vaxisa.h](../../common/vaxisa.h)) and teaching `decode_opnd` about it.
+
+### 2.4 Reserved-mode fault sequencing — `PARTIAL`, documented caveat
+
+A reserved addressing mode is detected during the operand walk and raised
+*after* it, so autoincrement/autodecrement side effects from earlier operands
+have already been applied; a real VAX would not have applied them. This only
+matters to a program that catches SIGILL and resumes — vanishingly unlikely for
+an instruction no assembler emits. Documented at the flag in
+[apsim_core.c](../apsim_core.c). A true fix is a pre-validation pass over all
+specifiers before any side effect.
+
+### 2.5 Opcode coverage — `PARTIAL` (278/388, 71%)
+
+`tests/opcov.sh` reports which opcodes the suite executes. The uncovered set is
+mostly:
+
+- **Privileged / not applicable in user mode** — `rei`, `ldpctx`, `svpctx`,
+  `mtpr`, `mfpr`, `prober`, `probew`, `chme`/`chms`/`chmu`. These are covered by
+  *faulting* correctly, not by executing.
+- **Word/byte ALU variants** — `addw3`, `subw2/3`, `mulw3`, `divw2/3`,
+  `bisw2/3`, `bicw2/3`, `xorw2/3`, `xorb3`, `incb`, `decb`, `mnegw`, `popr`,
+  `pushr`.
+- **G/H converts and arithmetic** — `subg2`, `divg2`, `cvtgb/gw/rgl`,
+  `cvtbg/wg`, `acbg`, `emodg`, `polyg`, and the H equivalents, `cvtdh`,
+  `cvthf/hd`, `movo`, `clrh/clro`, `movah/ao`, `pushah/ao`.
+- **The whole vector unit** — `vvaddf/d/g`, `vsaddf/d/g`, `vvsub*`, `vvmul*`,
+  `vvdiv*`, `vvcmp*`, `vldq`, `vstq`, `vgathq`, `vscatq`, `vsync`, `vvcvt`.
+- `callg`, `bbcs`, `bbsc`, `movpsl`, `bugl`/`bugw`, `xfc`, the escape opcodes.
+
+Note also that this is **presence** coverage (opcode executed ≥ once), not
+semantic coverage — see §5.4.
+
+**Priority order if resumed:** scalar word/byte ALU variants first (cheap,
+real), then G/H converts, then vector.
+
+---
+
+## 3. Syscalls and ABI
+
+Number collisions are closed for the ranges that matter (commits `2e36ed0`,
+`3f3a1d5`): the socket low cluster (27–32), `__getlogin`(49), and the latent
+`compat_*` stubs now report ENOSYS instead of running an unrelated BSD/SysV
+handler. What remains:
+
+### 3.1 Open-flag translation gaps — `OPEN`, concrete and cheap
+
+Verified in the current source:
+
+- **`open`(5) does not translate `O_CLOEXEC` (0x400000), `O_NOFOLLOW`
+  (0x000100) or `O_DIRECTORY` (0x200000)** — it handles only the classic
+  `FNDELAY`/`FAPPEND`/`FCREAT`/`FTRUNC`/`FEXCL` bits. `openat`(468) *does*
+  translate all of them, so the two paths disagree. A NetBSD binary opening
+  with `O_CLOEXEC` silently gets a descriptor that survives `exec`.
+- **`socket`(394)/`socketpair`(135) pass `type` through raw**, so NetBSD's
+  `SOCK_CLOEXEC`/`SOCK_NONBLOCK` (high bits of `type`) are neither honoured nor
+  stripped — they reach the host as unknown type bits.
+
+**Effort** small · **Risk** low · **Impact** medium (fd leaks across `exec`).
+This is the best next syscall item.
+
+### 3.2 `errno_h2g` is a partial table — `PARTIAL`
+
+[apsim_io.c](../apsim_io.c) maps the errnos that differ and passes the rest
+through. Values that coincide are fine; the long tail of host-only errnos is
+unmapped and reaches the guest as a host number.
+
+### 3.3 Other ABI shortfalls — `OPEN`
+
+- **`stat` time fields** — 64-bit `time_t` layout nuances across the NetBSD
+  `compat_50` boundary are not exhaustively verified.
+- **`*at` resolution** — the dirfd is honoured, but resolution is not modelled
+  as strictly parent-relative in all cases; absolute paths take the guest-root
+  mapping and the host call ignores its dirfd, which composes correctly but has
+  not been audited case by case.
+- **Argument validation is best-effort.** Invalid pointers/lengths generally
+  produce a host error rather than a deliberate `EFAULT`/`EINVAL` decided by
+  apsim.
+- **`sigaltstack` state** is tracked (`Gonstack`, `AltSp`) but the full
+  save/restore semantics across nested handlers are not verified.
+
+### 3.4 Personality dispatch shape — `OPEN`, architectural
+
+Dispatch is one shared `switch` plus a `Knetbsd`-gated remap into a private
+`0x1000+` slot range. A per-personality number→operation table (the LUT idea)
+would express the collisions declaratively. It fixes *number* collisions only,
+not ABI *layout* differences (which is where the real work is), and the
+collisions are now concentrated in ~15 handled low numbers — so this is a
+readability/structure investment, not a correctness one.
+
+---
+
+## 4. Signals, threads and process model
+
+### 4.1 `sync_sigign` is process-wide — `OPEN` (concurrency review, bug 8)
+
+[apsim_signal.c](../apsim_signal.c) mirrors the guest's SIG_IGN/blocked state
+for the tty stop signals (`SIGTSTP`/`SIGTTIN`/`SIGTTOU`) to the host with
+`sigaction`, which is **process-wide by definition**. With multiple guest LWPs,
+one LWP blocking `SIGTTOU` flips the host disposition for every thread. A
+per-LWP model needs `pthread_sigmask` on the owning thread plus a
+reference-counted process-wide disposition.
+
+**Impact** low today (the tty-signal path is effectively single-threaded in
+practice) · **Risk** medium to change.
+
+### 4.2 Multithreaded guest `fork` — `BY DESIGN` (documented dependency)
+
+Guest `fork` calls host `fork()` while sibling LWP threads may exist, and the
+child keeps interpreting — calling `malloc`, stdio and pthread routines that are
+not async-signal-safe — before any `exec`. The child reinitialises the pthread
+objects it inherited. This is safe under glibc's implementation but is **not**
+portable POSIX. Alternatives (all declined for now): comprehensive
+`pthread_atfork` handling, rejecting multithreaded fork, or
+serialise-and-reconstruct into a fresh host process. Recorded in the README's
+*Platform contract*.
+
+---
+
+## 5. Testing and infrastructure
+
+### 5.1 Fuzzing beyond the loader — `PARTIAL`
+
+The image-parser fuzzer is done (`make fuzz` / `fuzz-smoke`, see
+[tests/fuzz/README.md](../tests/fuzz/README.md)): `apsim_loadparse.c` is a
+dependency-free unit, so the fuzzer drives exactly the code the real loader
+runs. The remaining targets from the testing review, in value order:
+
+1. **Instruction decoder + one-step executor** — random bytes, registers and
+   condition codes over bounded guest memory; execute exactly one instruction or
+   until a fault. Seed with every opcode and addressing-mode encoding.
+2. **Floating-point helpers** — fuzz F/D/G/H unpack/arith/convert/repack with
+   known-answer vectors plus properties (pack∘unpack stable, convert
+   consistency).
+3. **Syscall marshalling** — guest pointers, lengths, flags, iovecs, msghdrs
+   against a **fake host backend**; must not perform real host syscalls.
+4. **Stateful short instruction sequences** — only inside an outer OS sandbox
+   with a temp filesystem, no network, and resource limits.
+
+The pattern is established: extract a dependency-free unit, give it a
+contract, assert the contract in the target.
+
+### 5.2 No CI — `OPEN` (blocked)
+
+There is no CI workflow because this is a **local repository with no remote**.
+`make check` and `make check-san` exist as the local equivalents. If a remote is
+ever added, the tiers the review proposed are the right shape: per-change
+(GCC + Clang builds, deterministic probes, ASan+UBSan, short fuzz smoke),
+nightly (NetBSD integration, TSan, longer fuzzing), scheduled (multi-hour
+fuzzing, corpus minimisation).
+
+### 5.3 TSan for the LWP tests — `OPEN`
+
+Not yet run; the reviewer's container rejected the process memory layout. The
+LWP/GIL and signal paths are exactly where it would pay.
+
+### 5.4 Coverage is presence, not semantics — `OPEN`
+
+`opcov.sh` records "opcode executed ≥ once". It does not measure addressing
+modes, initial condition-code combinations, operand boundaries/overlap,
+exception vs. successful completion, branch directions, or syscall
+personality × error class. Useful additions: compiler branch/region coverage,
+and semantic counters keyed on `opcode × addressing mode × initial CC ×
+outcome`.
+
+### 5.5 Coupled oracle — `PARTIAL`, structural
+
+Probes are assembled with **this project's own assembler**, which shares its ISA
+table with apsim, so a shared error (wrong opcode, operand width, access class)
+is invisible to an assemble-then-run test. Mitigations in place: hand-encoded
+`.byte` probes ([resmode.s](../tests/resmode.s), the G/H patterns in
+`fltlit.s`), and expected values derived from the architecture manual rather
+than from apsim's output. The real fix is a **differential oracle** — trace
+against an independent VAX implementation (SIMH) and diff register/CC/memory
+state per instruction. That is the single highest-value testing item left.
+
+### 5.6 The NetBSD tier is not hermetic — `OPEN`
+
+`tests/netbsd/rescue.sh` depends on host `hostname`, `/etc/shells`, `/proc`,
+live PTYs, a fixed TCP port (18099) and mutable files inside `NBROOT`, so
+parallel or repeated runs can interfere. It should run in an isolated temp root
+with cleanup traps and a dynamically allocated port. Download integrity is
+already handled (pinned SHA-512 in `fetch-sets.sh`).
+
+---
+
+## 6. Environment caveats (not apsim bugs)
+
+- **WSL2 steps `CLOCK_REALTIME`.** Measured here jumping **±54 s** in both
+  directions while `CLOCK_MONOTONIC` advanced cleanly. Any test that times
+  itself with `date` can fail spuriously — this produced a phantom `sleep 1`
+  failure that looked exactly like an emulator regression. `rescue.sh` now uses
+  `/proc/uptime`. **Never assert on wall-clock deltas**; if a timing test is
+  needed, use a monotonic source.
+- **`vax11-as` emits one pre-existing warning** (`printcounters` conflicting
+  types in `asmain.c`) — vintage K&R source, untouched, not from apsim.
+
+---
+
+## 7. Out of scope, but interesting
+
+Not planned; recorded because they keep coming up.
+
+- **A host abstraction layer** (`host_linux.c` + a small interface) isolating
+  `/proc`, `prctl`, `getdents64`, abstract `AF_UNIX` sockets, `SO_PEERCRED`,
+  `getrandom`, `pipe2`, `SIGSTKFLT` and monotonic condvars — the prerequisite
+  for any non-Linux port. Only worth doing if a second host target is real.
+- **Converting all `-fwrapv`-dependent arithmetic to explicit unsigned modular
+  form.** The flag is required and pinned by the `arithovf` tripwire; the two
+  cases that were UB *even with* the flag (signed left shifts in `EDIV`/`ASHQ`)
+  are already fixed. The rest is churn without behaviour change.
+- **A full-machine simulator** (MMU, privileged state, devices, a real guest
+  kernel). A different project — SIMH already does it.
+- **JIT / threaded dispatch** for interpreter speed. The `-O2` switch dispatch
+  is fast enough that nothing in the suites is interpreter-bound.
+- **Vector unit completion.** Implemented but almost entirely unexercised
+  (§2.5); no real VAX Unix binary in the corpus uses it.
+
+---
+
+## 8. Recently closed (for context)
+
+So the same ground is not re-covered. See the commit for each.
+
+| Area | Closed by |
+|---|---|
+| Reserved addressing modes/operands, INDEX trap, MOVTUC state, CVT overflow V | `6331028` |
+| NetBSD `__getlogin`/`__setlogin`, compat-stub collisions, `__syscall`, `getrandom`, 64-bit `truncate`/`ftruncate` | `3f3a1d5` |
+| Loader split into a pure parser + libFuzzer target | `a066129` |
+| Harness exit-status checks, `set -e` failure handling, sanitizer targets, pinned set checksums | `798d611` |
+| Platform-contract static asserts, cmsg alignment, `strdup` OOM, signal-pipe race, `EDIV`/`ASHQ` shift UB | `edf89ca` |
+| NZVC conformance, RET frame PSW, divide-by-zero SIGFPE, `cvtbf`/`divd3` signatures | `3951d36` |
+| NetBSD socket low cluster (27–32) + msghdr/MSG translation | `2e36ed0` |

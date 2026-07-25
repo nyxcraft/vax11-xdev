@@ -57,6 +57,11 @@ documents give the structure those comments assume. Read the overview first.
 - [11 — Threat model](11-threat-model.md) — what apsim is and is not from a
   security standpoint.
 
+These describe what apsim *does*. For what it deliberately does **not** do —
+deferred work, approximations, permanent boundaries, and known environment
+caveats — see [../deferred-work.md](../deferred-work.md), which is the single
+place open work is tracked (the sources carry no `TODO`/`FIXME` markers).
+
 ## Conventions used throughout
 
 - **guest** = the emulated VAX program (32-bit, big-endian *word order* in the
