@@ -163,6 +163,19 @@ else
 	echo "FAIL"; fail=1
 fi
 
+# NetBSD low-cluster sockets: syscalls 27-32 are recvmsg/sendmsg/recvfrom/accept/
+# getpeername/getsockname (the BSD lineage used those numbers for alarm/fstat/
+# pause/utime/stty/gtty).  Over an AF_LOCAL socketpair: sendmsg/recvmsg carry a
+# data byte and an SCM_RIGHTS fd (NetBSD cmsg layout, translated), then
+# getsockname/getpeername/recvfrom exercise the rest.  Needs sockets (APSIM_NET).
+"$AS" -o "$here/nbsock.out" "$here/nbsock.s"
+printf '%-8s ' nbsock
+if [ "$(APSIM_NET=1 APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/nbsock.out" 2>/dev/null)" = ok ]; then
+	echo "ok    NetBSD sockets 27-32 (recvmsg/sendmsg SCM_RIGHTS, recvfrom, get{sock,peer}name)"
+else
+	echo "FAIL"; fail=1
+fi
+
 # ---- CPU instruction coverage: one self-checking probe per instruction group.
 # Each prints "ok"; on failure it exits with the failing test's id (r11), shown
 # here.  See tests/README.md for the convention and tests/opcov.sh for a report

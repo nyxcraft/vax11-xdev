@@ -137,6 +137,43 @@ syscall_finish(uint32_t code, long rv, long rv2, int e)
 	}
 }
 
+/* NetBSD MSG_* flag bits diverge from the host's above the first three
+ * (OOB/PEEK/DONTROUTE), so a recv/send/recvmsg flag word -- and the msg_flags a
+ * recvmsg reports back -- must be translated per personality rather than passed
+ * through raw.  Callers apply these only under Knetbsd; the BSD lineage's flags
+ * match the host in the bits it actually uses.
+ */
+static int
+msgfl_g2h(uint32_t g)
+{
+	int h = 0;
+
+	if (g & 0x0001) h |= MSG_OOB;
+	if (g & 0x0002) h |= MSG_PEEK;
+	if (g & 0x0004) h |= MSG_DONTROUTE;
+	if (g & 0x0008) h |= MSG_EOR;
+	if (g & 0x0010) h |= MSG_TRUNC;
+	if (g & 0x0020) h |= MSG_CTRUNC;
+	if (g & 0x0040) h |= MSG_WAITALL;
+	if (g & 0x0080) h |= MSG_DONTWAIT;
+	if (g & 0x0400) h |= MSG_NOSIGNAL;
+	return h;
+}
+
+static uint32_t
+msgfl_h2g(int h)
+{
+	uint32_t g = 0;
+
+	if (h & MSG_OOB)       g |= 0x0001;
+	if (h & MSG_PEEK)      g |= 0x0002;
+	if (h & MSG_DONTROUTE) g |= 0x0004;
+	if (h & MSG_EOR)       g |= 0x0008;
+	if (h & MSG_TRUNC)     g |= 0x0010;
+	if (h & MSG_CTRUNC)    g |= 0x0020;
+	return g;
+}
+
 void
 do_syscall(uint32_t code, uint32_t argbase)
 {
@@ -150,6 +187,25 @@ do_syscall(uint32_t code, uint32_t argbase)
 	} /* indirect */
 
 	syscall_trace_enter(code);
+
+	if (Knetbsd) {
+		/* NetBSD reassigned several low syscall numbers that the BSD lineage
+		 * uses for unrelated calls; route them to apsim's canonical socket
+		 * handlers, which live at the compat_43 numbers that modern NetBSD
+		 * binaries never call.  (recvmsg/sendmsg then translate the msghdr
+		 * ancillary format per personality -- see cases 113/114.)  Only these
+		 * low numbers collide; the higher socket numbers (connect 98, bind 104,
+		 * sendto 133, ...) already match NetBSD.
+		 */
+		switch (code) {
+			case 27: code = 113; break; /* recvmsg     (BSD 27 = alarm) */
+			case 28: code = 114; break; /* sendmsg     (BSD 28 = fstat) */
+			case 29: code = 125; break; /* recvfrom    (BSD 29 = pause) */
+			case 30: code = 99;  break; /* accept      (BSD 30 = utime) */
+			case 31: code = 141; break; /* getpeername (BSD 31 = stty)  */
+			case 32: code = 150; break; /* getsockname (BSD 32 = gtty)  */
+		}
+	}
 
 	switch (code) {
 
@@ -1926,7 +1982,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			guest_read(b, t, n);
 			gil_block_enter(); /* a full socket/pipe blocks -> drop the GIL */
-			rv = send(fd, t, n, fl);
+			rv = send(fd, t, n, Knetbsd ? msgfl_g2h(fl) : (int)fl);
 
 			if (rv < 0)
 				e = errno;
@@ -1951,7 +2007,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			gil_block_enter();
-			rv = recv(fd, t, n, fl);
+			rv = recv(fd, t, n, Knetbsd ? msgfl_g2h(fl) : (int)fl);
 
 			if (rv < 0)
 				e = errno;
@@ -1983,7 +2039,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			guest_read(b, t, n);
 			gil_block_enter(); /* a full socket blocks -> drop the GIL */
-			rv = sendto(fd, t, n, fl, (to && hl >= 0) ? (struct sockaddr *)&ss : 0, hl > 0 ? hl : 0);
+			rv = sendto(fd, t, n, Knetbsd ? msgfl_g2h(fl) : (int)fl, (to && hl >= 0) ? (struct sockaddr *)&ss : 0, hl > 0 ? hl : 0);
 
 			if (rv < 0)
 				e = errno;
@@ -2011,7 +2067,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			gil_block_enter();
-			rv = recvfrom(fd, t, n, fl, (struct sockaddr *)&ss, &sl);
+			rv = recvfrom(fd, t, n, Knetbsd ? msgfl_g2h(fl) : (int)fl, (struct sockaddr *)&ss, &sl);
 
 			if (rv < 0)
 				e = errno;
@@ -2147,26 +2203,62 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			if (arp && arl > 0) {
-				int nfds = arl / 4, k;
-				struct cmsghdr *c = (struct cmsghdr *)cbuf;
-				int *fds;
+				int gfds[16], nfds = 0, k;
 
-				if (nfds > 16)
-					nfds = 16;
+				if (Knetbsd) {
+					/* NetBSD msg_control: walk the guest cmsg buffer for a
+					 * SOL_SOCKET/SCM_RIGHTS record (cmsghdr = {len,level,type},
+					 * 4-byte aligned) and lift its fds. */
+					uint32_t off = 0;
 
-				mh.msg_control = cbuf;
-				mh.msg_controllen = CMSG_SPACE(nfds * sizeof(int));
-				c->cmsg_level = SOL_SOCKET;
-				c->cmsg_type = SCM_RIGHTS;
-				c->cmsg_len = CMSG_LEN(nfds * sizeof(int));
-				fds = (int *)CMSG_DATA(c);
+					while (off + 12 <= arl && nfds < 16) {
+						uint32_t clen = r32(arp + off + 0);
+						int lvl = (int)r32(arp + off + 4);
+						int typ = (int)r32(arp + off + 8);
 
-				for (k = 0; k < nfds; k++)
-					fds[k] = (int)r32(arp + k * 4);
+						if (clen < 12)
+							break;
+
+						if (lvl == 0xffff && typ == 1) { /* SOL_SOCKET, SCM_RIGHTS */
+							uint32_t d = 12;
+
+							while (d + 4 <= clen && nfds < 16) {
+								gfds[nfds++] = (int)r32(arp + off + d);
+								d += 4;
+							}
+						}
+
+						off += (clen + 3u) & ~3u; /* CMSG_ALIGN */
+					}
+				}
+				else { /* 4.3 msg_accrights: a raw array of fds */
+					int n = (int)(arl / 4);
+
+					if (n > 16)
+						n = 16;
+
+					for (k = 0; k < n; k++)
+						gfds[nfds++] = (int)r32(arp + k * 4);
+				}
+
+				if (nfds > 0) {
+					struct cmsghdr *c = (struct cmsghdr *)cbuf;
+					int *fds;
+
+					mh.msg_control = cbuf;
+					mh.msg_controllen = CMSG_SPACE(nfds * sizeof(int));
+					c->cmsg_level = SOL_SOCKET;
+					c->cmsg_type = SCM_RIGHTS;
+					c->cmsg_len = CMSG_LEN(nfds * sizeof(int));
+					fds = (int *)CMSG_DATA(c);
+
+					for (k = 0; k < nfds; k++)
+						fds[k] = gfds[k];
+				}
 			} /* guest fd == host fd */
 
 			gil_block_enter(); /* a full socket blocks -> drop the GIL */
-			rv = sendmsg(fd, &mh, fl);
+			rv = sendmsg(fd, &mh, Knetbsd ? msgfl_g2h(fl) : (int)fl);
 
 			if (rv < 0)
 				e = errno;
@@ -2230,7 +2322,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			gil_block_enter();
-			rv = recvmsg(fd, &mh, fl);
+			rv = recvmsg(fd, &mh, Knetbsd ? msgfl_g2h(fl) : (int)fl);
 
 			if (rv < 0)
 				e = errno;
@@ -2249,30 +2341,63 @@ do_syscall(uint32_t code, uint32_t argbase)
 				sockaddr_h2g((struct sockaddr *)&ss, np, mp + 4); /* addr + msg_namelen */
 
 			if (arp) {
-				int got = 0;
-
-				struct cmsghdr *c; /* received fds -> msg_accrights */
+				int hfds[16], got = 0, k;
+				struct cmsghdr *c;
 
 				for (c = CMSG_FIRSTHDR(&mh); c; c = CMSG_NXTHDR(&mh, c))
 
 					if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS) {
-						int n = (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int)), k;
+						int n = (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int)), j;
 						int *fds = (int *)CMSG_DATA(c);
 
-						for (k = 0; k < n; k++) {
-							if ((uint32_t)(got * 4) < arl) {
-								w32(arp + got * 4, fds[k]);
-								got++;
-							}
+						for (j = 0; j < n; j++)
+							if (got < 16)
+								hfds[got++] = fds[j];
 							else
-								close(fds[k]); /* no room in the guest's
-										* msg_accrights: the kernel already
-										* installed this host fd in our table,
-										* so close it or it leaks */
-						}
+								close(fds[j]); /* can't track it: close so it doesn't leak */
 					}
 
-				w32(mp + 20, got * 4);
+				if (Knetbsd) {
+					/* Write a NetBSD SCM_RIGHTS cmsg into msg_control (arp),
+					 * bounded by the guest's msg_controllen (arl); set
+					 * msg_controllen and msg_flags (MSG_CTRUNC if an fd didn't
+					 * fit).  cmsghdr = {len,level,type}, fds follow at +12. */
+					int fit = arl >= 12 ? (int)((arl - 12) / 4) : 0;
+
+					if (fit > got)
+						fit = got;
+
+					for (k = fit; k < got; k++)
+						close(hfds[k]); /* didn't fit: close so the host fd doesn't leak */
+
+					if (fit > 0) {
+						w32(arp + 0, 12u + (uint32_t)fit * 4); /* cmsg_len   */
+						w32(arp + 4, 0xffff);		       /* SOL_SOCKET */
+						w32(arp + 8, 1);		       /* SCM_RIGHTS */
+
+						for (k = 0; k < fit; k++)
+							w32(arp + 12 + k * 4, (uint32_t)hfds[k]);
+
+						w32(mp + 20, 12u + (uint32_t)fit * 4); /* msg_controllen */
+					}
+					else
+						w32(mp + 20, 0);
+
+					w32(mp + 24, msgfl_h2g(mh.msg_flags) | (fit < got ? 0x20u : 0)); /* msg_flags */
+				}
+				else { /* 4.3 msg_accrights: a raw fd array at msg_accrights */
+					int wr = 0;
+
+					for (k = 0; k < got; k++)
+						if ((uint32_t)(wr * 4) < arl) {
+							w32(arp + wr * 4, (uint32_t)hfds[k]);
+							wr++;
+						}
+						else
+							close(hfds[k]);
+
+					w32(mp + 20, wr * 4);
+				}
 			}
 
 			break;
