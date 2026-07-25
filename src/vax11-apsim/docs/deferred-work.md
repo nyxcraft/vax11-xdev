@@ -43,33 +43,26 @@ does not file them again.
 The condition-code, RET-frame, operand-signature and mandatory-fault work is
 done (commits `3951d36`, `6331028`). What remains:
 
-### 2.1 Floating-point exceptional semantics — `OPEN`, highest ISA value
+### 2.1 Floating-point exceptional semantics — `PARTIAL`
 
-The normal arithmetic is bit-exact softfloat and well tested; the *exceptional*
-paths are not architectural:
+Done: reserved operands, floating overflow and floating divide-by-zero now raise
+the faults the architecture requires (SIGILL for a reserved operand, SIGFPE for
+the arithmetic faults) with the destination left untouched, and EMOD honours its
+multiplier-extension operand, splitting an unrounded product. What remains:
 
-- **Reserved operands are not faulted.** A VAX float with sign=1, exponent=0 is
-  a reserved operand and must raise a fault on any read. apsim propagates it as
-  an ordinary value.
-- **Floating overflow saturates** instead of faulting and leaving the
-  destination untouched.
-- **Underflow** is flushed silently; there is no FU trap-enable modelling.
-- **`EMOD` ignores its multiplier-extension operand** (`mulrx`), so the extra
-  8/11/15 fraction bits contribute nothing.
+- **Underflow has no trap-enable modelling.** Flushing to zero is the correct
+  behaviour with FU clear, which is the default, so this is right for ordinary
+  code — but a program that sets FU (via `bispsw $0x40`) to request underflow
+  traps will not get them, because apsim does not model the PSW trap-enable bits
+  (`IV`, `FU`, `DV`, `T`) at all. Integer overflow's `IV` enable has the same
+  gap. Modelling those four bits is the prerequisite for both.
+- **Vector arithmetic exceptions are not raised.** The vector unit's divide and
+  arithmetic deliberately do not route through the scalar fault path, because
+  VAX vector exceptions are recorded in vector state rather than faulting the
+  scalar instruction; that state is not modelled.
 
-The blocker is structural, and the ISA review named it correctly: the softfloat
-helpers return a bare `Vfp`/`Hfp`, so there is nowhere to report an exception.
-The fix is a result struct (`{value, overflow, underflow, reserved,
-integer_overflow}`) threaded through [vaxfp.h](../../common/vaxfp.h) — the
-bit-exact arithmetic itself does **not** change. The float→integer half of this
-is already done that way (`vfp_to_long_ovf` / `hfp_to_long_ovf` report range
-loss, with the old entry points kept as thin wrappers); extending the same
-pattern to add/sub/mul/div is the remaining work.
-
-**Effort** medium-large · **Risk** medium (touches every FP op) · **Impact**
-high — this is silently-wrong arithmetic, not a missing diagnostic: a program
-that overflows gets a saturated number where the hardware would have faulted,
-and EMOD returns wrong values outright.
+**Effort** medium · **Risk** low · **Impact** medium — the remaining cases are
+opt-in behaviour (a program must enable the traps), not silent wrong answers.
 
 ### 2.2 Interlocked queue validation — `OPEN`
 
@@ -159,13 +152,31 @@ translator, `2974de9`). What is left in the socket layer:
 truncation in particular is a latent wrong-answer bug for any guest that names a
 socket with a path longer than 14 bytes.
 
-### 3.2 `errno_h2g` is a partial table — `PARTIAL`
+### 3.2 Unknown `sysctl` nodes succeed with an empty result — `OPEN`
+
+`__sysctl`'s fallback returns success with `oldlen` = 0 and the caller's buffer
+untouched, so a program cannot tell "unsupported node" from "empty answer" and
+happily uses whatever was in the buffer. This is how a real bug hid: `ps` read
+`KERN_FSCALE` as zero and divided `p_pctcpu` by it, which produced silent
+nonsense until floating divide-by-zero started faulting properly and turned it
+into a crash. `KERN_FSCALE`/`KERN_CCPU` and the `HW_PHYSMEM`/`USERMEM`(+64)/
+`BYTEORDER`/`ALIGNBYTES` nodes are now answered, but the permissive default
+remains and will hide the next one.
+
+Returning `ENOENT` for genuinely unknown nodes would be honest and would let
+callers take their fallback path; the risk is that some guest currently depends
+on the permissive behaviour, so it needs a careful sweep rather than a flip.
+
+**Effort** small · **Risk** medium (behaviour change on an untested surface) ·
+**Impact** medium — it is a bug *concealer*.
+
+### 3.3 `errno_h2g` is a partial table — `PARTIAL`
 
 [apsim_io.c](../apsim_io.c) maps the errnos that differ and passes the rest
 through. Values that coincide are fine; the long tail of host-only errnos is
 unmapped and reaches the guest as a host number.
 
-### 3.3 Other ABI shortfalls — `OPEN`
+### 3.4 Other ABI shortfalls — `OPEN`
 
 - **`stat` time fields** — 64-bit `time_t` layout nuances across the NetBSD
   `compat_50` boundary are not exhaustively verified.
@@ -179,7 +190,7 @@ unmapped and reaches the guest as a host number.
 - **`sigaltstack` state** is tracked (`Gonstack`, `AltSp`) but the full
   save/restore semantics across nested handlers are not verified.
 
-### 3.4 Personality dispatch shape — `OPEN`, architectural
+### 3.5 Personality dispatch shape — `OPEN`, architectural
 
 Dispatch is one shared `switch` plus a `Knetbsd`-gated remap into a private
 `0x1000+` slot range. A per-personality number→operation table (the LUT idea)
@@ -327,6 +338,7 @@ So the same ground is not re-covered. See the commit for each.
 | Area | Closed by |
 |---|---|
 | socket/socketpair creation-flag translation; unmappable families refused | `2974de9` |
+| FP reserved-operand/overflow/div-zero faults; EMOD multiplier extension; KERN_FSCALE + HW sysctls | `3500579` |
 | open(2)/openat(2) flag translation unified; System V open flag values; open-time file locks | `707cc02` |
 | Reserved addressing modes/operands, INDEX trap, MOVTUC state, CVT overflow V | `6331028` |
 | NetBSD `__getlogin`/`__setlogin`, compat-stub collisions, `__syscall`, `getrandom`, 64-bit `truncate`/`ftruncate` | `3f3a1d5` |
