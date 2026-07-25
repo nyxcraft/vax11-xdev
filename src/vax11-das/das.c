@@ -379,7 +379,7 @@ static int Iaddr;	/* address of the instruction currently being decoded */
 /* ---- operand decode --------------------------------------------------------
  * Decode one operand specifier starting at file offset *po (address *paddr).
  * access/type describe what this instruction's table says the operand is.
- * Advances *po/*paddr past the specifier and any extension bytes.
+ * Advances *po and *paddr past the specifier and any extension bytes.
  *
  * Sets OpAddrValid/OpAddrValue whenever the operand resolves to an address
  * (PC-relative or absolute) -- this happens for perfectly ordinary data

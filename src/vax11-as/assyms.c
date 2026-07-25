@@ -84,7 +84,7 @@ syminstall()
 			continue;
 		p1 = ip->s_name;
 		p2 = yytext;
-		while (*p2++ = *p1++);
+		while ((*p2++ = *p1++)) ;
 		hp = lookup(0);		/* 0 => don't install this*/
 		if (*hp==NULL) {
 			*hp = (struct symtab *)ip;

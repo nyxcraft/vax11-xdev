@@ -266,7 +266,9 @@ restlab:
 		nforgotten++;
 		np = stpt;
 		if (locxp->e_xtype != XABS) 
-			("Illegal lsym");
+			yyerror("Illegal lsym");	/* the call verb was missing:
+							 * the diagnostic was a bare
+							 * string with no effect */
 		np->s_value=locxp->e_xvalue;
 		np->s_type=XABS;
 		np->s_tag = ILSYM;
@@ -391,7 +393,7 @@ restlab:
 			bitfield |= field_value << bitoff;
 			bitoff += field_width;
 		}
-		if ( auxval = (val == CM)) shift;
+		if ( (auxval = (val == CM)) ) shift;
 		xp = explist;
 	    } while (auxval);
 	}	/*existed an expression  at all*/
@@ -968,7 +970,7 @@ restlab:
 				dotp->e_xvalue += 8;
 			else
 				outrel(locxp, TYPQ);
-			if (auxval = (val == CM)) shift;
+			if ( (auxval = (val == CM)) ) shift;
 			xp = explist;
 		    } while (auxval);
 		}
@@ -1093,7 +1095,7 @@ restlab:
 			bwrite((char *)&z, 4, txtfil);
 			dotp->e_xvalue += 8;		/* account for the high half */
 		}
-		if (auxval = (val == CM)) shift;
+		if ( (auxval = (val == CM)) ) shift;
 		xp = explist;
 	    } while (auxval);
 	}
@@ -1143,7 +1145,10 @@ int funnyreg(val, regnoback)		/*what the read head will sit on*/
 
 	expr(locxp, val);	/*and leave the current read head with value*/
 	if ( (passno == 2) &&
-	    (   locxp->e_xtype & XTYPE != XABS
+	    (   (locxp->e_xtype & XTYPE) != XABS	/* parens: & binds looser than !=, so the
+						 * original tested e_xtype&1, not the type
+						 * field -- a non-absolute register
+						 * expression passed validation */
 	     || locxp->e_xvalue < 0
 	     || locxp->e_xvalue >= 16 
 	    )

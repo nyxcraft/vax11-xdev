@@ -433,7 +433,11 @@ void unpack_ps(uint32_t ps);
 void w16(uint32_t va, uint16_t v);
 void w32(uint32_t va, uint32_t v);
 void wb(uint32_t va, unsigned char v);
-_Noreturn void die(const char *fmt, ...);
+/* printf-annotated so every die() call site gets its format string checked
+ * against its arguments (the platform contract is GCC or Clang, both of
+ * which support the attribute).  It also tells Clang that the vfprintf
+ * inside die() is forwarding a checked format, not an arbitrary one. */
+_Noreturn void die(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void *xmalloc(size_t n);
 void *xcalloc(size_t nmemb, size_t size);
 void *xrealloc(void *old, size_t n);

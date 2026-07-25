@@ -65,6 +65,19 @@ long	jxxxtunnel = 0;		/* jumps resolved by tunnelling */
 long	lgtmpfile = 0;		/* bytes written to the interpass temp file */
 int	nbadjxsegs = 0;		/* segments with a jxxx spanning an over-max .align */
 
+/*
+ * The two -C/-v report writers are defined after main() but called from inside
+ * it.  Without these prototypes the call sites conjure an implicit declaration
+ * taking no arguments, which then conflicts with the old-style definitions --
+ * the one warning this file still produced.  Prototyped (rather than declared
+ * old-style as `void printcounters();`) so the declaration stays unambiguous
+ * under a standard where an empty parameter list means "no parameters"; FILE *
+ * is not subject to the default argument promotions, so a prototype and the
+ * K&R definitions below remain compatible.
+ */
+void	printcounters(FILE *);
+void	printversion(FILE *);
+
 #ifdef DEBUG
 int 	debug = 0;
 int	toktrace = 0;

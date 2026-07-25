@@ -26,6 +26,18 @@ OPT    ?= -O2
 COMMON  = ../common
 BIN     = ../../bin
 
+# as/das are built by GCC.  Clang is deliberately NOT accommodated here: it
+# treats a declaration without a prototype as a zero-parameter prototype, which
+# miscompiles this K&R code's call sites -- a clang-built as compiles but then
+# fails to parse any input.  Its ~85 -Wdeprecated-non-prototype warnings are the
+# signal for that, so they are left loud rather than suppressed; silencing them
+# would turn a visible problem into a silently broken assembler.  (apsim, which
+# is modern C, does build clean under both compilers.)
+#
+# -Wparentheses and -Wunused-value are likewise NOT suppressed.  They earn their
+# keep: they are what exposed `e_xtype & XTYPE != XABS` (& binds looser than !=,
+# so it tested the wrong bits) and a bare `("Illegal lsym");` that had lost its
+# call verb -- both real bugs, fixed in asparse.c rather than silenced.
 COMPAT  = -std=gnu17 -fcommon -fwrapv -fno-strict-aliasing \
           -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-unused-result \
           -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast -Wno-format \
