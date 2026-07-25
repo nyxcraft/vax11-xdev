@@ -64,18 +64,20 @@ multiplier-extension operand, splitting an unrounded product. What remains:
 **Effort** medium · **Risk** low · **Impact** medium — the remaining cases are
 opt-in behaviour (a program must enable the traps), not silent wrong answers.
 
-### 2.2 Interlocked queue validation — `OPEN`
+### 2.2 Interlocked queue reserved-operand cases — `PARTIAL`
 
-`INSQHI`/`INSQTI`/`REMQHI`/`REMQTI` implement the link manipulation but omit
-quadword-alignment checks, header/entry alias checks, the secondary interlock
-bit, and the reserved-operand faults. Assuming the interlock is always free is
-fine on a uniprocessor user-mode simulator, but the alignment faults and the
-interlock bit are architecturally visible to guest code.
+Done: `INSQHI`/`INSQTI`/`REMQHI`/`REMQTI` now enforce quadword alignment of the
+header (and of an inserted entry), reject an entry that aliases the header, and
+honour the secondary interlock — bit 0 of the header's forward link — by doing
+nothing and reporting C=1 when the queue is marked busy.
 
-**Effort** small · **Risk** low · **Impact** medium — the alignment fault and
-the interlock bit are architecturally visible, so a guest that relies on either
-(a queue built on a misaligned header, or code that tests the interlock) sees
-behaviour no VAX would produce.
+What remains is narrow: a queue whose links are *corrupt* (an entry that is
+itself misaligned, reached by following a link rather than supplied as an
+operand) is still traversed rather than faulted. The architecture validates the
+entry it reaches; apsim validates only the operands it was given.
+
+**Effort** small · **Risk** low · **Impact** low — it needs an already-corrupt
+queue to observe.
 
 ### 2.3 Field-base access class — `OPEN`, minor
 
@@ -338,6 +340,7 @@ So the same ground is not re-covered. See the commit for each.
 | Area | Closed by |
 |---|---|
 | socket/socketpair creation-flag translation; unmappable families refused | `2974de9` |
+| Interlocked queue alignment/alias/interlock checks; misc.s queue test made layout-independent | `fa2bb0c` |
 | FP reserved-operand/overflow/div-zero faults; EMOD multiplier extension; KERN_FSCALE + HW sysctls | `3500579` |
 | open(2)/openat(2) flag translation unified; System V open flag values; open-time file locks | `707cc02` |
 | Reserved addressing modes/operands, INDEX trap, MOVTUC state, CVT overflow V | `6331028` |
