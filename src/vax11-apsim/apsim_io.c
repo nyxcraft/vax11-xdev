@@ -1,5 +1,148 @@
 #include "apsim.h"
 
+/* apsim_io.c -- the kernel-side data translators.  Sections below, in order:
+ * guest<->host path/string translation, directory snapshotting, errno mapping,
+ * stat/statvfs, sockets, termios, execve argument gathering, System V IPC
+ * structure conversion, kqueue, and /proc scanning.  See 08-io-filesystem.md.
+ */
+
+/* ---- guest path & string translation ------------------------------------ *
+ * hostpath*() map a guest pathname to a host path under APSIM_ROOT -- a
+ * convenience remapping, NOT confinement (see 11-threat-model.md).  gstr()
+ * reads a guest C string verbatim.  Foundational: most syscalls here and in
+ * apsim_syscall.c resolve their path arguments through these.
+ */
+
+/* Re-root absolute symlinks: a guest tree extracted from a real distribution
+ * is full of links like /usr/libexec/ld.elf_so -> /libexec/ld.elf_so, whose
+ * targets must resolve under APSIM_ROOT (as chroot would), not on the host.
+ * The host kernel handles relative links naturally; only an absolute target
+ * needs rewriting.  Iterate for chains; give up (leave the path as-is) after
+ * a few hops or on any non-link.
+ */
+
+static void
+reroot_links(char *b, size_t bsz)
+{
+	char t[1024];
+	ssize_t n;
+	int hops;
+
+	if (!Root)
+		return;
+
+	if (!strncmp(b, "/dev/", 5))
+		return; /* host devices stay host devices --
+			 * /dev/stdin itself is an absolute
+			 * symlink (/proc/self/fd/0) that
+			 * must resolve on the host
+			 */
+
+	for (hops = 0; hops < 8; hops++) {
+		n = readlink(b, t, sizeof t - 1);
+
+		if (n <= 0 || t[0] != '/')
+			return;
+
+		t[n] = 0;
+		snprintf(b, bsz, "%s%s", Root, t);
+	}
+}
+
+/* hostpath_nf: root-map WITHOUT resolving a final absolute symlink -- for the
+ * l-family and link-manipulating syscalls (lstat/readlink/unlink/rename/...),
+ * which must operate on the link itself; rerooting there would, e.g., make a
+ * guest unlink() of a symlink delete its target.
+ */
+
+char *
+hostpath_nf(uint32_t gva)
+{
+	static char bufs[4][2048];
+	static int bi;
+	char *b = bufs[bi = (bi + 1) & 3];
+	char g[1024];
+	int i = 0;
+
+	while (i < 1023) {
+		char c = rb(gva++);
+
+		g[i++] = c;
+
+		if (!c)
+			break;
+	}
+
+	g[i] = 0;
+
+	/* device files pass through to the host (the controlling terminal,
+	 * /dev/null, etc.) rather than being rewritten under the guest root --
+	 * curses/rogue open /dev/tty for their raw-mode terminal I/O
+	 */
+
+	if (!strncmp(g, "/dev/", 5))
+		snprintf(b, 2048, "%s", g);
+	else if (Root && g[0] == '/')
+		snprintf(b, 2048, "%s%s", Root, g);
+	else
+		snprintf(b, 2048, "%s", g);
+
+	return b;
+}
+
+char *
+hostpath(uint32_t gva)
+{
+	char *b = hostpath_nf(gva);
+
+	reroot_links(b, 2048);
+	return b;
+}
+
+/* map a host-side C string through the same guest-root rule (loader paths
+ * like a PT_INTERP's /libexec/ld.elf_so, which never sat in guest memory)
+ */
+
+char *
+hostpath_s(const char *g)
+{
+	static char b[2048];
+
+	if (!strncmp(g, "/dev/", 5))
+		snprintf(b, 2048, "%s", g);
+	else if (Root && g[0] == '/') {
+		snprintf(b, 2048, "%s%s", Root, g);
+		reroot_links(b, 2048);
+	}
+	else
+		snprintf(b, 2048, "%s", g);
+
+	return b;
+}
+
+/* read a guest C string verbatim (no root mapping); rotating buffers */
+
+char *
+gstr(uint32_t gva)
+{
+	static char bufs[2][1024];
+	static int gi;
+	char *b = bufs[gi ^= 1];
+	int i = 0;
+
+	while (i < 1023) {
+		char c = rb(gva++);
+
+		b[i++] = c;
+
+		if (!c)
+			break;
+	}
+
+	b[i] = 0;
+	return b;
+}
+
 /* ---- directory reading -------------------------------------------------- *
  * Unix reads directories with read() on the directory fd -- but Linux refuses
  * read() on a directory, so at open() we snapshot the guest-visible directory
@@ -904,6 +1047,22 @@ do_tty(int fd, uint32_t request, uint32_t argp)
 
 			return 0; /* accept other tty ioctls silently */
 	}
+}
+
+/* stat() ownership as the guest sees it: files owned by the invoking host
+ * user belong to the guest identity (so APSIM_UID=0 makes them root's)
+ */
+
+uint32_t
+map_uid(uid_t u)
+{
+	return u == getuid() ? (uint32_t)Guid : (uint32_t)u;
+}
+
+uint32_t
+map_gid(gid_t g)
+{
+	return g == getgid() ? (uint32_t)Ggid : (uint32_t)g;
 }
 
 /* write a host struct stat into the guest's 32-byte 4.1 stat layout */

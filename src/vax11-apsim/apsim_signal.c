@@ -2,7 +2,7 @@
 
 /* apsim_signal.c -- despite the historical banner this file once carried, it
  * owns four subsystems, banner-delimited below:
- *   1. guest identity + address-space globals (Root, Brk, uid/gid mapping)
+ *   1. guest identity + address-space globals (Root, Brk, Guid/Ggid credentials)
  *   2. signal delivery -- both ABIs, the host-signal catcher + self-pipe,
  *      sigcontext/sigreturn, and the NetBSD native signal trampolines
  *   3. ptrace -- the opt-in cooperative debug channel (tracee and tracer sides)
@@ -15,23 +15,7 @@
 const char *Root;	/* guest root dir (APSIM_ROOT) */
 uint32_t Brk;		/* current guest program break */
 uint32_t Gsig[32];	/* guest signal handlers (recorded) */
-int Guid = 1, Ggid = 1; /* guest credentials (APSIM_UID/GID) */
-
-/* stat() ownership as the guest sees it: files owned by the invoking host
- * user belong to the guest identity (so APSIM_UID=0 makes them root's)
- */
-
-uint32_t
-map_uid(uid_t u)
-{
-	return u == getuid() ? (uint32_t)Guid : (uint32_t)u;
-}
-
-uint32_t
-map_gid(gid_t g)
-{
-	return g == getgid() ? (uint32_t)Ggid : (uint32_t)g;
-}
+int Guid = 1, Ggid = 1; /* guest credentials (APSIM_UID/GID); map_uid/map_gid live in apsim_io.c */
 
 /* ---- signal delivery (4.1 one-shot ssig + 4.2 reliable sigvec) --------- *
  * Gsig[s] is the guest's disposition for guest signal s: 0=SIG_DFL, 1=SIG_IGN,

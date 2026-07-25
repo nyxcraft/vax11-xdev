@@ -201,7 +201,7 @@ historical reasons; they are pure path utilities).
 
 ### 2.1 hostpath_nf — root-map without following
 
-`apsim_lwp.c:hostpath_nf(gva)` reads a guest C string out of guest memory and
+`apsim_io.c:hostpath_nf(gva)` reads a guest C string out of guest memory and
 returns a host path in one of four static rotating 2048-byte buffers (four, so
 several path arguments to one syscall can be live at once):
 
@@ -218,8 +218,8 @@ symlink.
 
 ### 2.2 hostpath — root-map and re-root symlinks
 
-`apsim_lwp.c:hostpath(gva)` is `hostpath_nf` followed by
-`apsim_lwp.c:reroot_links(b, 2048)`. A guest tree extracted from a real
+`apsim_io.c:hostpath(gva)` is `hostpath_nf` followed by
+`apsim_io.c:reroot_links(b, 2048)`. A guest tree extracted from a real
 distribution is full of absolute symlinks like
 `/usr/libexec/ld.elf_so -> /libexec/ld.elf_so`, whose targets must resolve
 *inside* `APSIM_ROOT` (as they would under `chroot`), not on the host.
@@ -245,9 +245,9 @@ link-manipulating calls — `lstat`, `readlink`, `unlink`, `rename`, `symlink`,
 final link, a guest `unlink()` of a symlink would delete the link's *target*
 instead of the link.
 
-`apsim_lwp.c:hostpath_s(const char *g)` applies the same rule to a host-side C
+`apsim_io.c:hostpath_s(const char *g)` applies the same rule to a host-side C
 string that never sat in guest memory — the loader uses it for a `PT_INTERP`
-path such as `/libexec/ld.elf_so`. `apsim_lwp.c:gstr(gva)` reads a guest string
+path such as `/libexec/ld.elf_so`. `apsim_io.c:gstr(gva)` reads a guest string
 with **no** mapping at all, for arguments that are not paths.
 
 ### 2.4 This is convenience, not confinement
@@ -324,7 +324,7 @@ three `stat` layouts (one per era) and one `statvfs`.
 
 ### 4.1 map_uid / map_gid
 
-`apsim_signal.c:map_uid`/`map_gid` translate ownership as the guest should see
+`apsim_io.c:map_uid`/`map_gid` translate ownership as the guest should see
 it: a file owned by the *invoking host user* is reported as owned by the guest
 identity `Guid`/`Ggid` (`APSIM_UID`/`APSIM_GID`, default 1).
 
