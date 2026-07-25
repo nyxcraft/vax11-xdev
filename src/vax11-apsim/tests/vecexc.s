@@ -1,44 +1,49 @@
-/* Vector arithmetic exceptions: recorded now, reported at a synchronization
- * point.
+/* Vector arithmetic exceptions: recorded, then reported at the NEXT vector
+ * instruction.
  *
  * A vector processor runs ahead of the scalar one, so it cannot fault the
  * instruction that issued an operation -- by the time an element divides by
  * zero, the scalar processor is somewhere else entirely.  The architecture
- * therefore splits the two halves: the exception is RECORDED in vector state,
- * and the program is told at a synchronization point.  apsim used to do
- * neither, and the divide by zero was visible only as a poisoned element.
+ * (VAX MACRO and Instruction Set Reference, ch.10) therefore separates the two:
  *
- *   1  a vector divide by zero records VECS = divide-by-zero and sets the VDRM
- *      bit for the DESTINATION register, and the element still holds the
- *      reserved-operand pattern
- *   2  VDRM accumulates: a second failing operation into a different register
- *      leaves both bits set, so one read names every register to distrust
- *   3  a reserved-operand source outranks a divide by zero -- the condition
- *      kept is the highest-priority one, not the last one seen
- *   4  VSYNC reports it: SIGFPE, with si_code naming the condition
- *   5  VAER is STICKY -- the handler can read it, and a second VSYNC without
- *      acknowledging reports again
- *   6  writing VDRM (MTVP 4) acknowledges: VSYNC is then silent
- *   7  floating underflow is enable-gated by control word bit 13 (EXC), the
- *      way PSW<FU> gates the scalar one: without EXC it flushes to zero and
- *      records nothing
- *   8  with EXC set, the same underflow is recorded
- *   9  integer overflow is gated the same way (PSW<IV>'s counterpart)
- *  10  a clean operation records nothing, and VSYNC over it is silent
+ *   the exception is RECORDED in the Vector Arithmetic Exception Register and
+ *   a default result is written into the destination element, and the vector
+ *   processor DISABLES itself (VPSR<AEX> set, VPSR<VEN> cleared, 10.6.3);
  *
- * MTVP/MFVP regnum: 0=VLR 1=VMRlo 2=VMRhi 3=VCR 4=VAER.VDRM 5=VAER.VECS.
- * VECS: 1 divide-by-zero, 2 reserved operand, 4 overflow, 6 underflow,
- * 8 integer overflow.  These numbers are an apsim convention -- the real ones
- * are in a manual figure -- exactly like the MTVP register numbers and the
- * VCMP relation codes this probe already relies on.
+ *   the next vector instruction the scalar processor issues -- any of them,
+ *   MFVP and MTVP included -- then takes a vector-processor-disabled FAULT,
+ *   and that is where software finds out.
+ *
+ * VAER and VPSR are internal processor registers reached with MFPR/MTPR, which
+ * is privileged, so a user-mode program never reads them: the KERNEL fields the
+ * fault and reports to the process.  apsim is the kernel, so the fault surfaces
+ * as SIGFPE with the si_code the recorded condition implies.  That is why the
+ * checks below observe the SIGNAL and the ELEMENT, never a register.
+ *
+ *   1  a divide by zero does NOT fault the instruction that issued it
+ *   2  it writes the architected default result: a reserved operand carrying
+ *      the exception type, sign<15>=1, exponent 0, ETYPE<3:0> = 2 for divide
+ *      by zero (Figure 10.13, Table 10.16) -- so the element says WHY, and any
+ *      ordinary floating instruction that reads it still faults
+ *   3  the NEXT vector instruction takes the fault: SIGFPE, si_code FPE_FLTDIV
+ *   4  it is a FAULT, not a trap -- the instruction is re-executed after the
+ *      handler returns, so it does its work
+ *   5  once reported, the condition is cleared and the vector unit runs again
+ *   6  floating underflow is suppressed by default: control word <13> EXC
+ *      clear leaves a zero result and records nothing (10.13.1)
+ *   7  with EXC set the same underflow reports, si_code FPE_FLTUND, and the
+ *      element carries ETYPE = 1
+ *   8  floating overflow is always enabled, EXC or not, and carries ETYPE = 8
+ *   9  integer overflow is EXC-gated like underflow, and reports FPE_INTOVF
+ *  10  a reserved-operand SOURCE reports FPE_FLTINV with ETYPE = 4
  *
  * Control word: <15>MOE <14>MTF <13>EXC <11:8>Va <7:4>Vb <3:0>Vc.
+ * ETYPE bits: <0> underflow, <1> divide by zero, <2> reserved operand,
+ * <3> overflow -- the same four as the low bits of the VAER condition summary.
  *
  * Delivery uses the synthetic 4.2 path -- handler(sig, code, scp) -- which is
- * what apsim gives a sigaction with no vers-3 trampoline.  A VSYNC report is a
- * TRAP, so the PC is already past it and the handler returns normally.
- *
- * NetBSD SIGFPE=8, FPE_FLTDIV=3, FPE_FLTINV=7, FPE_FLTUND=5, FPE_INTOVF=2.
+ * what apsim gives a sigaction with no vers-3 trampoline.  NetBSD SIGFPE=8;
+ * FPE_INTOVF=2, FPE_FLTDIV=3, FPE_FLTOVF=4, FPE_FLTUND=5, FPE_FLTINV=7.
  * r11 holds the check id; on failure it becomes the exit code.  Prints exactly
  * "ok".  Requires APSIM_KERNEL=netbsd.
  */
@@ -67,8 +72,6 @@ _main:
 	mtvp	$0,$4			/* VLR = 4 */
 	mtvp	$1,$0			/* VMR = 0 */
 	mtvp	$2,$0
-	mtvp	$4,$0			/* VAER clear to start */
-	mtvp	$5,$0
 
 	movf	$0f1.0,fa
 	movf	$0f2.0,fa+4
@@ -78,140 +81,126 @@ _main:
 	clrl	fz+4
 	clrl	fz+8
 	clrl	fz+12
-	movl	$0x00008000,rop		/* the VAX reserved-operand encoding */
-	movl	$0x00008000,rop+4
-	movl	$0x00008000,rop+8
-	movl	$0x00008000,rop+12
-
-	vldl	$0x1,fa,$4		/* V1 = {1.0,2.0,3.0,4.0} */
-	vldl	$0x2,fz,$4		/* V2 = all +0.0 */
-
-	/* --- 1: a divide by zero records the condition and the register --- */
-	movl	$1,r11
-	vvdivf	$0x123			/* V3 = V1 / 0 */
-	mfvp	$5,r0
-	cmpl	r0,$1			/* VECS = floating divide by zero */
-	jneq	fail
-	mfvp	$4,r0
-	cmpl	r0,$8			/* VDRM bit 3 -- the DESTINATION, V3 */
-	jneq	fail
-	vstl	$0x3,fr,$4
-	cmpl	fr,$0x00008000		/* and the element is still poisoned */
-	jneq	fail
-
-	/* --- 2: VDRM accumulates across operations --- */
-	movl	$2,r11
-	vvdivf	$0x124			/* V4 = V1 / 0 as well */
-	mfvp	$4,r0
-	cmpl	r0,$24			/* bits 3 and 4 */
-	jneq	fail
-
-	/* --- 3: a reserved-operand source outranks the divide by zero --- */
-	movl	$3,r11
-	vldl	$0x5,rop,$4		/* V5 = four reserved operands */
-	vvaddf	$0x513			/* V3 = V5 + V1: an invalid source */
-	mfvp	$5,r0
-	cmpl	r0,$2			/* VECS = reserved operand, not 1 */
-	jneq	fail
-
-	/* --- 4: VSYNC reports it --- */
-	movl	$4,r11
-	clrl	caught
-	vsync	$0
-	tstl	caught
-	jeql	fail
-	cmpl	signo,$8		/* SIGFPE */
-	jneq	fail
-	cmpl	code,$7			/* FPE_FLTINV, from VECS = reserved operand */
-	jneq	fail
-
-	/* --- 5: unacknowledged, so a second VSYNC says so again --- */
-	movl	$5,r11
-	clrl	caught
-	vsync	$0
-	tstl	caught
-	jeql	fail
-	mfvp	$5,r0
-	cmpl	r0,$2			/* still readable by the handler */
-	jneq	fail
-
-	/* --- 6: writing VDRM acknowledges --- */
-	movl	$6,r11
-	mtvp	$4,$0
-	mtvp	$5,$0
-	clrl	caught
-	vsync	$0
-	tstl	caught
-	jneq	fail			/* silent now */
-
-	/* --- 7: underflow without EXC records nothing.  tiny*tiny is too small
-	 * for F_floating, and flushing it to zero is the correct result when the
-	 * exception is not enabled. --- */
-	movl	$7,r11
-	movf	tiny,ua
-	movf	tiny,ua+4
-	movf	tiny,ua+8
-	movf	tiny,ua+12
-	vldl	$0x1,ua,$4		/* V1 = all 2^-80 */
-	vvmulf	$0x113			/* V3 = V1 * V1 */
-	mfvp	$5,r0
-	tstl	r0
-	jneq	fail			/* nothing recorded */
-	vstl	$0x3,fr,$4
-	tstl	fr
-	jneq	fail			/* and it did flush to a clean zero */
-
-	/* --- 8: with EXC (control word bit 13) the same underflow is recorded */
-	movl	$8,r11
-	vvmulf	$0x2113			/* 0x2000 = EXC */
-	mfvp	$5,r0
-	cmpl	r0,$6			/* VECS = floating underflow */
-	jneq	fail
-	mfvp	$4,r0
-	cmpl	r0,$8			/* V3 again */
-	jneq	fail
-	clrl	caught
-	vsync	$0
-	cmpl	code,$5			/* FPE_FLTUND */
-	jneq	fail
-	mtvp	$4,$0
-	mtvp	$5,$0
-
-	/* --- 9: integer overflow is gated the same way --- */
-	movl	$9,r11
+	movl	$0x00008004,rop		/* a reserved operand, ETYPE 4 */
+	movl	$0x00008004,rop+4
+	movl	$0x00008004,rop+8
+	movl	$0x00008004,rop+12
 	movl	$0x7fffffff,ia
 	movl	$0x7fffffff,ia+4
 	movl	$0x7fffffff,ia+8
 	movl	$0x7fffffff,ia+12
-	vldl	$0x1,ia,$4
-	vvaddl	$0x113			/* no EXC: overflow, but nothing recorded */
-	mfvp	$5,r0
-	tstl	r0
+	movf	tiny,ua			/* 2^-80: its square underflows F */
+	movf	tiny,ua+4
+	movf	tiny,ua+8
+	movf	tiny,ua+12
+	movf	huge,oa			/* 2^126: its square overflows F */
+	movf	huge,oa+4
+	movf	huge,oa+8
+	movf	huge,oa+12
+
+	vldl	$0x1,fa,$4		/* V1 = {1.0,2.0,3.0,4.0} */
+	vldl	$0x2,fz,$4		/* V2 = all +0.0 */
+
+	/* --- 1: the issuing instruction does not fault --- */
+	movl	$1,r11
+	clrl	caught
+	vvdivf	$0x123			/* V3 = V1 / 0 */
+	tstl	caught
 	jneq	fail
-	vvaddl	$0x2113			/* with EXC */
-	mfvp	$5,r0
-	cmpl	r0,$8			/* VECS = integer overflow */
+
+	/* --- 2 and 3: the next vector instruction takes the fault, and only
+	 * then.  vstl is that instruction; it is a FAULT, so after the handler
+	 * returns it re-executes and stores for real -- which is how check 2
+	 * gets to look at the element at all. --- */
+	movl	$3,r11
+	vstl	$0x3,fr,$4
+	tstl	caught
+	jeql	fail
+	cmpl	signo,$8
+	jneq	fail
+	cmpl	code,$3			/* FPE_FLTDIV */
+	jneq	fail
+
+	movl	$2,r11
+	cmpl	fr,$0x00008002		/* reserved operand, ETYPE = divide by zero */
+	jneq	fail
+
+	/* --- 4: the faulting instruction really did run (check 2 read what it
+	 * stored), and --- 5: the condition is cleared, so the unit runs on --- */
+	movl	$5,r11
+	clrl	caught
+	vldl	$0x1,fa,$4
+	vvaddf	$0x113
+	vstl	$0x3,fr,$4
+	tstl	caught
+	jneq	fail			/* no lingering report */
+
+	/* --- 6: underflow with EXC clear: zero, nothing recorded --- */
+	movl	$6,r11
+	clrl	caught
+	vldl	$0x1,ua,$4
+	vvmulf	$0x113			/* V3 = V1 * V1, underflows */
+	vstl	$0x3,fr,$4
+	tstl	caught
+	jneq	fail
+	tstl	fr
+	jneq	fail			/* a clean zero */
+
+	/* --- 7: with EXC set it reports, and the element carries ETYPE 1 --- */
+	movl	$7,r11
+	clrl	caught
+	vvmulf	$0x2113			/* 0x2000 = EXC */
+	vstl	$0x3,fr,$4
+	tstl	caught
+	jeql	fail
+	cmpl	code,$5			/* FPE_FLTUND */
+	jneq	fail
+	cmpl	fr,$0x00008001		/* ETYPE = underflow */
+	jneq	fail
+
+	/* --- 8: overflow is always enabled -- no EXC in this control word --- */
+	movl	$8,r11
+	clrl	caught
+	vldl	$0x1,oa,$4
+	vvmulf	$0x113			/* V3 = V1 * V1, overflows */
+	vstl	$0x3,fr,$4
+	tstl	caught
+	jeql	fail
+	cmpl	code,$4			/* FPE_FLTOVF */
+	jneq	fail
+	cmpl	fr,$0x00008008		/* ETYPE = overflow */
+	jneq	fail
+
+	/* --- 9: integer overflow, EXC-gated like underflow --- */
+	movl	$9,r11
+	clrl	caught
+	vldl	$0x1,ia,$4
+	vvaddl	$0x113			/* no EXC: silent */
+	vstl	$0x3,fr,$4
+	tstl	caught
 	jneq	fail
 	clrl	caught
-	vsync	$0
+	vvaddl	$0x2113			/* with EXC */
+	vstl	$0x3,fr,$4
+	tstl	caught
+	jeql	fail
 	cmpl	code,$2			/* FPE_INTOVF */
 	jneq	fail
-	mtvp	$4,$0
-	mtvp	$5,$0
+	cmpl	fr,$0xfffffffe		/* the low 32 bits of the true result */
+	jneq	fail
 
-	/* --- 10: an operation that cannot fault records nothing --- */
+	/* --- 10: a reserved-operand source --- */
 	movl	$10,r11
-	vldl	$0x1,fa,$4		/* V1 = {1.0,2.0,3.0,4.0} again */
-	vvaddf	$0x2113			/* EXC set, but nothing goes wrong */
-	mfvp	$4,r0
-	tstl	r0
-	jneq	fail
-	mfvp	$5,r0
-	tstl	r0
-	jneq	fail
 	clrl	caught
-	vsync	$0
+	vldl	$0x1,rop,$4
+	vldl	$0x2,fa,$4
+	vvaddf	$0x123
+	vstl	$0x3,fr,$4
 	tstl	caught
+	jeql	fail
+	cmpl	code,$7			/* FPE_FLTINV */
+	jneq	fail
+	cmpl	fr,$0x00008004		/* ETYPE = reserved operand */
 	jneq	fail
 
 	pushl	$3			/* write(1,"ok\n",3) */
@@ -232,8 +221,9 @@ fail:	pushl	r11
 	chmk	$1
 	halt
 
-	/* handler(signo, code, scp).  A VSYNC report is a trap, so the saved PC
-	 * is already past the VSYNC and returning normally resumes after it. */
+	/* handler(signo, code, scp).  The disabled fault leaves the PC ON the
+	 * vector instruction, and apsim has already re-enabled the vector unit,
+	 * so returning normally re-executes it -- which is the point. */
 fpe:	.word	0
 	movl	$1,caught
 	movl	4(ap),signo
@@ -251,9 +241,11 @@ fz:	.long	0,0,0,0
 fr:	.long	0,0,0,0
 rop:	.long	0,0,0,0
 ua:	.long	0,0,0,0
+oa:	.long	0,0,0,0
 ia:	.long	0,0,0,0
-	/* F_floating 2^-80: exp 0x31, fraction 0.  Its square needs exp -31,
-	 * below the format's minimum of 1. */
+	/* F_floating with frac 0 is 2^(exp-129).  exp 0x31 = 2^-80, whose square
+	 * needs exp -31; exp 0xff = 2^126, whose square needs exp 384. */
 tiny:	.word	0x1880,0
+huge:	.word	0x7f80,0
 okmsg:	.byte	111,107,10
 	.byte	0

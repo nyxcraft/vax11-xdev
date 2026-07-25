@@ -14,7 +14,12 @@
  *   F:  1 vvaddf/vvsubf   2 vvmulf/vvdivf   3 the vs* forms   4 vvcmpf/vscmpf
  *   G:  5 vvaddg/vvsubg   6 vvmulg/vvdivg   7 the vs* forms   8 vvcmpg/vscmpg
  *   D:  9 vvaddd/vvsubd  10 vvmuld/vvdivd  11 the vs* forms  12 vvcmpd/vscmpd
- *  13 vgathq/vscatq      14 vsync          15 vvcvt   16 divide by zero
+ *  13 vgathq/vscatq      14 vsync          15 vvcvt
+ *
+ * What happens when an operation FAULTS -- the recorded exception, the default
+ * result written to the element, and the report at the next vector instruction
+ * -- is tests/vecexc.s, not here.  This probe stays on the clean paths so a
+ * failure in it means the arithmetic is wrong, not the exception machinery.
  *
  * How each result is established, without ever trusting what apsim printed:
  *
@@ -40,8 +45,9 @@
  *    same indices must restore the original order.
  *
  * Emulator model (apsim_core.c vec_dispatch), as vec.s documents it:
- *   control word <15>MOE <14>MTF <11:8>Va <7:4>Vb <3:0>Vc; for a COMPARE the
- *   low nibble is the relation instead: 1 GTR 2 EQL 3 GEQ 4 LSS 5 NEQ 6 LEQ.
+ *   control word <15>MOE <14>MTF <13>EXC <11:8>Va <7:4>Vb <3:0>Vc; for a
+ *   COMPARE the low bits are the relation instead -- cntrl<2:0>, per the
+ *   VCMP description in ch.10: 0 GTR, 1 EQL, 2 LSS, 4 LEQ, 5 NEQ, 6 GEQ.
  *   MOE=0 throughout here, so the mask is ignored and every element is written.
  *   VV: Vc = Va op Vb.   VS: Vc = scalar op Vb.
  *   vldl/vstl cw,base,stride move longwords; vldq/vstq quadwords.
@@ -131,12 +137,12 @@ _main:
 	 * V2 is all 2.0, so V1 LSS V2 holds for element 0 only. --- */
 	movl	$4,r11
 	mtvp	$1,$0
-	vvcmpf	$0x124			/* Va=V1 Vb=V2 fn=4 (LSS) */
+	vvcmpf	$0x122			/* Va=V1 Vb=V2 fn=2 (LSS) */
 	mfvp	$1,r0
 	cmpl	r0,$1			/* bit 0 only */
 	jneq	fail
 	mtvp	$1,$0
-	vscmpf	$0x014,fb		/* Vb=V1: 2.0 LSS {1,2,3,4} holds for the
+	vscmpf	$0x012,fb		/* Vb=V1: 2.0 LSS {1,2,3,4} holds for the
 					 * last two elements */
 	mfvp	$1,r0
 	cmpl	r0,$12			/* bits 2 and 3 */
@@ -212,12 +218,12 @@ _main:
 	/* --- 8: vvcmpg / vscmpg --- */
 	movl	$8,r11
 	mtvp	$1,$0
-	vvcmpg	$0x124
+	vvcmpg	$0x122
 	mfvp	$1,r0
 	cmpl	r0,$1
 	jneq	fail
 	mtvp	$1,$0
-	vscmpg	$0x014,gb
+	vscmpg	$0x012,gb
 	mfvp	$1,r0
 	cmpl	r0,$12
 	jneq	fail
@@ -292,12 +298,12 @@ _main:
 	/* --- 12: vvcmpd / vscmpd --- */
 	movl	$12,r11
 	mtvp	$1,$0
-	vvcmpd	$0x124
+	vvcmpd	$0x122
 	mfvp	$1,r0
 	cmpl	r0,$1
 	jneq	fail
 	mtvp	$1,$0
-	vscmpd	$0x014,db
+	vscmpd	$0x012,db
 	mfvp	$1,r0
 	cmpl	r0,$12
 	jneq	fail
@@ -356,8 +362,8 @@ _main:
 	 * memory, which was built with movf from short literals. --- */
 	movl	$15,r11
 	vldl	$0x1,fa,$4		/* V1 = {1.0,2.0,3.0,4.0} in F */
-	vvcvt	$0x112			/* fn 1: F->D, V2 = (D)V1 */
-	vvcvt	$0x323			/* fn 3: D->F, V3 = (F)V2 */
+	vvcvt	$0x612			/* CVTFD (0110): V2 = (D)V1 */
+	vvcvt	$0x923			/* CVTDF (1001): V3 = (F)V2 */
 	vstl	$0x3,fr,$4
 	movab	fr,r6
 	movab	fa,r7
@@ -371,7 +377,7 @@ _main:
 	movl	$3,ia+8
 	movl	$4,ia+12
 	vldl	$0x4,ia,$4		/* V4 = {1,2,3,4} */
-	vvcvt	$0x845			/* fn 8: L->F, V5 = (F)V4 */
+	vvcvt	$0x145			/* CVTLF (0001): V5 = (F)V4 */
 	vstl	$0x5,fr,$4
 	movab	fr,r6
 	movab	fa,r7
@@ -380,7 +386,7 @@ _main:
 	jneq	fail
 	sobgtr	r8,1b
 
-	vvcvt	$0x556			/* fn 5: F->L truncating, V6 = (L)V5 */
+	vvcvt	$0x456			/* CVTFL (0100), truncating: V6 = (L)V5 */
 	vstl	$0x6,fr,$4
 	movab	fr,r6
 	movab	ia,r7
@@ -389,38 +395,13 @@ _main:
 	jneq	fail
 	sobgtr	r8,1b
 
-	/* an unrecognized function code writes nothing: V6 survives it */
-	vvcvt	$0xf56
+	/* a RESERVED function code (0000/1011/1110) writes nothing: V6 survives */
+	vvcvt	$0xb56
 	vstl	$0x6,fr,$4
 	movab	fr,r6
 	movab	ia,r7
 	movl	$4,r8
 1:	cmpl	(r6)+,(r7)+
-	jneq	fail
-	sobgtr	r8,1b
-
-	/* --- 16: a vector divide by zero POISONS the element rather than
-	 * faulting.  VAX vector exceptions are recorded in vector state and
-	 * delivered asynchronously, not as a fault on the scalar instruction
-	 * that issued the operation, and apsim does not model that state (see
-	 * docs/deferred-work.md 2.1) -- so what matters is that the element is
-	 * not left holding a plausible NUMBER.  It holds sign=1,exp=0, the VAX
-	 * reserved-operand encoding, which is the one bit pattern every scalar
-	 * floating instruction refuses: the moment ordinary code reads this
-	 * element it takes a reserved-operand fault (tests/fpexc.s covers that
-	 * half).  The failure is loud at the point of use rather than silent. */
-	movl	$16,r11
-	clrl	fz
-	clrl	fz+4
-	clrl	fz+8
-	clrl	fz+12
-	vldl	$0x1,fa,$4		/* V1 = {1.0,2.0,3.0,4.0} */
-	vldl	$0x2,fz,$4		/* V2 = all +0.0 */
-	vvdivf	$0x123			/* V3 = V1 / 0 */
-	vstl	$0x3,fr,$4
-	movab	fr,r6
-	movl	$4,r8
-1:	cmpl	(r6)+,$0x00008000	/* every element, not just the first */
 	jneq	fail
 	sobgtr	r8,1b
 
@@ -479,6 +460,5 @@ dr:	.long	0,0,0,0,0,0,0,0
 ds:	.long	0,0,0,0,0,0,0,0
 idx:	.long	0,0,0,0,0,0,0,0
 ia:	.long	0,0,0,0
-fz:	.long	0,0,0,0
 okmsg:	.byte	111,107,10
 	.byte	0

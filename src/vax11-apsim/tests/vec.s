@@ -15,7 +15,9 @@
  *   vldl cw,base,stride : Vc[i]=mem[base+i*stride].  vstl : mem<-Vc[i].
  *   vgathl cw,base : Vc[i]=mem[base+Vb[i]].  vscatl : mem[base+Vb[i]]<-Vc[i].
  *   iota cw,stride : Vc[j++]=i*stride for masked-in i; count -> VCR.
- *   vvcmpl : sets VMR<i> from relation (fn 1GTR 2EQL 3GEQ 4LSS 5NEQ 6LEQ).
+ *   vvcmpl : sets VMR<i> from relation.  The condition is cntrl<2:0>, per
+ *     the VCMP description in ch.10 of the instruction-set manual:
+ *     0 GTR, 1 EQL, 2 LSS, 4 LEQ, 5 NEQ, 6 GEQ (3 and 7 reserved).
  *   merge : enabled (VMR<i>==MTF) elements take Va/scalar, others take Vb.
  *   Ops honor the mask only when MOE=1 (write element i iff VMR<i>==MTF).
  *
@@ -303,34 +305,34 @@ _main:
 	cmpl	r0,$16
 	jneq	fail
 
-	/* 18: vvcmpl GTR -- va>vb for all -> VMR = 0xf  (cw Va=1,Vb=2,fn=1) */
+	/* 18: vvcmpl GTR -- va>vb for all -> VMR = 0xf  (cw Va=1,Vb=2,fn=0) */
 	movl	$18,r11
 	mtvp	$1,$0
 	mtvp	$2,$0
 	vldl	$0x1,va,$4
 	vldl	$0x2,vb,$4
-	vvcmpl	$0x121
+	vvcmpl	$0x120
 	mfvp	$1,r0
 	cmpl	r0,$0xf
 	jneq	fail
 
-	/* 19: vvcmpl EQL -- vc(10,99,30,99) vs va -> bits 0,2 = 0x5 (fn=2) */
+	/* 19: vvcmpl EQL -- vc(10,99,30,99) vs va -> bits 0,2 = 0x5 (fn=1) */
 	movl	$19,r11
 	mtvp	$1,$0
 	mtvp	$2,$0
 	vldl	$0x1,vc,$4
 	vldl	$0x2,va,$4
-	vvcmpl	$0x122
+	vvcmpl	$0x121
 	mfvp	$1,r0
 	cmpl	r0,$0x5
 	jneq	fail
 
-	/* 20: vscmpl LSS -- 25 < Vb(va) -> bits 2,3 = 0xc  (cw Vb=1,fn=4) */
+	/* 20: vscmpl LSS -- 25 < Vb(va) -> bits 2,3 = 0xc  (cw Vb=1,fn=2) */
 	movl	$20,r11
 	mtvp	$1,$0
 	mtvp	$2,$0
 	vldl	$0x1,va,$4
-	vscmpl	$0x14,$25
+	vscmpl	$0x12,$25
 	mfvp	$1,r0
 	cmpl	r0,$0xc
 	jneq	fail

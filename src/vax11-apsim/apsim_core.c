@@ -4017,70 +4017,68 @@ uint64_t Vmr = 0;      /* vector mask register (bit i = element i) */
 int Vcr = 0;	       /* vector count register */
 
 /* ---- vector arithmetic exceptions -------------------------------------- *
- * The vector unit does not fault the scalar instruction that issued an
- * operation.  It RECORDS the exception and reports it later, at a
- * synchronization point -- which is the whole reason a vector processor can run
- * ahead of the scalar one.  Two pieces of state, mirroring the architecture's
- * Vector Arithmetic Exception Register:
+ * The vector processor runs AHEAD of the scalar one, so it cannot fault the
+ * instruction that issued an operation -- by the time an element divides by
+ * zero the scalar side is somewhere else.  The architecture (VAX MACRO and
+ * Instruction Set Reference, ch.10) therefore separates recording from
+ * reporting, and this models both halves:
  *
- *   VDRM  vector destination register mask: bit n set means an element of Vn
- *         was the destination of an operation that took an exception.  It
- *         accumulates, so one read tells a handler every register to distrust.
- *   VECS  which exception.  A single condition, the highest-priority one seen,
- *         exactly as the hardware register holds one.
+ *   RECORD   The Vector Arithmetic Exception Register, IPR 0x91.  One
+ *            longword: <15:0> is a condition summary in which each BIT is one
+ *            exception type -- several can be set at once, which is why there
+ *            is no priority order here -- and <16+n> says vector register Vn
+ *            received a default result.  Table 10.4.
  *
- * The register NUMBERS (MFVP 4 and 5) and the VECS values are an apsim
- * convention, on the same footing and for the same reason as the MTVP/MFVP
- * numbers and the VCMP relation codes: the real ones are in a manual figure,
- * both ends of the encoding are ours, and only a genuine VMS vector binary
- * would care.  The SHAPE -- record now, report at a synchronization point,
- * accumulate registers, keep one condition -- is the architecture's.
+ *   REPORT   An arithmetic exception makes the vector processor DISABLE
+ *            itself: VPSR<AEX> set, VPSR<VEN> cleared (10.6.3).  The next
+ *            vector instruction the scalar processor issues -- any of them,
+ *            MFVP and MTVP included -- then takes a vector-processor-disabled
+ *            FAULT.  That is the point at which software finds out.
  *
- * VAER is sticky: it survives until software writes it (MTVP 4).  A handler
- * that does not clear it will be told again at the next VSYNC, which is the
- * correct behaviour for a condition that has not been acknowledged.
+ * VAER and VPSR are internal processor registers reached with MFPR/MTPR, which
+ * is privileged, so a user-mode program cannot read them: on real hardware the
+ * KERNEL fields the disabled fault, reads VAER and reports to the process.
+ * apsim is the kernel, so that is what happens here -- the fault becomes SIGFPE
+ * with the si_code the condition implies, and the vector processor is re-enabled
+ * so the faulting instruction proceeds when the handler returns.
  */
 
-#define VECS_FLTDIV 1 /* floating divide by zero	   */
-#define VECS_RESOP 2  /* a source was the reserved operand */
-#define VECS_FLTOVF 4 /* floating overflow		   */
-#define VECS_FLTUND 6 /* floating underflow (needs EXC)	   */
-#define VECS_INTOVF 8 /* integer overflow (needs EXC)	   */
+#define VAER_UND (1u << 0) /* floating underflow	  (enabled by cntrl<EXC>) */
+#define VAER_DIV (1u << 1) /* floating divide by zero			    */
+#define VAER_RSV (1u << 2) /* floating reserved operand			    */
+#define VAER_OVF (1u << 3) /* floating overflow				    */
+#define VAER_IOV (1u << 5) /* integer overflow	  (enabled by cntrl<EXC>) */
 
-static uint32_t Vaer_vdrm; /* one bit per destination vector register */
-static int Vaer_vecs;	   /* the recorded condition, 0 = none */
-
-/* Priority when several elements of one instruction fault differently.  A
- * reserved operand outranks everything (the data was already invalid before
- * this instruction touched it), then divide-by-zero, then overflow, then the
- * two enable-gated conditions.  Without an order the reported condition would
- * depend on element index, which is not something software should have to
- * reason about. */
-
-static int
-vec_aex_pri(int cond)
-{
-	switch (cond) {
-		case VECS_RESOP:
-			return 5;
-		case VECS_FLTDIV:
-			return 4;
-		case VECS_FLTOVF:
-			return 3;
-		case VECS_INTOVF:
-			return 2;
-		default:
-			return 1;
-	}
-}
+static uint32_t Vaer;	 /* IPR 0x91 */
+static int Vpsr_ven = 1; /* VPSR<0> vector processor enabled.  VPSR<AEX> is not
+			  * kept separately: the architecture sets it when the
+			  * processor disables ITSELF for an arithmetic exception,
+			  * and here that is the only thing that ever disables it
+			  * -- there are no hardware errors to model, and software
+			  * disabling means MTPR, which is privileged and faults.
+			  * So VEN clear implies AEX set, and a second flag would
+			  * be state nothing can distinguish. */
 
 static void
-vec_aex(int vc, int cond)
+vec_aex(int vc, uint32_t cond)
 {
-	Vaer_vdrm |= 1u << (vc & 0xf);
+	Vaer |= cond | (1u << (16 + (vc & 0xf)));
+	Vpsr_ven = 0; /* 10.6.3: the vector processor disables itself */
+}
 
-	if (vec_aex_pri(cond) > vec_aex_pri(Vaer_vecs) || !Vaer_vecs)
-		Vaer_vecs = cond;
+/* The default result written into the destination element.  Not a bare
+ * reserved operand: the architecture encodes the exception type into it
+ * (Figure 10.13, Table 10.16), so the element itself says which exception
+ * produced it -- sign <15> = 1, exponent zero, ETYPE in <3:0>, and the ETYPE
+ * bits are the same four as the low bits of the condition summary.  Any
+ * ordinary floating instruction that later reads the element still faults with
+ * a reserved operand, so the failure stays loud; this only adds why.
+ */
+
+static uint64_t
+vec_default_result(uint32_t cond)
+{
+	return 0x8000u | (cond & 0xf);
 }
 
 static Vfp
@@ -4135,6 +4133,36 @@ vec_dispatch(int op, struct opnd *ops)
 {
 	int byte = op & 0xff, i;
 
+	/* Vector processor disabled fault (10.6.3).  An arithmetic exception
+	 * disabled the processor at some earlier instruction; this is the next
+	 * one the scalar processor tried to issue -- MFVP and MTVP included --
+	 * and it is where software finds out.
+	 *
+	 * On real hardware the fault goes to the kernel, which reads VAER over
+	 * MFPR (privileged, so the faulting program never sees the register
+	 * itself), reports the arithmetic exception to the process and re-enables
+	 * the vector processor.  apsim IS the kernel, so all of that happens
+	 * here.  A FAULT, not a trap: the PC stays on this instruction, so it
+	 * runs for real once the handler returns -- which is the behaviour a
+	 * program that fixes up and continues depends on.
+	 *
+	 * The signal carries one condition even though VAER can hold several,
+	 * because si_code is one value.  Ordered by how much it changes what a
+	 * program should do about it.
+	 */
+	if (!Vpsr_ven) {
+		int code = (Vaer & VAER_RSV)   ? G_FPE_FLTINV
+			   : (Vaer & VAER_DIV) ? G_FPE_FLTDIV
+			   : (Vaer & VAER_OVF) ? G_FPE_FLTOVF
+			   : (Vaer & VAER_IOV) ? G_FPE_INTOVF
+					       : G_FPE_FLTUND;
+
+		Vaer = 0;
+		Vpsr_ven = 1;
+		RAISE_INSN_FAULT(8, code, "vector arithmetic exception");
+		return 1;
+	}
+
 	/* ---- processor-register moves + sync (no control word) ----
 	 * MTVP/MFVP regnum codes are an apsim convention (0=VLR,1=VMRLO,2=VMRHI,
 	 * 3=VCR); the real VMS codes live in a manual figure and only matter for
@@ -4158,12 +4186,6 @@ vec_dispatch(int op, struct opnd *ops)
 			case 3:
 				Vcr = v & 0x7f;
 				break;
-			case 4:
-				Vaer_vdrm = v & 0xffff;
-				break; /* writing it is how software ACKNOWLEDGES */
-			case 5:
-				Vaer_vecs = (int)(v & 0xff);
-				break;
 		}
 
 		return 1;
@@ -4186,48 +4208,17 @@ vec_dispatch(int op, struct opnd *ops)
 			case 3:
 				v = Vcr;
 				break;
-			case 4:
-				v = Vaer_vdrm;
-				break;
-			case 5:
-				v = (uint32_t)Vaer_vecs;
-				break;
 		}
 
 		store_opnd(&ops[1], TYPL, v);
 		return 1;
 	}
 
-	if (byte == 0xa8) { /* vsync -- synchronize with the vector processor.
-			     *
-			     * There is nothing to WAIT for in an in-order
-			     * single-threaded simulator, but synchronizing is
-			     * also when a vector arithmetic exception recorded
-			     * earlier is reported, and that half is real.  This
-			     * is the answer to "why not fault the instruction
-			     * that divided by zero": the architecture separates
-			     * the point where the exception happens from the
-			     * point where the program is told, and VSYNC is the
-			     * program asking to be told.
-			     *
-			     * The condition stays in VAER for the handler to
-			     * read; software clears it with MTVP 4.  Delivered
-			     * as a TRAP -- the PC is past the VSYNC -- so a
-			     * handler that returns without acknowledging simply
-			     * hears about it again at the next one.
-			     */
-		if (Vaer_vdrm) {
-			int code = Vaer_vecs == VECS_FLTDIV	? G_FPE_FLTDIV
-				   : Vaer_vecs == VECS_RESOP	? G_FPE_FLTINV
-				   : Vaer_vecs == VECS_FLTOVF	? G_FPE_FLTOVF
-				   : Vaer_vecs == VECS_INTOVF	? G_FPE_INTOVF
-								: G_FPE_FLTUND;
-
-			raise_trap_code(8, code);
-		}
-
-		return 1;
-	}
+	if (byte == 0xa8)
+		return 1; /* vsync: orders vector MEMORY access (10.7.2), which an
+			   * in-order single-threaded simulator gives for free.  It
+			   * is not where arithmetic exceptions are reported -- that
+			   * is the disabled fault at the top of this function. */
 
 	/* everything else: ops[0] = 16-bit vector control word */
 	int cw = ops[0].val & 0xffff;
@@ -4327,37 +4318,42 @@ vec_dispatch(int op, struct opnd *ops)
 	if (byte == 0xec) { /* vvcvt cw -- Vc[i] = convert(Vb[i]), element-wise
 			     *
 			     * A unary operation, so the control word's Va nibble
-			     * carries the CONVERT FUNCTION instead of a source
-			     * register.  The real function codes live in a manual
-			     * figure rather than the architecture text, so these
-			     * are an apsim convention -- the same footing as the
-			     * MTVP/MFVP register numbers and the VCMP relation
-			     * codes above, and for the same reason: both ends of
-			     * the encoding are ours, and only a genuine VMS vector
-			     * binary would care, which is out of scope.
+			     * carries the convert function (Table 10.6).  The
+			     * codes below are the architecture's, from the VVCVT
+			     * description in ch.10:
 			     *
-			     *   1 F>D   2 F>G   3 D>F   4 G>F
-			     *   5 F>L   6 D>L   7 G>L      (truncating)
-			     *   8 L>F   9 L>D  10 L>G
-			     *  11 F>L  12 D>L  13 G>L      (rounding)
+			     *  0001 CVTLF   0010 CVTLD   0011 CVTLG
+			     *  0100 CVTFL   0101 CVTRFL  0110 CVTFD  0111 CVTFG
+			     *  1000 CVTDL   1001 CVTDF   1010 CVTRDL
+			     *  1100 CVTGL   1101 CVTGF   1111 CVTRGL
+			     *  0000, 1011, 1110 reserved
 			     *
 			     * dt 0 means longword here, matching the arithmetic
-			     * decode's (byte>>1)&3.  An unrecognized code writes
-			     * nothing, which is the same choice the rest of the
-			     * vector unit makes where the architecture would
-			     * instead record an exception -- see the vector
-			     * exception note in docs/deferred-work.md.
+			     * decode's (byte>>1)&3.  A reserved code produces
+			     * UNPREDICTABLE results by definition, so writing
+			     * nothing is as good an answer as any, and is the one
+			     * that cannot quietly corrupt a register.
 			     */
 		static const struct {
 			signed char sdt, ddt, round;
-		} cvt[] = {
-			{0, 0, 0},  {2, 3, 0}, {2, 1, 0}, {3, 2, 0}, {1, 2, 0},
-			{2, 0, 0},  {3, 0, 0}, {1, 0, 0}, {0, 2, 0}, {0, 3, 0},
-			{0, 1, 0},  {2, 0, 1}, {3, 0, 1}, {1, 0, 1},
+		} cvt[16] = {
+			[0x1] = { 0, 2, 1 }, /* CVTLF  rounded   */
+			[0x2] = { 0, 3, 0 }, /* CVTLD  exact     */
+			[0x3] = { 0, 1, 0 }, /* CVTLG  exact     */
+			[0x4] = { 2, 0, 0 }, /* CVTFL  truncated */
+			[0x5] = { 2, 0, 1 }, /* CVTRFL rounded   */
+			[0x6] = { 2, 3, 0 }, /* CVTFD  exact     */
+			[0x7] = { 2, 1, 0 }, /* CVTFG  exact     */
+			[0x8] = { 3, 0, 0 }, /* CVTDL  truncated */
+			[0x9] = { 3, 2, 1 }, /* CVTDF  rounded   */
+			[0xa] = { 3, 0, 1 }, /* CVTRDL rounded   */
+			[0xc] = { 1, 0, 0 }, /* CVTGL  truncated */
+			[0xd] = { 1, 2, 1 }, /* CVTGF  rounded   */
+			[0xf] = { 1, 0, 1 }, /* CVTRGL rounded   */
 		};
 		int fn = Va;
 
-		if (fn < 1 || fn >= (int)(sizeof cvt / sizeof cvt[0]))
+		if (!cvt[fn].sdt && !cvt[fn].ddt) /* 0000, 1011, 1110: reserved */
 			return 1;
 
 		for (i = 0; i < Vlr; i++) {
@@ -4393,13 +4389,13 @@ vec_dispatch(int op, struct opnd *ops)
 						 : ((uint64_t)ops[1].val | ((uint64_t)ops[1].val2 << 32)))
 			 : 0;
 
-	/* compare: set VMR<i> from the relation (compare fn in cw<3:0>).  Codes
-	 * 1..6 = GTR/EQL/GEQ/LSS/NEQ/LEQ (apsim convention; real codes are in a
-	 * manual figure, immaterial since we encode and decode both sides).
+	/* compare: set VMR<i> from the relation.  The condition is cntrl<2:0>
+	 * (the VCMP description, ch.10): 0 GTR, 1 EQL, 2 LSS, 4 LEQ, 5 NEQ,
+	 * 6 GEQ.  3 and 7 are reserved and produce UNPREDICTABLE results.
 	 */
 
 	if (grp == 0xc0) {
-		int fn = cw & 0xf;
+		int fn = cw & 7;
 
 		for (i = 0; i < Vlr; i++) {
 			if (!VECON(i))
@@ -4418,26 +4414,27 @@ vec_dispatch(int op, struct opnd *ops)
 				rel = vfp_cmp(vec_unpack(a, dt), vec_unpack(b, dt));
 
 			switch (fn) {
-				case 1:
+				case 0:
 					t = rel > 0;
-					break;
-				case 2:
+					break; /* GTR */
+				case 1:
 					t = rel == 0;
-					break;
-				case 3:
-					t = rel >= 0;
-					break;
-				case 4:
+					break; /* EQL */
+				case 2:
 					t = rel < 0;
-					break;
+					break; /* LSS */
+				case 4:
+					t = rel <= 0;
+					break; /* LEQ */
 				case 5:
 					t = rel != 0;
-					break;
+					break; /* NEQ */
 				case 6:
-					t = rel <= 0;
-					break;
+					t = rel >= 0;
+					break; /* GEQ */
 				default:
 					t = 0;
+					break; /* 3 and 7 are reserved */
 			}
 
 			if (t)
@@ -4503,7 +4500,9 @@ vec_dispatch(int op, struct opnd *ops)
 			 * unit's is by PSW<IV>; here the enable is per
 			 * instruction, in the control word. */
 			if (exc && wide != (int64_t)(int32_t)z)
-				vec_aex(Vc, VECS_INTOVF);
+				vec_aex(Vc, VAER_IOV); /* the low 32 bits of the
+							* true result are stored
+							* either way (10.12) */
 
 			r = (uint64_t)z;
 		}
@@ -4517,10 +4516,16 @@ vec_dispatch(int op, struct opnd *ops)
 			 * zero divisor and returns the reserved-operand pattern
 			 * for it, which is the right VALUE to leave in the
 			 * element but loses which of the two happened. */
+			uint32_t cond = 0;
+
 			if (fa.cls == VFP_ROP || fb.cls == VFP_ROP)
-				vec_aex(Vc, VECS_RESOP);
-			else if (grp == 0xa8 && fb.cls == VFP_ZERO)
-				vec_aex(Vc, VECS_FLTDIV);
+				cond |= VAER_RSV;
+
+			if (grp == 0xa8 && fb.cls == VFP_ZERO)
+				cond |= VAER_DIV; /* 10.13.1: dividing a reserved
+						   * operand by zero may set BOTH,
+						   * which is why these accumulate
+						   * rather than choose */
 
 			fr = grp == 0x80 ? vfp_add(fa, fb, fbn) : grp == 0x88 ? vfp_sub(fa, fb, fbn)
 							  : grp == 0xa0	      ? vfp_mul(fa, fb, fbn)
@@ -4528,9 +4533,20 @@ vec_dispatch(int op, struct opnd *ops)
 			r = vec_pack_ovf(fr, dt, &ovf);
 
 			if (ovf > 0)
-				vec_aex(Vc, VECS_FLTOVF);
-			else if (ovf < 0 && exc)
-				vec_aex(Vc, VECS_FLTUND); /* like PSW<FU> */
+				cond |= VAER_OVF;
+			else if (ovf < 0) {
+				/* Underflow is the one floating condition cntrl<EXC>
+				 * gates.  Suppressed, a zero result is written and
+				 * nothing else happens -- vec_pack_ovf already
+				 * produced that zero. */
+				if (exc)
+					cond |= VAER_UND;
+			}
+
+			if (cond) {
+				vec_aex(Vc, cond);
+				r = vec_default_result(cond);
+			}
 		}
 
 		Vreg[Vc][i] = r;

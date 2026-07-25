@@ -4,7 +4,7 @@ A living inventory of what is **not** done in apsim: work deliberately deferred,
 behaviour that is approximate, boundaries that are permanent by design, and
 ideas parked as out-of-scope-but-interesting.
 
-Current as of commit `d008534` (2026-07-25). There are no `TODO`/`FIXME` markers
+Current as of commit `0df9406` (2026-07-25). There are no `TODO`/`FIXME` markers
 in the sources — the code documents decisions at the point they are made, and
 this file is the single place open work is tracked. Keep it that way: when an
 item is closed, delete it here and say so in the commit message.
@@ -42,40 +42,9 @@ does not file them again.
 | **User mode only** — no MMU, no privileged processor state, no device model, no guest kernel. | apsim stands in for the kernel at the `chmk` boundary. Privileged opcodes (`ldpctx`, `svpctx`, `mtpr`, `mfpr`, `prober`, `probew`, `chme`/`chms`/`chmu`, `xfc`) correctly fault rather than execute, which [tests/privop.s](../tests/privop.s) pins — that fault is the branch a guest reaches when it executes stray data. `rei` is the exception: its user-visible half (restore PC and PSW from the stack) is implemented. |
 | **Little-endian LP64 Linux/glibc host**, GCC or Clang, with `-fwrapv` and `-fno-strict-aliasing` required. | Enforced at compile time by `_Static_assert`s in [apsim.h](../apsim.h); documented in the README's *Platform contract*. |
 | **Guest process table _is_ the host process table** — `fork`/`execve`/`wait` are real host operations. | Deliberate: it is what makes job control, ptrace and `ps` work against real host state. |
+| **The MFVP/MTVP `regnum` values are an apsim convention** (0=VLR, 1=VMR<31:0>, 2=VMR<63:32>, 3=VCR), not the architecture's. | Every other vector encoding now follows the VAX MACRO and Instruction Set Reference ch.10 — the control word, the VCMP conditions, the VVCVT functions, the VAER layout and the disabled-fault reporting. These four numbers are the one thing the manual gives only as a figure. Both ends of the encoding are ours, so the sole cost is running a genuine VMS vector binary, which is out of scope above. |
 ---
-## 2. Instruction set (ISA)
-
-**Closed.**  Nothing is outstanding here.
-
-Done: the condition codes, the RET frame, operand signatures and the mandatory
-faults (`3951d36`, `6331028`); the floating faults and EMOD's multiplier
-extension; the interlocked queues, including the entries reached by following a
-corrupt link; the variable-bit-field access type, so a short literal is refused
-as a field base; the PSW trap enables `IV`/`FU`/`DV`/`T`, reached from a
-procedure entry mask as well as from BISPSW, with the integer and decimal
-overflow TRAPS, the floating underflow FAULT and the architecture's own
-single-step; the arithmetic `si_code`s; fault restartability, for reserved-mode,
-reserved-operand, floating AND memory-management faults; `VVCVT`; `XFC`
-consuming no operand specifier; and the vector arithmetic exceptions — recorded
-in a VAER and reported at `VSYNC`, the split that lets a vector processor run
-ahead of the scalar one.
-
-**Opcode coverage is 385 / 388 (99%)** — the three remaining are `escd`, `esce`
-and `escf`, the two-byte-opcode PREFIX bytes, which are not instructions and
-cannot be executed.  Every opcode apsim implements is exercised.  Note this is
-**presence** coverage, not semantic coverage of every addressing mode, initial
-condition code and outcome — see §5.4.
-
-Two encodings in the vector unit are an **apsim convention** rather than the
-architecture's, because the real ones live in a manual figure rather than in
-the instruction-set text: the MTVP/MFVP processor-register numbers (now
-including 4 and 5 for the VAER) with the VCMP relation codes, and the `VVCVT`
-convert-function codes.  Both ends of each encoding are ours and the shapes are
-the architecture's, so the only thing this would cost is running a genuine VMS
-vector binary — which is out of scope (§1).  Recorded here so the convention is
-found before someone assumes it is documented behaviour.
-
-## 3. Syscalls and ABI
+## 2. Syscalls and ABI
 
 Most of this section is closed: the syscall-number collisions, the socket layer
 (families, creation flags, addresses, `paccept`), `sysctl` (every node a shipped
@@ -83,7 +52,7 @@ binary asks for, plus `CTL_QUERY` name resolution), `open`/`openat` flag
 translation, `EFAULT` for bad pointers, and errno translation (all 131 host
 errnos accounted for). What remains:
 
-### 3.1 Other ABI shortfalls — `PARTIAL`
+### 2.1 Other ABI shortfalls — `PARTIAL`
 
 - **`*at` resolution** — the dirfd is honoured, but resolution is not modelled
   as strictly parent-relative in every case; it composes correctly and has not
@@ -96,7 +65,7 @@ Checked and found sound, so no longer listed: `stat`'s 64-bit time fields
 1999, 2026 and 2040 correctly), and bad syscall-argument pointers, which now
 return `EFAULT`.
 
-### 3.2 Personality dispatch shape — `OPEN`, architectural
+### 2.2 Personality dispatch shape — `OPEN`, architectural
 
 Dispatch is one shared `switch` plus a `Knetbsd`-gated remap into a private
 `0x1000+` slot range. A per-personality number→operation table (the LUT idea)
@@ -107,9 +76,9 @@ readability/structure investment, not a correctness one.
 
 ---
 
-## 4. Signals, threads and process model
+## 3. Signals, threads and process model
 
-### 4.1 Process-wide state that should be per-LWP — `PARTIAL`
+### 3.1 Process-wide state that should be per-LWP — `PARTIAL`
 
 apsim runs one host thread per guest LWP behind a GIL, and a blocking syscall
 DROPS that GIL, so a sibling executes guest code while this LWP is still inside
@@ -128,7 +97,7 @@ per-thread. Two cases:
 **Impact** low in practice (the tty-signal path is effectively single-threaded)
 · **Risk** medium to change.
 
-### 4.2 Multithreaded guest `fork` — `BY DESIGN` (documented dependency)
+### 3.2 Multithreaded guest `fork` — `BY DESIGN` (documented dependency)
 
 Guest `fork` calls host `fork()` while sibling LWP threads may exist, and the
 child keeps interpreting — calling `malloc`, stdio and pthread routines that are
@@ -141,9 +110,9 @@ serialise-and-reconstruct into a fresh host process. Recorded in the README's
 
 ---
 
-## 5. Testing and infrastructure
+## 4. Testing and infrastructure
 
-### 5.1 Fuzzing beyond the loader — `PARTIAL`
+### 4.1 Fuzzing beyond the loader — `PARTIAL`
 
 The image-parser fuzzer is done (`make fuzz` / `fuzz-smoke`, see
 [tests/fuzz/README.md](../tests/fuzz/README.md)): `apsim_loadparse.c` is a
@@ -164,7 +133,7 @@ runs. The remaining targets from the testing review, in value order:
 The pattern is established: extract a dependency-free unit, give it a
 contract, assert the contract in the target.
 
-### 5.2 No CI — `OPEN` (blocked)
+### 4.2 No CI — `OPEN` (blocked)
 
 There is no CI workflow because this is a **local repository with no remote**.
 `make check` and `make check-san` exist as the local equivalents. If a remote is
@@ -173,12 +142,12 @@ ever added, the tiers the review proposed are the right shape: per-change
 nightly (NetBSD integration, TSan, longer fuzzing), scheduled (multi-hour
 fuzzing, corpus minimisation).
 
-### 5.3 TSan for the LWP tests — `OPEN`
+### 4.3 TSan for the LWP tests — `OPEN`
 
 Not yet run; the reviewer's container rejected the process memory layout. The
 LWP/GIL and signal paths are exactly where it would pay.
 
-### 5.4 Coverage is presence, not semantics — `PARTIAL`
+### 4.4 Coverage is presence, not semantics — `PARTIAL`
 
 `opcov.sh` records "opcode executed at least once", and on that measure the ISA
 is **saturated**: 385 of 388, the three remainders being `escd`/`esce`/`escf`,
@@ -199,7 +168,7 @@ is where defects were actually found:
   base register points at unmapped memory and only base+index*size is real, so
   a spurious base read is a SIGSEGV. Verified to fail when the index-mode bug is
   reinstated.
-- **Exceptional paths** — the probes added while closing §2 assert the *kind* of
+- **Exceptional paths** — the ISA probes assert the *kind* of
   exception and the state left behind, not merely that something happened:
   `pswtrap.s` (trap vs fault, and the result stored or not stored),
   `resmode.s` and `memfault.s` (restartability — the destination sentinel and
@@ -208,7 +177,7 @@ is where defects were actually found:
 
 What remains is the combinatorial part — every opcode against every addressing
 mode against every initial condition-code state — which wants generated tests or
-a differential oracle (§5.5) rather than hand-written probes. Note that the
+a differential oracle (§4.5) rather than hand-written probes. Note that the
 saturated presence number makes this *more* important, not less: it is now the
 only coverage axis with anything left on it, so "99%" must not be read as the
 ISA being 99% verified.
@@ -216,7 +185,7 @@ ISA being 99% verified.
 **Effort** large · **Risk** low · **Impact** medium — the specific dimensions
 where bugs were found are pinned; the rest is breadth.
 
-### 5.5 Coupled oracle — `PARTIAL`, structural
+### 4.5 Coupled oracle — `PARTIAL`, structural
 
 Probes are assembled with **this project's own assembler**, which shares its ISA
 table with apsim, so a shared error (wrong opcode, operand width, access class)
@@ -233,7 +202,7 @@ rather than a restatement of the implementation. The real fix is a **differentia
 against an independent VAX implementation (SIMH) and diff register/CC/memory
 state per instruction. That is the single highest-value testing item left.
 
-### 5.6 The NetBSD tier is not hermetic — `OPEN`
+### 4.6 The NetBSD tier is not hermetic — `OPEN`
 
 `tests/netbsd/rescue.sh` depends on host `hostname`, `/etc/shells`, `/proc`,
 live PTYs, a fixed TCP port (18099) and mutable files inside `NBROOT`, so
@@ -243,7 +212,7 @@ already handled (pinned SHA-512 in `fetch-sets.sh`).
 
 ---
 
-## 6. Environment caveats (not apsim bugs)
+## 5. Environment caveats (not apsim bugs)
 
 - **WSL2 steps `CLOCK_REALTIME`.** Measured here jumping **±54 s** in both
   directions while `CLOCK_MONOTONIC` advanced cleanly. Any test that times
@@ -256,7 +225,7 @@ already handled (pinned SHA-512 in `fetch-sets.sh`).
 
 ---
 
-## 7. Out of scope, but interesting
+## 6. Out of scope, but interesting
 
 Not planned; recorded because they keep coming up.
 
@@ -272,24 +241,26 @@ Not planned; recorded because they keep coming up.
   kernel). A different project — SIMH already does it.
 - **JIT / threaded dispatch** for interpreter speed. The `-O2` switch dispatch
   is fast enough that nothing in the suites is interpreter-bound.
-- **The rest of the vector processor's system state** — VPSR, VSAR, the
-  vector-processor-disabled fault, and saving/restoring vector state across a
-  context switch. The instruction set, and the arithmetic exceptions it can
-  raise, are implemented and exercised ([vec.s](../tests/vec.s),
+- **The rest of the vector processor's system state** — VPSR and VSAR as
+  readable registers, `VMAC`/`VTBIA`, and saving/restoring vector state across a
+  context switch. The instruction set and its arithmetic exceptions are
+  implemented and exercised ([vec.s](../tests/vec.s),
   [vecbic.s](../tests/vecbic.s), [vecfp.s](../tests/vecfp.s),
-  [vecexc.s](../tests/vecexc.s)); what is left is the machinery a KERNEL would
-  need, which is out of scope for a user-mode simulator (§1) rather than
-  deferred.
+  [vecexc.s](../tests/vecexc.s)), including the disabled fault by which those
+  exceptions reach software. What is left is reached only through MFPR/MTPR,
+  which is privileged and correctly faults — so it is the machinery a KERNEL
+  would need, out of scope for a user-mode simulator (§1) rather than deferred.
 
 ---
 
-## 8. Recently closed (for context)
+## 7. Recently closed (for context)
 
 So the same ground is not re-covered. See the commit for each.
 
 | Area | Closed by |
 |---|---|
-| Vector arithmetic exceptions: VAER recording + report at `VSYNC`; control-word EXC | `0df9406` |
+| Vector arithmetic exceptions: VAER, the disabled fault, ETYPE results; VCMP and VVCVT encodings corrected against the manual | `0df9406` + this commit |
+| **Instruction set — section closed and removed**; coverage 385/388 (the three are prefix bytes, not instructions) | `d008534` |
 | ISA section closed: memory-fault restartability, `VVCVT`, `XFC` operand | `d008534` |
 | Vector F/G/D arithmetic, quadword load/store/gather/scatter — coverage 385/388 | `faa830d` |
 | PSW trap enables `IV`/`FU`/`DV`/`T`; fault restartability; field-base access class; corrupt queue links; arithmetic `si_code`s | `7b045d9` |
