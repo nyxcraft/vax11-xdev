@@ -202,6 +202,57 @@ open_apply_lock(int fd, int lockmode, int hf)
 	return -1;
 }
 
+/* Translate a guest socket (domain, type) pair to the host's, for every call
+ * that creates a socket -- socket(), __socket30() and socketpair().  One
+ * translator, for the reason open_flags_g2h() exists: the alternative is a copy
+ * per entry point, and copies drift.
+ *
+ * TYPE.  NetBSD packs creation flags into the HIGH bits of `type` --
+ * SOCK_CLOEXEC 0x10000000, SOCK_NONBLOCK 0x20000000, SOCK_NOSIGPIPE 0x40000000
+ * (mask 0xf0000000) -- where Linux uses entirely different values (SOCK_CLOEXEC
+ * 0x80000, SOCK_NONBLOCK 0x800).  Passing the guest word through did not merely
+ * lose the flag: Linux REJECTS unrecognised type bits, so a NetBSD binary
+ * asking for SOCK_STREAM|SOCK_CLOEXEC got EINVAL and no socket at all.
+ * SOCK_NOSIGPIPE has no Linux counterpart (Linux spells it MSG_NOSIGNAL per
+ * send, which needs per-descriptor state apsim does not keep); it is accepted
+ * and dropped, so such a guest can still take SIGPIPE on a dead peer.
+ * The a.out lineage has no type flags at all -- SOCK_* are just 1..5 -- so its
+ * type word passes through and the host validates it.
+ *
+ * DOMAIN.  AF_UNIX(1) and AF_INET(2) hold the same values in every personality
+ * and are the only families apsim's sockaddr layer can express.  Anything else
+ * is refused here with EAFNOSUPPORT rather than passed through, because the
+ * numbers collide: NetBSD's AF_INET6 is 24, which on Linux is AF_PPPOX -- the
+ * guest would have got a socket in an unrelated family instead of a clean "no
+ * IPv6 here" that makes getaddrinfo fall back to IPv4.
+ */
+
+static int
+sock_g2h(uint32_t gdom, uint32_t gtype, int *hdom, int *htype, int *perr)
+{
+	if (gdom != AF_UNIX && gdom != AF_INET) {
+		*perr = EAFNOSUPPORT; /* incl. NetBSD AF_INET6 (24) */
+		return -1;
+	}
+
+	*hdom = (int)gdom;
+
+	if (!Knetbsd) {
+		*htype = (int)gtype; /* no flag bits in this lineage */
+		return 0;
+	}
+
+	*htype = (int)(gtype & ~0xf0000000u); /* SOCK_FLAGS_MASK */
+
+	if (gtype & 0x10000000)
+		*htype |= SOCK_CLOEXEC;
+
+	if (gtype & 0x20000000)
+		*htype |= SOCK_NONBLOCK;
+
+	return 0;
+}
+
 /* ---- syscall coordinator ------------------------------------------------- *
  * do_syscall() below is one large switch, one case per syscall number.  A case
  * decodes its arguments and sets the locals rv/rv2 (the values returned in
@@ -2115,28 +2166,37 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		/* ---- BSD sockets (opt-in via APSIM_NET; AF_UNIX + AF_INET) ---- */
 
-		case 97: /* socket(domain, type, protocol) */
+		case 97: { /* socket(domain, type, protocol) */
+			int hdom, htype;
+
 			if (!Gnet) {
 				e = EAFNOSUPPORT;
 				break;
 			}
 
-			rv = socket(sysarg(argbase, 0), sysarg(argbase, 1), sysarg(argbase, 2));
+			if (sock_g2h(sysarg(argbase, 0), sysarg(argbase, 1), &hdom, &htype, &e) < 0)
+				break;
+
+			rv = socket(hdom, htype, sysarg(argbase, 2));
 
 			if (rv < 0)
 				e = errno;
 
 			break;
+		}
 
 		case 135: { /* socketpair(domain, type, protocol, sv[2]) */
-			int sv[2];
+			int sv[2], hdom, htype;
 
 			if (!Gnet) {
 				e = EAFNOSUPPORT;
 				break;
 			}
 
-			if (socketpair(sysarg(argbase, 0), sysarg(argbase, 1), sysarg(argbase, 2), sv) < 0) {
+			if (sock_g2h(sysarg(argbase, 0), sysarg(argbase, 1), &hdom, &htype, &e) < 0)
+				break;
+
+			if (socketpair(hdom, htype, sysarg(argbase, 2), sv) < 0) {
 				e = errno;
 				break;
 			}
@@ -5658,7 +5718,9 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = 0;
 			break;
 
-		case 394: /* __socket30(domain, type, protocol) */
+		case 394: { /* __socket30(domain, type, protocol) */
+			int hdom, htype;
+
 			if (!Knetbsd) {
 				e = EINVAL;
 				break;
@@ -5669,12 +5731,16 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
-			rv = socket(sysarg(argbase, 0), sysarg(argbase, 1), sysarg(argbase, 2));
+			if (sock_g2h(sysarg(argbase, 0), sysarg(argbase, 1), &hdom, &htype, &e) < 0)
+				break;
+
+			rv = socket(hdom, htype, sysarg(argbase, 2));
 
 			if (rv < 0)
 				e = errno;
 
 			break;
+		}
 
 		case 296: { /* __getcwd(buf, len) */
 			char hc[1024];

@@ -205,6 +205,19 @@ else
 	echo "FAIL (rc=$rc)"; fail=1
 fi
 
+# NetBSD socket creation flags: SOCK_CLOEXEC/SOCK_NONBLOCK live in the high bits
+# of `type` with values Linux does not share, and Linux rejects unrecognised type
+# bits -- so passing the word through gave EINVAL and no socket.  The domain went
+# through raw too, mapping NetBSD's AF_INET6(24) onto Linux's AF_PPPOX.
+"$AS" -o "$here/sockflag.out" "$here/sockflag.s"
+printf '%-8s ' sockflag
+rc=0; out=$(APSIM_NET=1 APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/sockflag.out" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    socket/socketpair SOCK_CLOEXEC|SOCK_NONBLOCK; AF_INET6 refused cleanly"
+else
+	echo "FAIL (rc=$rc)"; fail=1
+fi
+
 # NetBSD low-number collisions, round 2: numbers NetBSD assigns to __getlogin,
 # the compat_* stubs, __syscall, getrandom and 64-bit truncate/ftruncate, which
 # the shared switch answered with unrelated BSD/SysV handlers (49 ran msgsys, so
