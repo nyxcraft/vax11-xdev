@@ -36,10 +36,9 @@ does not file them again.
 | **Little-endian LP64 Linux/glibc host**, GCC or Clang, with `-fwrapv` and `-fno-strict-aliasing` required. | Enforced at compile time by `_Static_assert`s in [apsim.h](../apsim.h); documented in the README's *Platform contract*. |
 | **Guest process table _is_ the host process table** — `fork`/`execve`/`wait` are real host operations. | Deliberate: it is what makes job control, ptrace and `ps` work against real host state. |
 
----
-## 2. Instruction set (ISA)
+---## 2. Instruction set (ISA)
 
-Most of this section is closed.  Done: the condition codes, the RET frame,
+This section is essentially closed.  Done: the condition codes, the RET frame,
 operand signatures and the mandatory faults (`3951d36`, `6331028`); the
 floating faults and EMOD's multiplier extension; the interlocked queues,
 including the entries reached by following a corrupt link; the variable-bit-
@@ -48,58 +47,53 @@ enables `IV`/`FU`/`DV`/`T`, reached from a procedure entry mask as well as from
 BISPSW, with the integer and decimal overflow TRAPS, the floating underflow
 FAULT and the architecture's own single-step; the arithmetic `si_code`s, so a
 handler can tell overflow from divide-by-zero from subscript range; and fault
-restartability -- a faulting instruction now rolls back the autoincrement and
-autodecrement its own specifiers applied, which is the property that makes a
-VAX fault a fault.  What remains:
+restartability, so a faulting instruction rolls back the autoincrement its own
+specifiers applied (`7b045d9`).
+
+**Opcode coverage is 385 / 388 (99%)** — and the three remaining are `escd`,
+`esce` and `escf`, which are the two-byte-opcode PREFIX bytes rather than
+instructions.  Nothing can execute them, so every VAX opcode this simulator
+implements is now exercised by the suite.  Getting there took `tests/fpghx.s`
+(the G/H tail: two-operand arithmetic, ACB, EMOD, POLY, the D/F <-> H converts,
+the octaword address forms), `tests/privop.s` (the privileged and reserved
+instructions, covered by confirming they FAULT), `tests/vecfp.s` (the vector
+unit's F/G/D data types, the quadword load/store/gather/scatter, `vsync` and
+`vvcvt`) and three word-logical forms added to `tests/intwb.s`: 313 -> 385.
+
+Note this is **presence** coverage (each opcode executed at least once), not
+semantic coverage of every addressing mode, initial condition code and outcome
+— see §5.4.  The probes do pin condition codes, operand order and exact
+results, because that is where the longword forms turned out to be wrong.
+
+What remains:
 
 ### 2.1 Vector arithmetic exceptions — `BY DESIGN`
 
 The vector unit's divide and arithmetic deliberately do not route through the
 scalar fault path.  VAX vector exceptions are recorded in vector state (the
-vector arithmetic exception register) and are delivered asynchronously rather
-than faulting the scalar instruction that issued them, and that state is not
+vector arithmetic exception register) and delivered asynchronously rather than
+faulting the scalar instruction that issued them, and that state is not
 modelled.  Raising a scalar SIGFPE from a vector divide would be a signal the
-hardware does not send, which is worse than not sending one.
+hardware does not send, which is worse than sending none.
 
 Closing it means modelling the vector exception state and its asynchronous
-delivery, which is only worth doing alongside a guest that uses it -- and no
-Unix userland does.
+delivery, worth doing only alongside a guest that uses it — and no Unix
+userland does.
 
-### 2.2 Opcode coverage: the vector unit — `PARTIAL` (349/388, 89%)
+### 2.2 `VVCVT` is recognized but does nothing — `OPEN`, narrow
 
-`tests/opcov.sh` reports which opcodes the suite executes.  The scalar ISA is
-now complete: `tests/fpghx.s` added the two-operand G/H arithmetic, ACB, EMOD
-and POLY in both formats, the D/F <-> H converts and the octaword address
-forms; `tests/privop.s` added the privileged and reserved instructions, covered
-by confirming they FAULT (which is the branch a guest reaches when it executes
-stray data, and it must get SIGILL rather than have the emulator abort out from
-under it) plus `rei`, which apsim implements and so is covered by running;
-`tests/intwb.s` picked up the last three word-logical forms.  313 -> 349.
+The vector convert's function codes are in a manual figure rather than in the
+architecture text, so apsim decodes the opcode, does not fault, and does not
+write.  `tests/vecfp.s` check 15 pins exactly that, so implementing it later
+has to come here and say so.
 
-What is left is 36 vector opcodes: the F/G/D vector arithmetic and compares
-(`vvaddf`/`vsaddf` and the sub/mul/div/cmp families), the quadword
-load/store/gather/scatter (`vldq`, `vstq`, `vgathq`, `vscatq`), `vsync` and
-`vvcvt`.  `tests/vec.s` covers the longword forms, so the machinery -- the
-control word, VLR/VMR/VCR, the mask -- is already exercised; the gap is the
-floating data types through the same paths.  Reachable with the idioms vec.s
-already uses; simply not yet written.
-
-Note the denominator flatters the number in one direction and understates it in
-another.  `escd`/`esce`/`escf` (3 of the 388) are the two-byte-opcode PREFIX
-bytes, not instructions -- nothing can ever "execute" them, so 385 is the real
-ceiling.  Against that, and counting only what a user-mode program can reach,
-the scalar side is 100%.
-
-And this remains **presence** coverage (each opcode executed at least once),
-not semantic coverage of every addressing mode, initial condition code and
-outcome — see §5.4.  The probes added here do pin condition codes, operand
-order and exact results, because the longword forms of the same instructions
-turned out to be wrong in exactly those places.
+**Effort** small · **Risk** low · **Impact** very low — it needs both the
+function-code table and a guest that uses the vector unit at all.
 
 ### 2.3 Restartability after a MEMORY fault — `OPEN`, narrow
 
 A fault raised while evaluating operand specifiers now rolls back the register
-side effects those specifiers applied, so the instruction can be restarted --
+side effects those specifiers applied, so the instruction can be restarted —
 that is what makes a VAX fault a fault, and `tests/resmode.s` case 9 pins it.
 The rollback covers the reserved addressing mode and the reserved-operand and
 floating faults.
@@ -113,17 +107,17 @@ store it made stands.
 
 **Effort** small · **Risk** low · **Impact** low — it matters only to a guest
 that handles SIGSEGV and resumes at the faulting instruction, which needs demand
-paging or a guard-page grower.  Real ones (a stack grower, a GC read barrier)
-exist, but none of the shipped userland does it.
+paging or a guard-page grower.  Real ones exist (a stack grower, a GC read
+barrier); none of the shipped userland does it.
 
-### 2.4 XFC consumes an operand specifier — `WON'T FIX`
+### 2.4 `XFC` consumes an operand specifier — `WON'T FIX`
 
 The shared `as/instrs` declares one operand for `xfc`, so apsim decodes a
 specifier byte before reaching the fault; on real hardware the bytes after XFC
 are implementation-defined and the processor consumes none of them.  Not
-observable: XFC always faults and never resumes, so how far the PC would have
-advanced cannot be seen.  Noted because it surprised the probe that covers it
-(`tests/privop.s`), which had to hand it a well-formed specifier.
+observable — XFC always faults and never resumes, so how far the PC would have
+advanced cannot be seen.  Recorded because it surprised the probe that covers
+it (`tests/privop.s`), which had to hand it a well-formed specifier.
 
 ## 3. Syscalls and ABI
 
