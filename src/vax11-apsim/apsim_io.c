@@ -489,6 +489,19 @@ gbuf_n(size_t count, size_t size)
 
 int Gnet; /* APSIM_NET: sockets enabled */
 
+/* Address-family numbers.  AF_UNIX(1) and AF_INET(2) hold the same value on
+ * every system apsim spans, but NetBSD's AF_INET6 is 24 where Linux uses 10 --
+ * so the family has to be translated rather than copied.  The guest->host
+ * direction is an explicit branch in sockaddr_g2h (it builds a different struct
+ * anyway); this is the reverse, used when handing an address back. */
+#define G_AF_INET6 24
+
+static int
+af_h2g(int hf)
+{
+	return hf == AF_INET6 ? G_AF_INET6 : hf;
+}
+
 /* guest sockaddr at gaddr -> host *ss; returns host addrlen, or -1 if the
  * address family is unsupported.  4.2BSD lays out {u16 family, ...}; the
  * 4.3-Reno/NetBSD form is {u8 len, u8 family, ...} -- reading a 16-bit
@@ -510,6 +523,20 @@ sockaddr_g2h(uint32_t gaddr, struct sockaddr_storage *ss)
 		guest_read(gaddr + 2, &si->sin_port, 2); /* network order */
 		guest_read(gaddr + 4, &si->sin_addr, 4); /* network order */
 		return sizeof *si;
+	}
+
+	if (fam == G_AF_INET6 && Knetbsd) { /* 28-byte sockaddr_in6; the guest lays
+					     * out len, family, port, flowinfo,
+					     * addr[16], scope_id, and every field
+					     * but the family copies verbatim */
+		struct sockaddr_in6 *s6 = (struct sockaddr_in6 *)ss;
+
+		s6->sin6_family = AF_INET6;
+		guest_read(gaddr + 2, &s6->sin6_port, 2); /* network order */
+		guest_read(gaddr + 4, &s6->sin6_flowinfo, 4);
+		guest_read(gaddr + 8, &s6->sin6_addr, 16);
+		guest_read(gaddr + 24, &s6->sin6_scope_id, 4);
+		return sizeof *s6;
 	}
 
 	if (fam == AF_UNIX) { /* path mapped under the guest root */
@@ -567,13 +594,22 @@ sockaddr_h2g(struct sockaddr *sa, uint32_t gaddr, uint32_t glenp)
 		memcpy(b + 4, &si->sin_addr, 4);
 		alen = 16;
 	}
+	else if (sa->sa_family == AF_INET6) {
+		struct sockaddr_in6 *s6 = (struct sockaddr_in6 *)sa;
+
+		memcpy(b + 2, &s6->sin6_port, 2);
+		memcpy(b + 4, &s6->sin6_flowinfo, 4);
+		memcpy(b + 8, &s6->sin6_addr, 16);
+		memcpy(b + 24, &s6->sin6_scope_id, 4);
+		alen = 28;
+	}
 
 	if (Knetbsd) {
 		b[0] = (unsigned char)alen;
-		b[1] = sa->sa_family & 0xff;
+		b[1] = af_h2g(sa->sa_family) & 0xff;
 	} /* sa_len, sa_family */
 	else
-		b[0] = sa->sa_family & 0xff; /* u_short family, little-endian */
+		b[0] = af_h2g(sa->sa_family) & 0xff; /* u_short family, little-endian */
 
 	if (gaddr) {
 		cap = glenp ? r32(glenp) : (uint32_t)alen; /* caller's buffer size */

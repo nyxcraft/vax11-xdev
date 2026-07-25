@@ -14,8 +14,9 @@
  *   3  socket(AF_INET, SOCK_STREAM|SOCK_NONBLOCK) succeeds with O_NONBLOCK set
  *   4  plain socket(AF_INET, SOCK_STREAM) leaves both clear
  *   5  socketpair(AF_LOCAL, SOCK_STREAM|SOCK_CLOEXEC) sets it on BOTH ends
- *   6  socket(AF_INET6=24, ...) is refused with EAFNOSUPPORT(47), not silently
- *      created in another family
+ *   6  a family apsim cannot express is refused with EAFNOSUPPORT(47) rather
+ *      than silently created in another family (AF_INET6 is supported now;
+ *      sock6.s covers it)
  *
  * NetBSD errno: EAFNOSUPPORT 47.  F_GETFD=1, F_GETFL=3; FD_CLOEXEC=1,
  * O_NONBLOCK=4.
@@ -157,11 +158,14 @@ _main:
 	movl	sp,ap
 	chmk	$6
 
-	/* --- 6: AF_INET6 (NetBSD 24) is refused cleanly, not mis-mapped --- */
+	/* --- 6: a family apsim's sockaddr layer cannot express is refused
+	 * cleanly rather than passed through to mean something else on the host.
+	 * (AF_INET6 used to be tested here; it is supported now -- see sock6.s --
+	 * so this uses AF_APPLETALK, which NetBSD numbers 16.) --- */
 	movl	$6,r11
 	pushl	$0
 	pushl	$1			/* SOCK_STREAM */
-	pushl	$24			/* AF_INET6 on NetBSD; AF_PPPOX on Linux */
+	pushl	$16			/* AF_APPLETALK: no sockaddr support */
 	pushl	$3
 	movl	sp,ap
 	chmk	$394

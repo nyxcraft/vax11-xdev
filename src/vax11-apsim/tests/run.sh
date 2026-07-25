@@ -227,7 +227,7 @@ fi
 printf '%-8s ' sockflag
 rc=0; out=$(APSIM_NET=1 APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/sockflag.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
-	echo "ok    socket/socketpair SOCK_CLOEXEC|SOCK_NONBLOCK; AF_INET6 refused cleanly"
+	echo "ok    socket/socketpair SOCK_CLOEXEC|SOCK_NONBLOCK; unknown family refused"
 else
 	echo "FAIL (rc=$rc)"; fail=1
 fi
@@ -294,6 +294,20 @@ printf '%-8s ' sysctlv
 rc=0; out=$(APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/sysctlv.out" 2>/dev/null) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    sysctl divisors non-zero (FSCALE/CCPU/CLOCKRATE/LOADAVG/UVMEXP2)"
+else
+	echo "FAIL (rc=$rc)"; fail=1
+fi
+
+# AF_INET6 and paccept(2).  apsim supported only AF_UNIX and AF_INET; AF_INET6
+# was refused, and could not just be passed through because NetBSD numbers it 24
+# where Linux uses 10 (AF_PPPOX there).  paccept was ENOSYS.  Checks the family
+# translation, the 28-byte sockaddr_in6 round-trip, and that paccept reaches the
+# accept.  Needs host IPv6 loopback.
+"$AS" -o "$here/sock6.out" "$here/sock6.s"
+printf '%-8s ' sock6
+rc=0; out=$(cd "$here" && APSIM_NET=1 APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/sock6.out" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    AF_INET6 sockets and sockaddr_in6; paccept(2)"
 else
 	echo "FAIL (rc=$rc)"; fail=1
 fi

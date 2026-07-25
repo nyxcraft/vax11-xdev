@@ -132,24 +132,7 @@ Number collisions are closed for the ranges that matter (commits `2e36ed0`,
 `compat_*` stubs now report ENOSYS instead of running an unrelated BSD/SysV
 handler. What remains:
 
-### 3.1 Socket address families and accept coverage — `PARTIAL`
-
-Creation-flag translation and address return are done. What is left:
-
-- **Only `AF_UNIX` and `AF_INET` are supported.** `sockaddr_g2h` can express no
-  other family, so `AF_INET6` is refused with `EAFNOSUPPORT` at socket creation
-  — deliberate and well-defined (a guest's `getaddrinfo` falls back to IPv4),
-  but it does mean no IPv6. Supporting it means teaching both sockaddr
-  converters `sockaddr_in6` *and* translating the family number (NetBSD's
-  `AF_INET6` is 24, Linux's is 10).
-- **`paccept`(456) is unimplemented** (clean ENOSYS). It is NetBSD's
-  accept-with-flags-and-sigmask; the flags half already has a translator, but
-  the `sigmask` argument needs care in apsim's synchronous signal model.
-
-**Effort** medium (each) · **Risk** low · **Impact** low-medium — IPv6 is the
-larger of the two, and it fails cleanly rather than wrongly.
-
-### 3.2 `sysctl` coverage — `PARTIAL`
+### 3.1 `sysctl` coverage — `PARTIAL`
 
 Two rounds of work closed the parts that were broken or silently wrong:
 
@@ -173,7 +156,7 @@ something unimplemented.
 
 **Effort** small per node · **Risk** low · **Impact** low now that the API works.
 
-### 3.3 `errno_h2g` residual tail — `PARTIAL` (measured: no practical gap)
+### 3.2 `errno_h2g` residual tail — `PARTIAL` (measured: no practical gap)
 
 Measured against the bundled NetBSD `errno.h`: of every errno that exists on
 both systems, **none** is left unmapped-and-divergent — the table covers all 41
@@ -185,7 +168,7 @@ is a belt-and-braces item: mapping the unmappable onto `EIO` would close it.
 
 **Effort** trivial · **Risk** low · **Impact** low (unreachable in practice).
 
-### 3.4 Other ABI shortfalls — `PARTIAL`
+### 3.3 Other ABI shortfalls — `PARTIAL`
 
 - **`*at` resolution** — the dirfd is honoured, but resolution is not modelled
   as strictly parent-relative in every case; it composes correctly and has not
@@ -198,7 +181,7 @@ Checked and found sound, so no longer listed: `stat`'s 64-bit time fields
 1999, 2026 and 2040 correctly), and bad syscall-argument pointers, which now
 return `EFAULT`.
 
-### 3.5 Personality dispatch shape — `OPEN`, architectural
+### 3.4 Personality dispatch shape — `OPEN`, architectural
 
 Dispatch is one shared `switch` plus a `Knetbsd`-gated remap into a private
 `0x1000+` slot range. A per-personality number→operation table (the LUT idea)

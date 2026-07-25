@@ -320,23 +320,25 @@ sysctl_put_node(uint32_t va, const struct sysctl_ent *en, int nkids)
  * The a.out lineage has no type flags at all -- SOCK_* are just 1..5 -- so its
  * type word passes through and the host validates it.
  *
- * DOMAIN.  AF_UNIX(1) and AF_INET(2) hold the same values in every personality
- * and are the only families apsim's sockaddr layer can express.  Anything else
- * is refused here with EAFNOSUPPORT rather than passed through, because the
- * numbers collide: NetBSD's AF_INET6 is 24, which on Linux is AF_PPPOX -- the
- * guest would have got a socket in an unrelated family instead of a clean "no
- * IPv6 here" that makes getaddrinfo fall back to IPv4.
+ * DOMAIN.  AF_UNIX(1) and AF_INET(2) hold the same values in every personality;
+ * AF_INET6 does NOT -- NetBSD numbers it 24, which on Linux is AF_PPPOX, so
+ * passing it through would have created a socket in an unrelated family.  It is
+ * translated here, and the sockaddr converters carry the matching 28-byte
+ * sockaddr_in6.  Any other family is refused with EAFNOSUPPORT, since apsim's
+ * sockaddr layer cannot express it.
  */
 
 static int
 sock_g2h(uint32_t gdom, uint32_t gtype, int *hdom, int *htype, int *perr)
 {
-	if (gdom != AF_UNIX && gdom != AF_INET) {
-		*perr = EAFNOSUPPORT; /* incl. NetBSD AF_INET6 (24) */
+	if (gdom == 24 && Knetbsd)
+		*hdom = AF_INET6; /* NetBSD numbers it 24, Linux 10 */
+	else if (gdom == AF_UNIX || gdom == AF_INET)
+		*hdom = (int)gdom; /* identical on both */
+	else {
+		*perr = EAFNOSUPPORT;
 		return -1;
 	}
-
-	*hdom = (int)gdom;
 
 	if (!Knetbsd) {
 		*htype = (int)gtype; /* no flag bits in this lineage */
@@ -4964,6 +4966,50 @@ do_syscall(uint32_t code, uint32_t argbase)
 			if (rv < 0)
 				e = errno;
 
+			break;
+		}
+
+		case 456: { /* paccept(s, name, anamelen, mask, flags) -- NetBSD's accept
+			     * with SOCK_* creation flags and a signal mask applied for
+			     * the duration of the wait */
+			struct sockaddr_storage ss;
+			socklen_t sl = sizeof ss;
+			uint32_t mp = sysarg(argbase, 3);
+			int hf = 0, fl = (int)sysarg(argbase, 4);
+			uint32_t oldmask = Gsigmask;
+
+			if (!Knetbsd) {
+				e = EINVAL;
+				break;
+			}
+
+			if (fl & 0x10000000)
+				hf |= SOCK_CLOEXEC; /* same high bits as socket(2) */
+
+			if (fl & 0x20000000)
+				hf |= SOCK_NONBLOCK;
+
+			/* A non-null mask replaces the LWP's blocked set while the
+			 * accept waits, exactly as pselect does; apsim keeps the
+			 * guest set in word 0 of the sigset. */
+			if (mp)
+				Gsigmask = r32(mp);
+
+			gil_block_enter();
+			rv = accept4(sysarg(argbase, 0), (struct sockaddr *)&ss, &sl, hf);
+
+			if (rv < 0)
+				e = errno;
+
+			gil_block_leave();
+
+			if (mp)
+				Gsigmask = oldmask;
+
+			if (rv < 0)
+				break;
+
+			sockaddr_h2g((struct sockaddr *)&ss, sysarg(argbase, 1), sysarg(argbase, 2));
 			break;
 		}
 
