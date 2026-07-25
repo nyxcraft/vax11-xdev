@@ -126,20 +126,27 @@ Number collisions are closed for the ranges that matter (commits `2e36ed0`,
 `compat_*` stubs now report ENOSYS instead of running an unrelated BSD/SysV
 handler. What remains:
 
-### 3.1 Socket type-flag translation — `OPEN`, concrete and cheap
+### 3.1 Socket address-family and accept coverage — `OPEN`
 
-**`socket`(394)/`socketpair`(135) pass `type` through raw**, so NetBSD's
-`SOCK_CLOEXEC`/`SOCK_NONBLOCK` (high bits of `type`) are neither honoured nor
-stripped — they reach the host as unknown type bits. The `open(2)` fix below
-established the pattern (one personality-aware translator shared by every entry
-point); this is the same shape.
+Creation-flag translation is done (`socket`/`__socket30`/`socketpair` share one
+translator, `2974de9`). What is left in the socket layer:
 
-**Effort** small · **Risk** low · **Impact** medium (fd leaks across `exec`).
-This is the best next syscall item.
+- **Only `AF_UNIX` and `AF_INET` are supported.** `sockaddr_g2h` can express no
+  other family, so `AF_INET6` is refused with `EAFNOSUPPORT` at socket creation
+  — deliberate and well-defined (a guest's `getaddrinfo` falls back to IPv4),
+  but it does mean no IPv6. Supporting it means teaching the sockaddr layer
+  `sockaddr_in6` *and* translating the family number (NetBSD `AF_INET6` is 24,
+  Linux's is 10).
+- **`sockaddr_h2g` always writes a fixed 16-byte address and reports
+  `addrlen`=16.** For `AF_INET` that is exact; for an `AF_UNIX` socket whose
+  path exceeds 14 bytes, `getsockname`/`getpeername`/`accept` hand the guest a
+  truncated path. Needs variable-length address return.
+- **`paccept`(456) is unimplemented** (clean ENOSYS). It is NetBSD's
+  accept-with-flags-and-sigmask; the flags half now has a translator, but the
+  `sigmask` argument needs care in apsim's synchronous signal model.
 
-*(The open(2)/openat(2) half of this item was closed by `707cc02` — one shared
-translator now serves both, and the System V flag values it uncovered are fixed
-too.)*
+**Effort** medium (each) · **Risk** low · **Impact** low — no binary in the
+corpus needs any of them.
 
 ### 3.2 `errno_h2g` is a partial table — `PARTIAL`
 
@@ -306,6 +313,7 @@ So the same ground is not re-covered. See the commit for each.
 
 | Area | Closed by |
 |---|---|
+| socket/socketpair creation-flag translation; unmappable families refused | `2974de9` |
 | open(2)/openat(2) flag translation unified; System V open flag values; open-time file locks | `707cc02` |
 | Reserved addressing modes/operands, INDEX trap, MOVTUC state, CVT overflow V | `6331028` |
 | NetBSD `__getlogin`/`__setlogin`, compat-stub collisions, `__syscall`, `getrandom`, 64-bit `truncate`/`ftruncate` | `3f3a1d5` |
