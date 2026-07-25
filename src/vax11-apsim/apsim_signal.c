@@ -95,10 +95,18 @@ _Thread_local int SigDepth;
 
 void do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount);
 
+/* The guest-visible PSL: condition codes plus the four PSW trap enables.  This
+ * pair is the single crossing point between apsim's PSW state and guest memory
+ * -- sigcontext, ucontext (signal delivery, setcontext/getcontext, the
+ * _lwp_create start context) and ptrace's register set all go through it -- so
+ * carrying the trap enables here is what makes them survive a signal, a context
+ * switch and a debugger's poke, rather than only the condition codes. */
+
 uint32_t
 pack_ps(void)
 {
-	return (CC_C ? 1 : 0) | (CC_V ? 2 : 0) | (CC_Z ? 4 : 0) | (CC_N ? 8 : 0);
+	return (CC_C ? 1 : 0) | (CC_V ? 2 : 0) | (CC_Z ? 4 : 0) | (CC_N ? 8 : 0) |
+	       (PswTrap & PSW_TRAPS);
 }
 
 void
@@ -108,6 +116,7 @@ unpack_ps(uint32_t ps)
 	CC_V = (ps >> 1) & 1;
 	CC_Z = (ps >> 2) & 1;
 	CC_N = (ps >> 3) & 1;
+	PswTrap = ps & PSW_TRAPS;
 }
 
 int
@@ -745,6 +754,14 @@ deliver_native_nb(int s, uint32_t h)
 	w32(ucp + 36 + 4 * 15, R[PC]);
 	w32(ucp + 36 + 4 * 16, pack_ps());
 
+	/* The handler does not inherit the interrupted context's trace enable: the
+	 * kernel builds a fresh PSL for it, so a program single-stepping itself
+	 * steps its main line and not the handler it lands in.  Both bits are
+	 * restored from the saved PSL when the handler returns. */
+	PswTrap &= ~PSW_T;
+	PswTP = 0;
+
+
 	if (Gsig_flags[s] & 0x04)
 		Gsig[s] = 0; /* SA_RESETHAND */
 
@@ -816,6 +833,14 @@ deliver_one(int s)
 	SigSave[SigDepth].z = CC_Z;
 	SigSave[SigDepth].v = CC_V;
 	SigSave[SigDepth].c = CC_C;
+	SigSave[SigDepth].psw = PswTrap;
+
+	/* The handler does not inherit the interrupted context's trace enable: the
+	 * kernel builds a fresh PSL for it, so a program single-stepping itself
+	 * steps its main line and not the handler it lands in.  Both bits are
+	 * restored from the saved PSL when the handler returns. */
+	PswTrap &= ~PSW_T;
+	PswTP = 0;
 
 	/* If this signal is being delivered out of a sigsuspend/sigpause, the mask
 	 * to reinstate when the handler returns is the pre-suspend one, not the

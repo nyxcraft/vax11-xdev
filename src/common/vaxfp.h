@@ -96,13 +96,25 @@ static void vfp_round_sig(uint64_t *sigp, int *expp, int fbits)
 }
 
 /* ---- pack (rounds to the given precision) ---------------------------- */
-/* The *_ovf pack variants report through *ovf whether the rounded result was too
- * large for the format.  A VAX floating overflow is a FAULT -- the destination is
- * left untouched and the instruction traps -- so the caller needs to know before
- * it stores anything; the saturated value returned here is what the old
- * always-store path produced and is never used once the fault is raised.  The
- * plain names remain as wrappers for callers that cannot fault (constant folding
- * in the assembler, and the CC-only paths). */
+/* The *_ovf pack variants report through *ovf whether the rounded result did not
+ * fit the format: +1 too large (floating overflow), -1 too small (floating
+ * underflow).  Both are FAULTS on the VAX -- the destination is left untouched
+ * and the instruction traps -- so the caller needs to know before it stores
+ * anything; the saturated value returned alongside +1 is what the old
+ * always-store path produced and is never used once the fault is raised.
+ *
+ * Underflow is reported even though the value returned with it, a clean +0, is
+ * the architecturally CORRECT result whenever PSW<FU> is clear (the usual case,
+ * and what every caller below wants).  It is a fault only when the program has
+ * asked for one, which is a decision this layer cannot make -- so it reports and
+ * lets the caller decide.  Note the zero is unsigned: the VAX has no negative
+ * zero, and the old code produced one here by carrying the sign bit into an
+ * otherwise-zero encoding -- which is the reserved-operand pattern (sign=1,
+ * exp=0), so a small enough negative product became a value that faults on the
+ * next instruction to read it.
+ *
+ * The plain names remain as wrappers for callers that cannot fault (constant
+ * folding in the assembler, and the CC-only paths). */
 static uint32_t vfp_pack_f_ovf(Vfp x, int *ovf)
 {
 	uint64_t sig; int exp, e;
@@ -113,7 +125,7 @@ static uint32_t vfp_pack_f_ovf(Vfp x, int *ovf)
 	vfp_round_sig(&sig,&exp,VAXFP_FBITS_F);
 	e = exp + 192;
 	if(e>255){ *ovf=1; return x.sign?0xffff8000u:0xffff7f00u; } /* overflow: ~huge */
-	if(e<1)   return x.sign?0x00008000u:0;		   /* underflow -> 0 (or ROP) */
+	if(e<1){  *ovf=-1; return 0; }			   /* underflow -> +0 */
 	{ uint32_t frac=(uint32_t)((sig>>40)&0x7fffff);
 	  uint32_t bits=((uint32_t)x.sign<<15)|((uint32_t)e<<7)|((frac>>16)&0x7f);
 	  bits |= (frac&0xffff)<<16;
@@ -130,7 +142,7 @@ static void vfp_pack_d_ovf(Vfp x, uint32_t *lo, uint32_t *hi, int *ovf)
 	vfp_round_sig(&sig,&exp,VAXFP_FBITS_D);
 	e = exp + 192;
 	if(e>255){ *ovf=1; *lo=x.sign?0xffff8000u:0xffff7f00u; *hi=0xffffffffu; return; }
-	if(e<1){ *lo=x.sign?0x8000u:0; *hi=0; return; }
+	if(e<1){ *ovf=-1; *lo=0; *hi=0; return; }
 	{ uint64_t frac=(sig>>8)&(((uint64_t)1<<55)-1);
 	  *lo=((uint32_t)x.sign<<15)|((uint32_t)e<<7)|((uint32_t)(frac>>48)&0x7f);
 	  *lo|=((uint32_t)(frac>>32)&0xffff)<<16;
@@ -147,7 +159,7 @@ static void vfp_pack_g_ovf(Vfp x, uint32_t *lo, uint32_t *hi, int *ovf)
 	vfp_round_sig(&sig,&exp,VAXFP_FBITS_G);
 	e = exp + 1088;
 	if(e>2047){ *ovf=1; *lo=x.sign?0xffff8000u:0xfff0u; *hi=0xffffffffu; return; }
-	if(e<1){ *lo=x.sign?0x8000u:0; *hi=0; return; }
+	if(e<1){ *ovf=-1; *lo=0; *hi=0; return; }
 	{ uint64_t frac=(sig>>11)&(((uint64_t)1<<52)-1);
 	  *lo=((uint32_t)x.sign<<15)|((uint32_t)e<<4)|((uint32_t)(frac>>48)&0xf);
 	  *lo|=((uint32_t)(frac>>32)&0xffff)<<16;
@@ -321,7 +333,7 @@ static void hfp_pack_ovf(Hfp x, uint32_t *v0,uint32_t *v1,uint32_t *v2,uint32_t 
 	if(x.cls!=VFP_NORM){ *v0=(x.cls==VFP_ROP||x.sign)?0x8000u:0; *v1=*v2=*v3=0; return; }
 	sig=x.sig; exp=x.exp; hfp_round(&sig,&exp); e=exp+16512;
 	if(e>0x7fff){ *ovf=1; *v0=x.sign?0xffff8000u:0xfff8u; *v1=*v2=*v3=0xffffffffu; return; }
-	if(e<1){ *v0=x.sign?0x8000u:0; *v1=*v2=*v3=0; return; }
+	if(e<1){ *ovf=-1; *v0=0; *v1=*v2=*v3=0; return; }
 	{ __uint128_t frac=(sig>>15)&((((__uint128_t)1)<<112)-1);
 	  uint32_t w1=(uint32_t)(frac>>96)&0xffff, w2=(uint32_t)(frac>>80)&0xffff, w3=(uint32_t)(frac>>64)&0xffff,
 	           w4=(uint32_t)(frac>>48)&0xffff, w5=(uint32_t)(frac>>32)&0xffff, w6=(uint32_t)(frac>>16)&0xffff, w7=(uint32_t)frac&0xffff;

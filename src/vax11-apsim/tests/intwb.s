@@ -287,6 +287,38 @@ _main:
 	cmpl	r4,$500000
 	jneq	fail
 
+	/* --- 24: the remaining word-logical forms -- bisw3, bicw2, xorw2.  Each
+	 * pair had only one of its two forms covered, and the two forms are
+	 * separate arms in the interpreter: the 2-operand reads and writes the
+	 * same specifier, the 3-operand writes a third.  Carry must survive all
+	 * three, and each must leave the register's upper word alone. --- */
+	movl	$24,r11
+	movl	$0x12340f0f,r0
+	cmpl	$3,$5			/* seed C=1 */
+	bisw3	$0xf0f0,r0,r1
+	jcc	fail			/* C preserved */
+	jvs	fail			/* V cleared */
+	cmpw	r1,$0xffff
+	jneq	fail
+
+	movl	$0x1234ffff,r2
+	cmpl	$5,$3			/* seed C=0 */
+	bicw2	$0x0f0f,r2
+	jcs	fail
+	jvs	fail
+	cmpw	r2,$0xf0f0
+	jneq	fail
+	cmpl	r2,$0x1234f0f0		/* the upper word untouched */
+	jneq	fail
+
+	movl	$0x1234ff00,r3
+	cmpl	$3,$5			/* seed C=1 */
+	xorw2	$0x0ff0,r3
+	jcc	fail
+	jvs	fail
+	cmpl	r3,$0x1234f0f0
+	jneq	fail
+
 	movl	$3,al			/* write(1,"ok\n",3) */
 	movl	$1,al+4
 	movab	okmsg,r0

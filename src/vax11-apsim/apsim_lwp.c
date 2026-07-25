@@ -603,6 +603,7 @@ do_sigreturn(uint32_t scp)
 		CC_Z = SigSave[SigDepth].z;
 		CC_V = SigSave[SigDepth].v;
 		CC_C = SigSave[SigDepth].c;
+		PswTrap = SigSave[SigDepth].psw;
 		Gsigmask = SigSave[SigDepth].oldmask;
 	}
 
@@ -671,4 +672,25 @@ raise_trap(int s)
 	Pending[s] = 1;
 	SigRaised = 1;
 	return 1;
+}
+
+/* raise_trap for an exception whose si_code is known.  raise_fault fills in the
+ * generic subcode 1, which for SIGFPE means FPE_INTDIV -- right for a divide by
+ * zero and wrong for every other arithmetic exception.  The VAX distinguishes
+ * seven of them (the ATRP_ and AFLT_ codes in vax/trap.h), and a handler that reads
+ * si_code to decide what happened deserves the true one.  Overwriting the code
+ * after the fact is safe because nothing is delivered until the interpreter
+ * loop reaches deliver_signals(); when the signal is ignored or blocked
+ * (return 0) no GSI slot was written and this writes one nobody reads.
+ */
+
+int
+raise_trap_code(int s, int code)
+{
+	int r = raise_trap(s);
+
+	if (r && s > 0 && s < 32)
+		GSI[s].code = code;
+
+	return r;
 }

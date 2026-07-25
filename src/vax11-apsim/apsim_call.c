@@ -33,15 +33,34 @@ do_call(uint32_t dest, uint32_t arglist, int is_calls, uint32_t argcount)
 	sp -= 4;
 	w32(sp, R[AP]); /* saved AP */
 
-	/* frame longword: SPA<31:30> | S<29> | mask<27:16> | saved PSW<15:0> */
+	/* frame longword: SPA<31:30> | S<29> | mask<27:16> | saved PSW<15:0>.
+	 *
+	 * The saved PSW carries the trap enables, not just the condition codes:
+	 * they are per-procedure state on the VAX and RET is what puts the
+	 * caller's back.  T is saved as 0 -- the architecture excludes it from the
+	 * frame (PSW<15:5> is stored and <4:0> written as zero), so a trace fault
+	 * cannot be resumed into by a RET that did not expect it; apsim keeps the
+	 * live T across the call instead, which is the same observable behaviour
+	 * for a program that is stepping itself.
+	 */
 	sp -= 4;
-	w32(sp, ((uint32_t)spa << 30) | ((uint32_t)(is_calls ? 1 : 0) << 29) | ((uint32_t)(mask & 0xfff) << 16));
+	w32(sp, ((uint32_t)spa << 30) | ((uint32_t)(is_calls ? 1 : 0) << 29) |
+		((uint32_t)(mask & 0xfff) << 16) | (PswTrap & (PSW_IV | PSW_FU | PSW_DV)));
 	sp -= 4;
 	w32(sp, 0); /* condition-handler longword (0) */
 	R[FP] = sp; /* fp points at the condition-handler word */
 	R[AP] = arglist;
 	R[SP] = sp;
-	CC_N = CC_Z = CC_V = CC_C = 0; /* entry mask would set trap-enables; cc cleared */
+	/* The entry mask is not only a register-save list: bit 13 is IV and bit 14
+	 * is DV, so a procedure declares in its own first word whether integer and
+	 * decimal overflow trap inside it.  That is the architectural route by
+	 * which these traps get enabled -- a compiler emits it (f77's -C, Ada, PL/I
+	 * checked arithmetic); no program has to execute a BISPSW.  FU is cleared
+	 * on entry, having no entry-mask bit, and the condition codes with it. */
+	PswTrap &= ~(PSW_IV | PSW_FU | PSW_DV);
+	PswTrap |= (mask & 0x2000) ? PSW_IV : 0;
+	PswTrap |= (mask & 0x4000) ? PSW_DV : 0;
+	CC_N = CC_Z = CC_V = CC_C = 0;
 	R[PC] = dest + 2;	       /* enter past the 2-byte register-save mask */
 
 	(void)argcount; /* unused: the count is in guest memory via AP; do_ret reads it off the stack */
@@ -63,13 +82,17 @@ do_ret(void)
 	spa = (frameword >> 30) & 3;
 	s = (frameword >> 29) & 1;
 
-	/* RET restores the condition codes from the saved PSW in the frame's low
-	 * 16 bits (C,V,Z,N = bits 0..3).  do_call writes those bits as 0, so a
-	 * normal return clears NZVC rather than leaking the callee's codes. */
+	/* RET restores the PSW from the frame's low 16 bits: the condition codes
+	 * (C,V,Z,N = bits 0..3) and the IV/FU/DV trap enables (bits 5..7).
+	 * do_call writes the condition-code bits as 0, so a normal return clears
+	 * NZVC rather than leaking the callee's codes; the trap enables it writes
+	 * for real, so a callee whose entry mask turned overflow trapping on does
+	 * not leave it on in its caller when it returns. */
 	CC_C = (frameword >> 0) & 1;
 	CC_V = (frameword >> 1) & 1;
 	CC_Z = (frameword >> 2) & 1;
 	CC_N = (frameword >> 3) & 1;
+	PswTrap = (PswTrap & PSW_T) | (frameword & (PSW_IV | PSW_FU | PSW_DV));
 	R[AP] = r32(sp);
 	sp += 4;
 	R[FP] = r32(sp);

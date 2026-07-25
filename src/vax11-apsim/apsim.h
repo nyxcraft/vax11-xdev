@@ -251,12 +251,29 @@ struct kq {
 struct sigsave {
 	uint32_t r[16];
 	int n, z, v, c;
+	uint32_t psw; /* PSW trap enables of the interrupted context */
 	uint32_t scp;
 	uint32_t oldmask;
 };
 
+/* PSW trap-enable bits, in their architectural PSL positions (vax/psl.h).
+ * These are per-LWP state exactly like the condition codes: they live in the
+ * PSW, are saved in a CALL frame, restored by RET, and carried in the PSL of a
+ * signal's mcontext.  T is the trace enable; the other three arm the three
+ * optional arithmetic exceptions.  With all four clear -- which is how a
+ * process starts and what ordinary code leaves them at -- behaviour is
+ * unchanged from not modelling them at all.
+ */
+#define PSW_T 0x10  /* trace: fault before the instruction after the next one */
+#define PSW_IV 0x20 /* integer overflow -> trap  */
+#define PSW_FU 0x40 /* floating underflow -> fault */
+#define PSW_DV 0x80 /* decimal overflow -> trap  */
+#define PSW_TRAPS (PSW_T | PSW_IV | PSW_FU | PSW_DV)
+
 /* ---- file-scope state (defined once across the .c files) --------------- */
 extern _Thread_local int CC_N, CC_Z, CC_V, CC_C;
+extern _Thread_local uint32_t PswTrap; /* PSW_T/IV/FU/DV, in PSL bit positions */
+extern _Thread_local uint32_t PswTP;   /* PSL<TP>: a trace fault is pending */
 extern _Thread_local int Gonstack;
 extern _Thread_local int PreemptCtr;
 extern _Thread_local int SigDepth;
@@ -357,6 +374,7 @@ extern int MemChk;    /* enable guest memory-fault checking (set once loaded) */
 extern _Thread_local int SyscallFault; /* this LWP's syscall named a bad address */
 int raise_fault(int s);
 int raise_trap(int s);
+int raise_trap_code(int s, int code); /* raise_trap, naming si_code explicitly */
 int semcmd_g2h(int c);
 int shm_att_of(uint32_t va);
 int sig_deliverable_here(void);

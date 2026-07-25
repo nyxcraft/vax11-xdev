@@ -419,11 +419,39 @@ else
 	echo "FAIL  (rc=$rc; 0 means the trap was swallowed and the guest ran on)"; fail=1
 fi
 
+# The PSW trap-enable bits (IV/FU/DV/T).  apsim modelled only the condition
+# codes; BISPSW accepted the other four and discarded them, so a program that
+# asked for an overflow trap did not get one and MOVPSL reported a PSW that was
+# not in effect.  Reached without any BISPSW at all through bits 13/14 of a
+# procedure entry mask, which is how a compiler turns overflow checking on.
+"$AS" -o "$here/pswtrap.out" "$here/pswtrap.s"
+printf '%-8s ' pswtrap
+rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/pswtrap.out" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    IV/DV/FU/T: entry-mask enables, arithmetic traps, trace fault"
+else
+	echo "FAIL (rc=$rc)"; echo "$out" | sed 's/^/    /'; fail=1
+fi
+
+# Privileged and reserved instructions, covered by faulting.  These need
+# PSL/PCB/SCB/MMU state a user-mode simulator does not have, so "exercised"
+# can only mean "confirmed to fault" -- but that is the branch a guest reaches
+# when it executes stray data, and it must get SIGILL rather than have the
+# emulator abort out from under it.  Also runs rei, which apsim does implement.
+"$AS" -o "$here/privop.out" "$here/privop.s"
+printf '%-8s ' privop
+rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/privop.out" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    halt/ldpctx/svpctx/prober/probew/chm[esu]/mtpr/mfpr/xfc/bug[wl] fault; rei runs"
+else
+	echo "FAIL (rc=$rc)"; echo "$out" | sed 's/^/    /'; fail=1
+fi
+
 # ---- CPU instruction coverage: one self-checking probe per instruction group.
 # Each prints "ok"; on failure it exits with the failing test's id (r11), shown
 # here.  See tests/README.md for the convention and tests/opcov.sh for a report
 # of which ISA opcodes the suite exercises.
-for t in intalu intcvt fpfd fpgh cistr cidec cibit ctrl vec vecbic misc ashovf hmemop syscov regress; do
+for t in intalu intcvt fpfd fpgh fpghx cistr cidec cibit ctrl vec vecbic misc ashovf hmemop syscov regress; do
 	[ -f "$here/$t.s" ] || continue
 	"$AS" -o "$here/$t.out" "$here/$t.s"
 	# `|| rc=$?` (not a bare `;rc=$?`) so a nonzero probe under `set -e` records
@@ -435,5 +463,27 @@ for t in intalu intcvt fpfd fpgh cistr cidec cibit ctrl vec vecbic misc ashovf h
 	if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then echo "ok"
 	else echo "FAIL (exit $rc)"; echo "$out" | sed 's/^/    /'; fail=1; fi
 done
+
+# Every probe is self-contained: the only global it may define, and the only one
+# it may reference, is _main.  A branch to a label the file never defines does
+# NOT fail to assemble -- it becomes a reference to an undefined external, which
+# the a.out carries as a relocation against address 0 -- so the probe still
+# prints "ok" on the happy path while its FAILURE path branches to 0 and runs
+# off into whatever is there.  A check whose failure path is broken is not a
+# check.  resmode.s did exactly this (a `jneq fail' in a file whose label is
+# `err'), and it was only noticed because the garbage at 0 happened to crash.
+# Cheap to catch on the object, so catch it there.
+DAS=${DAS:-$bin/vax11-das}
+printf '%-8s ' undefsym
+undef=$(for o in "$here"/*.out; do
+	[ -f "$o" ] || continue
+	"$DAS" -a "$o" 2>/dev/null |
+		awk -v f="${o##*/}" '/^\.globl/ && $2 != "_main" { print f ": " $2 }'
+done)
+if [ -z "$undef" ]; then
+	echo "ok    no probe branches to a label it never defines"
+else
+	echo "FAIL"; echo "$undef" | sed 's/^/    /'; fail=1
+fi
 
 [ $fail -eq 0 ] && echo "ALL PASS" || { echo "SOME FAILED"; exit 1; }

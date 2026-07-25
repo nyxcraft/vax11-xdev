@@ -489,6 +489,8 @@ guest_write(uint32_t va, const void *src, size_t n)
 _Thread_local uint32_t R[16]; /* r0..r11, ap=12, fp=13, sp=14, pc=15 (indices in apsim.h) */
 
 _Thread_local int CC_N, CC_Z, CC_V, CC_C; /* condition codes */
+_Thread_local uint32_t PswTrap;		  /* PSW_T/IV/FU/DV trap enables */
+_Thread_local uint32_t PswTP;		  /* PSL<TP>: trace fault pending */
 
 int Trace, TraceSys, Dbg;
 
@@ -686,17 +688,155 @@ static _Thread_local int OpndFault;
  */
 
 static _Thread_local int ResOpFault;
+static _Thread_local int ResOpCode; /* the fault's guest si_code, a G_ILL/G_FPE below */
 static _Thread_local const char *ResOpWhat;
 
-#define RAISE_INSN_FAULT(sig, what) \
-	do {                        \
-		ResOpWhat = (what); \
-		ResOpFault = (sig); \
-	}                           \
+/* GUEST si_code values, from the guest's own sys/siginfo.h.  The VAX names seven
+ * arithmetic exceptions (vax/trap.h) and NetBSD carries the distinction all the
+ * way out to the handler, so a fault that reports only "SIGFPE" is discarding
+ * the half of the information the guest actually branches on.
+ *
+ * Spelled with a G_ prefix and defined here rather than taken from the host's
+ * <signal.h>: these travel into guest memory, so they are part of the emulated
+ * ABI and must not silently follow the host's if the two ever diverge.  (Today
+ * they agree, which is exactly the kind of coincidence worth pinning down.)
+ */
+#define G_ILL_ILLOPN 2 /* reserved operand */
+#define G_ILL_ILLADR 3 /* reserved addressing mode */
+#define G_FPE_INTDIV 1
+#define G_FPE_INTOVF 2
+#define G_FPE_FLTDIV 3
+#define G_FPE_FLTOVF 4
+#define G_FPE_FLTUND 5
+#define G_FPE_FLTSUB 8 /* INDEX subscript range */
+#define G_TRAP_TRACE 2 /* SIGTRAP: single-step, not a breakpoint */
+
+#define RAISE_INSN_FAULT(sig, code, what) \
+	do {                              \
+		ResOpWhat = (what);       \
+		ResOpCode = (code);       \
+		ResOpFault = (sig);       \
+	}                                 \
 	while (0)
 
-#define RESERVED_OPERAND(what) RAISE_INSN_FAULT(4, (what)) /* SIGILL */
-#define FP_FAULT(what) RAISE_INSN_FAULT(8, (what))	   /* SIGFPE */
+#define RESERVED_OPERAND(what) RAISE_INSN_FAULT(4, ILL_ILLOPN, (what)) /* SIGILL */
+#define FP_FAULT(code, what) RAISE_INSN_FAULT(8, (code), (what))       /* SIGFPE */
+
+/* Which instructions mean "integer overflow" when they set V, and which mean
+ * "decimal overflow".  Both are TRAPS on the VAX, not faults: the instruction
+ * completes and stores its (low-order, truncated) result, and only then, if the
+ * matching PSW enable is set, is SIGFPE raised.  That is exactly why the
+ * decision is made here -- from the opcode, after the instruction ran -- rather
+ * than at each of the fifty-odd arithmetic sites.
+ *
+ * It has to be keyed on the opcode and not simply on "V came out set", because
+ * V is not exclusively an overflow flag: BISPSW and BICPSW write it by
+ * definition, RET and REI restore it from a saved PSW, and the decimal
+ * instructions set it for decimal overflow, which the *other* enable governs.
+ * Trapping on any of those would deliver a signal the hardware never raises.
+ *
+ * Not listed, deliberately: EMUL (a 64-bit product of two longwords cannot
+ * overflow, V is always 0), INDEX (its out-of-range case is the separate
+ * subscript trap, already raised at the instruction), the widening converts
+ * (cvtbw/cvtbl/cvtwl -- V is always 0), the floating ACBs and all floating
+ * arithmetic (their overflow is a fault, taken at the instruction), and
+ * MOVP/CMPP (V is 0 or a comparison result, never overflow).
+ */
+
+static int
+op_int_overflow(int op)
+{
+	switch (op) {
+	case 0x58:				    /* adawi		     */
+	case 0x80: case 0x81: case 0xa0: case 0xa1: /* addb2/3 addw2/3	     */
+	case 0xc0: case 0xc1:			    /* addl2/3		     */
+	case 0x82: case 0x83: case 0xa2: case 0xa3: /* subb2/3 subw2/3	     */
+	case 0xc2: case 0xc3:			    /* subl2/3		     */
+	case 0x84: case 0x85: case 0xa4: case 0xa5: /* mulb2/3 mulw2/3	     */
+	case 0xc4: case 0xc5:			    /* mull2/3		     */
+	case 0x86: case 0x87: case 0xa6: case 0xa7: /* divb2/3 divw2/3	     */
+	case 0xc6: case 0xc7:			    /* divl2/3		     */
+	case 0xd8: case 0xd9:			    /* adwc sbwc	     */
+	case 0x96: case 0xb6: case 0xd6:	    /* incb incw incl	     */
+	case 0x97: case 0xb7: case 0xd7:	    /* decb decw decl	     */
+	case 0x8e: case 0xae: case 0xce:	    /* mnegb mnegw mnegl     */
+	case 0x78: case 0x79:			    /* ashl ashq	     */
+	case 0x7b:				    /* ediv		     */
+	case 0x9d: case 0x3d: case 0xf1:	    /* acbb acbw acbl	     */
+	case 0xf2: case 0xf3:			    /* aoblss aobleq	     */
+	case 0xf4: case 0xf5:			    /* sobgeq sobgtr	     */
+	case 0x33: case 0xf6: case 0xf7:	    /* cvtwb cvtlb cvtlw     */
+	case 0x48: case 0x49: case 0x4a: case 0x4b: /* cvtfb/w/l cvtrfl	     */
+	case 0x68: case 0x69: case 0x6a: case 0x6b: /* cvtdb/w/l cvtrdl	     */
+	case 0x148: case 0x149: case 0x14a: case 0x14b: /* cvtgb/w/l cvtrgl  */
+	case 0x168: case 0x169: case 0x16a: case 0x16b: /* cvthb/w/l cvtrhl  */
+	case 0x36:				    /* cvtpl		     */
+		return 1;
+	}
+
+	return 0;
+}
+
+static int
+op_dec_overflow(int op)
+{
+	switch (op) {
+	case 0x20: case 0x21:	     /* addp4 addp6	   */
+	case 0x22: case 0x23:	     /* subp4 subp6	   */
+	case 0x25: case 0x27:	     /* mulp divp	   */
+	case 0xf9:		     /* cvtlp		   */
+	case 0x08: case 0x09:	     /* cvtps cvtsp	   */
+	case 0x24: case 0x26:	     /* cvtpt cvttp	   */
+	case 0xf8:		     /* ashp		   */
+	case 0x38:		     /* editpc		   */
+		return 1;
+	}
+
+	return 0;
+}
+
+/* Undo log for operand-specifier side effects.
+ *
+ * A VAX FAULT is defined by the property that the instruction can be restarted:
+ * "the registers and memory are left in a consistent state such that
+ * eliminating the fault condition and restarting the instruction gives correct
+ * results".  Autoincrement and autodecrement break that on their own -- an
+ * instruction whose second specifier is reserved has already bumped the
+ * register named by its first, and restarting it would bump that register
+ * twice.  So the increments are logged as they are applied and rolled back if
+ * the instruction ends up faulting rather than completing.
+ *
+ * Only the three modes that write a register during specifier evaluation are
+ * logged, so an instruction with none of them costs nothing but the counter
+ * reset.  Six operands is the architectural maximum and index mode adds no
+ * specifier beyond its base, so the log cannot exceed six entries.
+ */
+
+static _Thread_local struct {
+	int reg;
+	uint32_t old;
+} Sfx[8];
+
+static _Thread_local int Nsfx;
+
+static void
+sfx_note(int reg)
+{
+	if (Nsfx < (int)(sizeof Sfx / sizeof Sfx[0])) {
+		Sfx[Nsfx].reg = reg;
+		Sfx[Nsfx].old = R[reg];
+		Nsfx++;
+	}
+}
+
+static void
+sfx_undo(void)
+{
+	while (Nsfx > 0) {
+		Nsfx--;
+		R[Sfx[Nsfx].reg] = Sfx[Nsfx].old;
+	}
+}
 
 static void
 decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
@@ -730,9 +870,14 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 	reg = spec & 0xf;
 
 	if (mode < 4) { /* short literal 0..63 */
-		/* A short literal is read-only: there is nothing to write into and no
-		 * address to take, so write, modify and address access are reserved. */
-		if ((access & ACCW) || access == ACCA) {
+		/* A short literal is read-only: there is nothing to write into and
+		 * no address to take, so write, modify and address access are
+		 * reserved -- and so is a variable-bit-field BASE, which is the
+		 * distinguishing rule of the field access type.  A field is a place,
+		 * not a value: `extv $0,$8,$5,r0' has nowhere to take eight bits
+		 * from.  No assembler emits it, but the mode is encodable, so the
+		 * hardware defines it as reserved rather than as something. */
+		if ((access & (ACCW | ACCV)) || (access & ACCESSMASK) == ACCA) {
 			OpndFault = 1;
 			return;
 		}
@@ -793,7 +938,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 		*o = base;
 
 		if (!o->isreg) {
-			if (access == ACCR || access == ACCM) {
+			if (access & ACCR) { /* ACCR, ACCM, or a field base (ACCR|ACCV) */
 				o->val = loadn(o->addr, nb);
 
 				if (nb >= 8)
@@ -812,7 +957,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 	switch (mode) {
 
 	case 5: /* Rn */
-		if (access == ACCA) { /* a register has no memory address */
+		if ((access & ACCESSMASK) == ACCA) { /* a register has no memory address */
 			OpndFault = 1;
 			return;
 		}
@@ -820,7 +965,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 		o->isreg = 1;
 		o->reg = reg;
 
-		if (access == ACCR || access == ACCM) {
+		if (access & ACCR) { /* ACCR, ACCM, or a field base (ACCR|ACCV) */
 			o->val = R[reg];
 
 			if (nb >= 8)
@@ -839,6 +984,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 		break;
 
 	case 7: /* -(Rn) */
+		sfx_note(reg);
 		R[reg] -= nb;
 		o->addr = R[reg];
 		break;
@@ -861,6 +1007,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 			return;
 		}
 
+		sfx_note(reg);
 		o->addr = R[reg];
 		R[reg] += nb;
 		break;
@@ -871,6 +1018,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 			*pc += 4;
 		}
 		else {
+			sfx_note(reg);
 			o->addr = r32(R[reg]);
 			R[reg] += 4;
 		}
@@ -908,7 +1056,7 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 		die("bad addressing mode %d (pc=0x%08x)", mode, R[PC]);
 	}
 
-	if (access == ACCR || access == ACCM) {
+	if (access & ACCR) { /* ACCR, ACCM, or a field base (ACCR|ACCV) */
 		o->val = loadn(o->addr, nb < 8 ? nb : 4);
 
 		if (nb >= 8) /* D/G/Q: second longword */
@@ -1096,6 +1244,27 @@ exec(void)
 		if (R[PC] == SIG_RET_MAGIC) /* handler returned (sentinel) */
 			do_sigreturn(SigDepth > 0 ? SigSave[SigDepth - 1].scp : 0);
 
+		/* PSL<T>/PSL<TP>: the architecture's own single-step, and the reason
+		 * the PSW carries two bits for it.  At the start of every instruction
+		 * a pending trace fault is taken first, and only then is TP reloaded
+		 * from T.  That one-instruction lag is the whole point: it lets the
+		 * instruction that SETS T -- and, more to the point, the REI or
+		 * sigreturn that restores a PSL with T already set -- run to
+		 * completion instead of trapping on itself.  The raise must happen
+		 * before deliver_signals below, so the fault reaches the handler with
+		 * PC still on the instruction about to execute.
+		 *
+		 * Distinct from TraceStep at the bottom of the loop, which is the
+		 * debugger side of the same idea: that one is armed by the TRACER via
+		 * PT_STEP, this one by the traced program's own PSW.
+		 */
+		if (PswTP) {
+			PswTP = 0;
+			raise_trap_code(5, G_TRAP_TRACE); /* SIGTRAP */
+		}
+
+		PswTP = (PswTrap & PSW_T) ? 1 : 0;
+
 		if (SigRaised)
 			deliver_signals(); /* sendsig() between instructions */
 
@@ -1156,6 +1325,8 @@ exec(void)
 			g_pc = opc_pc; /* for the APSIM_WATCH write watchpoint */
 
 		/* decode all operands per the table signature */
+		Nsfx = 0; /* nothing to roll back yet for this instruction */
+
 		for (i = 0; i < na; i++) {
 			int at = od->argt[i], access = at & ACCESSMASK, t = at & TYPMASK;
 
@@ -1168,9 +1339,11 @@ exec(void)
 		if (OpndFault) { /* reserved addressing mode: the instruction does not
 				  * execute -- rewind to it and take the fault */
 			OpndFault = 0;
+			sfx_undo(); /* ...including the autoincrements already applied
+				     * by the specifiers to the left of the bad one */
 			R[PC] = opc_pc;
 
-			if (raise_trap(4))
+			if (raise_trap_code(4, G_ILL_ILLADR))
 				continue; /* -> SIGILL (default action terminates) */
 
 			die("reserved addressing mode in %s, and SIGILL is ignored/blocked (pc=0x%08x)",
@@ -1223,6 +1396,11 @@ exec(void)
 			CC_V = (npsl >> 1) & 1;
 			CC_Z = (npsl >> 2) & 1;
 			CC_N = (npsl >> 3) & 1;
+			PswTrap = npsl & PSW_TRAPS; /* including T: this is how a
+						     * debugger's resume-with-trace
+						     * arrives, and PSL<TP> picks it
+						     * up at the next instruction
+						     * rather than this one */
 			break;
 		}
 
@@ -1464,7 +1642,7 @@ exec(void)
 			 * C, which no VAX does -- code that branched on C saw nothing and
 			 * an out-of-bounds subscript sailed through. */
 			if (sub < lo || sub > hi)
-				raise_trap(8);
+				raise_trap_code(8, G_FPE_FLTSUB);
 
 			break;
 		}
@@ -1521,6 +1699,17 @@ exec(void)
 		 * indivisible and the interlock cannot be contended from another guest
 		 * LWP mid-operation; the bit is therefore never left set on exit.  What
 		 * matters architecturally is honouring a bit the GUEST set.
+		 *
+		 * Alignment is checked in two places, not one.  The operands the
+		 * instruction was GIVEN are checked first, as any operand would be.
+		 * But the architecture also validates the entry it REACHES by
+		 * following a link -- the successor for an insert, the entry itself
+		 * for a remove -- because the links live in guest memory and a
+		 * half-updated or scribbled-on queue produces an address that is not a
+		 * queue entry at all.  Without that second check a corrupt link is
+		 * simply traversed: the instruction writes back through it, so one bad
+		 * link turns into a wild write and the corruption spreads instead of
+		 * stopping at a fault.
 		 */
 
 		case 0x5c: { /* insqhi entry.ab, header.aq -- insert at head */
@@ -1540,6 +1729,12 @@ exec(void)
 			}
 
 			first = H + fwd;
+
+			if (first & 7) { /* the queue's own links are corrupt */
+				RESERVED_OPERAND("interlocked queue successor misaligned");
+				break;
+			}
+
 			w32(E, first - E);
 			w32(E + 4, H - E);
 			w32(first + 4, E - first);
@@ -1568,6 +1763,12 @@ exec(void)
 			}
 
 			last = H + r32(H + 4);
+
+			if (last & 7) {
+				RESERVED_OPERAND("interlocked queue predecessor misaligned");
+				break;
+			}
+
 			w32(E, H - E);
 			w32(E + 4, last - E);
 			w32(last, E - last);
@@ -1604,6 +1805,12 @@ exec(void)
 			}
 
 			E = H + fwd;
+
+			if (E & 7) {
+				RESERVED_OPERAND("interlocked queue entry misaligned");
+				break;
+			}
+
 			next = E + r32(E);
 			w32(H, next - H);
 			w32(next + 4, H - next);
@@ -1640,6 +1847,12 @@ exec(void)
 			}
 
 			E = H + r32(H + 4);
+
+			if (E & 7) {
+				RESERVED_OPERAND("interlocked queue entry misaligned");
+				break;
+			}
+
 			prev = E + r32(E + 4);
 			w32(H + 4, prev - H);
 			w32(prev, H - prev);
@@ -1755,7 +1968,7 @@ exec(void)
 									  : (int32_t)0x80000000;
 
 			if (b == 0) {
-				if (raise_trap(8)) /* SIGFPE: handler, else default action (terminate) */
+				if (raise_trap_code(8, G_FPE_INTDIV)) /* handler, else default action */
 					break;
 
 				CC_V = 1;
@@ -1790,7 +2003,7 @@ exec(void)
 									  : (int32_t)0x80000000;
 
 			if (b == 0) {
-				if (raise_trap(8)) /* SIGFPE: handler, else default action (terminate) */
+				if (raise_trap_code(8, G_FPE_INTDIV)) /* handler, else default action */
 					break;
 
 				CC_V = 1;
@@ -1971,7 +2184,7 @@ exec(void)
 			int32_t dvr = (int32_t)ops[0].val;
 
 			if (dvr == 0) {
-				if (raise_trap(8))
+				if (raise_trap_code(8, G_FPE_INTDIV))
 					break; /* div0 -> SIGFPE (default action terminates) */
 
 				CC_V = 1;
@@ -2838,7 +3051,9 @@ exec(void)
 			int64_t d = packed_to_i64(ops[1].addr, ops[0].val & 0xffff);
 
 			if (d == 0) {
-				if (raise_trap(8))
+				/* decimal divide by zero: the VAX calls it ATRP_FLTDIV,
+				 * sharing the code with a floating divisor of zero */
+				if (raise_trap_code(8, G_FPE_FLTDIV))
 					break;
 
 				CC_V = 1;
@@ -3011,9 +3226,9 @@ exec(void)
 
 		/* ---- misc used by libc ---- */
 
-		case 0xb8: { /* bispsw src.rw -- OR into the PSW; we model the CC bits
-			      * (0..3); the trap-enable bits (4..7) are accepted but not
-			      * modeled.  libc's wait3 uses `bispsw $0xf` as its marker.
+		case 0xb8: { /* bispsw src.rw -- OR into the PSW: the condition codes
+			      * (bits 0..3) and the four trap enables (bits 4..7).
+			      * libc's wait3 uses `bispsw $0xf` as its marker.
 			      */
 			int v = ops[0].val & 0xffff;
 
@@ -3034,6 +3249,7 @@ exec(void)
 			if (v & 8)
 				CC_N = 1;
 
+			PswTrap |= (uint32_t)v & PSW_TRAPS;
 			break;
 		}
 
@@ -3057,11 +3273,18 @@ exec(void)
 			if (v & 8)
 				CC_N = 0;
 
+			PswTrap &= ~((uint32_t)v & PSW_TRAPS);
 			break;
 		}
 
-		case 0xdc: { /* movpsl -- rarely; give a plausible PSL */
-			uint32_t psl = (CC_N << 3) | (CC_Z << 2) | (CC_V << 1) | CC_C;
+		case 0xdc: { /* movpsl -- the condition codes and the trap enables; the
+			      * privileged half of the PSL (IPL, CUR/PRV mode, IS, FPD,
+			      * CM) reads as zero, which is what a user-mode program
+			      * running at IPL 0 in user mode would see anyway apart
+			      * from CUR/PRV.
+			      */
+			uint32_t psl = (CC_N << 3) | (CC_Z << 2) | (CC_V << 1) | CC_C |
+				       (PswTrap & PSW_TRAPS);
 
 			store_opnd(&ops[0], TYPL, psl);
 			break;
@@ -3092,16 +3315,34 @@ exec(void)
 		}
 
 		if (ResOpFault) { /* mandatory fault: the instruction does not execute */
-			int fsig = ResOpFault;
+			int fsig = ResOpFault, fcode = ResOpCode;
 
 			ResOpFault = 0;
+			sfx_undo(); /* a fault, so the instruction is restartable: the
+				     * specifiers' side effects go back too */
 			R[PC] = opc_pc;
 
-			if (raise_trap(fsig))
+			if (raise_trap_code(fsig, fcode))
 				continue; /* SIGILL/SIGFPE (default action terminates) */
 
 			die("%s in %s, and signal %d is ignored/blocked (pc=0x%08x)",
 			    ResOpWhat, od->name, fsig, opc_pc);
+		}
+
+		/* Arithmetic TRAPS.  Unlike everything above, the instruction has
+		 * already completed and its result is stored; the architecture
+		 * raises the signal after the fact, with PC past the instruction,
+		 * and only when the program asked for it via the PSW enable. */
+		if (CC_V && (PswTrap & (PSW_IV | PSW_DV)) &&
+		    (((PswTrap & PSW_IV) && op_int_overflow(op)) ||
+		     ((PswTrap & PSW_DV) && op_dec_overflow(op)))) {
+			/* The VAX names these two separately (ATRP_INTOVF and
+			 * ATRP_DECOVF) but the si_code set has no decimal
+			 * member, so both surface as FPE_INTOVF.  A return of 0
+			 * means the guest has SIGFPE ignored or blocked: the
+			 * truncated result simply stands, which is what the
+			 * hardware leaves behind as well. */
+			raise_trap_code(8, G_FPE_INTOVF);
 		}
 
 		if (TraceStep) {
@@ -3135,6 +3376,32 @@ exec(void)
  * the genuine libnm.a byte-for-byte).
  */
 
+/* Turn a pack's range report into the fault the architecture asks for.  Returns
+ * 1 when the destination must be left alone.
+ *
+ * Overflow is unconditional; underflow is a fault only when the program has
+ * enabled it in PSW<FU>, and otherwise is not an exception at all -- the zero
+ * the pack already produced IS the defined result.  That asymmetry is why this
+ * cannot live down in vaxfp.h: the enable is machine state, and vaxfp is shared
+ * with the assembler, which has no machine.
+ */
+
+static int
+fp_range_fault(int ovf)
+{
+	if (ovf > 0) {
+		FP_FAULT(G_FPE_FLTOVF, "floating overflow");
+		return 1;
+	}
+
+	if (ovf < 0 && (PswTrap & PSW_FU)) {
+		FP_FAULT(G_FPE_FLTUND, "floating underflow");
+		return 1;
+	}
+
+	return 0;
+}
+
 static Vfp
 vfp_op(struct opnd *o, int isd)
 {
@@ -3167,20 +3434,16 @@ vfp_store(struct opnd *o, Vfp v, int isd)
 	if (isd) {
 		vfp_pack_d_ovf(v, &lo, &hi, &ovf);
 
-		if (ovf) {
-			FP_FAULT("floating overflow");
+		if (fp_range_fault(ovf))
 			return 1;
-		}
 
 		store_opnd_q(o, lo, hi);
 	}
 	else {
 		f = vfp_pack_f_ovf(v, &ovf);
 
-		if (ovf) {
-			FP_FAULT("floating overflow");
+		if (fp_range_fault(ovf))
 			return 1;
-		}
 
 		store_opnd(o, TYPF, f);
 	}
@@ -3217,10 +3480,8 @@ vfp_store_g(struct opnd *o, Vfp v)
 
 	vfp_pack_g_ovf(v, &lo, &hi, &ovf);
 
-	if (ovf) {
-		FP_FAULT("floating overflow");
+	if (fp_range_fault(ovf))
 		return 1;
-	}
 
 	store_opnd_q(o, lo, hi);
 	vfp_setcc(v);
@@ -3258,10 +3519,8 @@ hfp_store(struct opnd *o, Hfp v)
 
 	hfp_pack_ovf(v, &a, &b, &c, &d, &ovf);
 
-	if (ovf) {
-		FP_FAULT("floating overflow");
+	if (fp_range_fault(ovf))
 		return 1;
-	}
 
 	store_opnd_o(o, a, b, c, d);
 	hfp_setcc(v);
@@ -3281,7 +3540,7 @@ static Vfp
 fdiv(Vfp a, Vfp b, int fb)
 {
 	if (b.cls == VFP_ZERO) {
-		FP_FAULT("floating divide by zero");
+		FP_FAULT(G_FPE_FLTDIV, "floating divide by zero");
 		return a;
 	}
 
@@ -3292,7 +3551,7 @@ static Hfp
 hdiv(Hfp a, Hfp b)
 {
 	if (b.cls == VFP_ZERO) {
-		FP_FAULT("floating divide by zero");
+		FP_FAULT(G_FPE_FLTDIV, "floating divide by zero");
 		return a;
 	}
 

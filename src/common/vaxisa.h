@@ -26,7 +26,21 @@
 #define ACCA	(8<<3)		/* address */
 #define ACCM	(ACCR|ACCW)			/* modify */
 #define ACCI	(ACCB|ACCR)			/* branch+read */
-#define ACCESSMASK (ACCA|ACCR|ACCW|ACCB)	/* mask off the access bits */
+/* A MODIFIER, not a class: OR'd onto the read class of a variable-bit-field
+ * BASE operand (the ".vb" in `extv pos.rl,size.rb,base.vb,dst.wl`).  The VAX
+ * gives fields their own access type, whose distinguishing rule is that a SHORT
+ * LITERAL is reserved there -- a literal is a value, and a field needs a place.
+ * as/instrs has no such class (it is byte-faithful to the 1981 tape and shared
+ * with the assembler), so the distinction is added here, in the shared model,
+ * where das and apsim can see it.
+ *
+ * Deliberately a high bit outside the 0x78 access field rather than a fifth
+ * class: das masks the access bits with a literal 0x78 and switches on the
+ * result, so a new class value would fall through every arm of it.  As a
+ * modifier the operand still reads as ACCR to anything that does not look for
+ * the flag, and das is unaffected. */
+#define ACCV	(16<<3)				/* + read: field base */
+#define ACCESSMASK (ACCA|ACCR|ACCW|ACCB|ACCV)	/* mask off the access bits */
 
 /* operand data types; TYPMASK isolates them from the access bits */
 #define TYPMASK	7
@@ -111,6 +125,20 @@ static void initoptab(void)
 	 */
 	Optab[0x4c].argt[1] = (Optab[0x4c].argt[1] & ACCESSMASK) | TYPF;
 	Optab[0x67].argt[2] = (Optab[0x67].argt[2] & TYPMASK) | ACCW;
+
+	/*
+	 * Mark the variable-bit-field BASE operands.  as/instrs spells them
+	 * ACCR+TYPB -- an ordinary byte read -- which is close enough for the
+	 * assembler and the disassembler but loses the one rule that makes the
+	 * field access type its own: a short literal is reserved there.
+	 *
+	 *   0xe0-0xe7  bbs bbc bbss bbcs bbsc bbcc bbssi bbcci   arg 1
+	 *   0xea-0xef  ffs ffc cmpv cmpzv extv extzv            arg 2
+	 *   0xf0       insv                                      arg 3
+	 */
+	for(i=0xe0;i<=0xe7;i++) Optab[i].argt[1] |= ACCV;
+	for(i=0xea;i<=0xef;i++) Optab[i].argt[2] |= ACCV;
+	Optab[0xf0].argt[3] |= ACCV;
 }
 
 #endif /* VAXISA_H */
