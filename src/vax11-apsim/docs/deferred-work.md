@@ -352,6 +352,7 @@ So the same ground is not re-covered. See the commit for each.
 | Area | Closed by |
 |---|---|
 | socket/socketpair creation-flag translation; unmappable families refused | `2974de9` |
+| sysctl CTL_QUERY enumeration -- sysctlbyname / sysctl(8) work | `49df5b5` |
 | sysctl divisor nodes (CLOCKRATE/LOADAVG/UVMEXP2/CP_TIME/...); silent fallback made visible | `db67808` |
 | Interlocked queue alignment/alias/interlock checks; misc.s queue test made layout-independent | `fa2bb0c` |
 | FP reserved-operand/overflow/div-zero faults; EMOD multiplier extension; KERN_FSCALE + HW sysctls | `3500579` |
