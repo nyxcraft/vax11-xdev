@@ -197,5 +197,69 @@ instruction-probe loop in `run.sh`, and confirm `./run.sh` stays green and
 `./opcov.sh` climbs. Use `APSIM_KERNEL=netbsd` when running a probe directly so
 `chmk $4`/`chmk $1` (write/exit) use the expected ABI.
 
+## 6. Known limits of this strategy
+
+Recorded so nobody has to rediscover them. None is scheduled work; each is a
+statement of what the tests do *not* establish.
+
+**The oracle is coupled.** Probes are assembled with this project's own
+assembler, which shares its ISA table with apsim, so an error in a table both
+sides read is invisible to an assemble-then-run test. Partly mitigated —
+hand-encoded `.byte` probes, and expected values derived from the architecture
+manual, an algebraic identity, or an independently built reference rather than
+from apsim's output — but those are per-probe discipline, not a structural
+answer. The structural answer is a differential oracle: trace against an
+independent VAX implementation (SIMH) and diff register/CC/memory state per
+instruction. It is the largest single piece of work anyone could do here, and
+worth it only if the goal shifts from "runs VAX Unix correctly" to "provably
+faithful VAX ISA" — the evidence for that distinction is in §6.1.
+
+**Opcode coverage is presence, not semantics.** `opcov.sh` measures whether
+each opcode executed at least once, and on that axis the ISA is saturated: 385
+of 388, the three remainders being `escd`/`esce`/`escf`, which are
+two-byte-opcode prefix bytes and cannot be executed. So **"99%" must not be
+read as the ISA being 99% verified.** Unmeasured: every opcode against every
+addressing mode against every initial condition-code state, operand boundaries
+and overlap, branch directions, syscall personality × error class. The
+dimensions where defects were actually found — condition codes, addressing
+modes, and the kind of exception a fault leaves behind — are pinned by
+hand-written probes, but that is depth at points, not breadth.
+
+**Fuzzing reaches the two dependency-free units only.** The image parsers
+(`make fuzz`) and the softfloat (`make fuzz-fp`); both found real defects on
+their first run. The instruction decoder is not a unit — `exec()` reads and
+writes globals, guest memory and signal state — so fuzzing it means extracting
+`decode_opnd` the way `apsim_loadparse.c` was extracted, or accepting a much
+weaker "did not crash" target. Fuzzing syscall marshalling needs a fake host
+backend first, and building that backend is most of the work.
+
+**There is no CI**, because this is a local repository with no remote.
+`make check`, `make check-san` and `make check-tsan` are the local equivalents.
+
+**The NetBSD tier is not hermetic.** `tests/netbsd/rescue.sh` depends on host
+`hostname`, `/etc/shells`, `/proc`, live PTYs, a fixed TCP port (18099) and
+mutable files inside `NBROOT`, so parallel or repeated runs can interfere. It
+wants an isolated temp root with cleanup traps and a dynamically allocated
+port. Download integrity is already handled (pinned SHA-512 in
+`fetch-sets.sh`).
+
+### 6.1 Where the residual risk actually is
+
+Worth stating plainly, because it decides which of the above is worth
+attacking. Historically every significant defect surfaced by running real
+software, not by synthetic breadth — and the two categories behave differently:
+
+- **ABI fixes changed observable behaviour.** `logname` printed nothing;
+  `w` and `uptime` printed garbage load averages; `sysctl -a` was empty;
+  `sigaltstack`'s save-and-restore drifted a little further every round.
+- **ISA-tail fixes did not.** Floating underflow producing a reserved operand,
+  fault restartability, `XFC`'s phantom operand specifier, the vector
+  encodings: all correct, all found by reading the architecture, and the
+  NetBSD rescue suite passed identically before and after every one of them.
+
+So the remaining risk concentrates in the ABI surface, not the ISA tail. The
+cheapest thing that would extend the signal is more real software: the NetBSD
+sets carry ~966 installed binaries and the rescue tier exercises about 23.
+
 See [11 — Threat model](11-threat-model.md) for the security posture, or return
 to the [index](README.md).

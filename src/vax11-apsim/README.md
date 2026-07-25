@@ -85,9 +85,9 @@ development history and the bug hunts along the way, see
 **[docs/history.md](docs/history.md)**, which also carries the table of closed
 work by commit. For the limits that are settled — by-design boundaries,
 environment caveats, out-of-scope ideas — see
-**[docs/design/12-boundaries.md](docs/design/12-boundaries.md)**; for work that
-is still open, and only that, see
-**[docs/deferred-work.md](docs/deferred-work.md)**.
+**[docs/design/12-boundaries.md](docs/design/12-boundaries.md)**, and for what
+the test suites do and do not establish, the closing section of
+**[docs/design/10-build-and-testing.md](docs/design/10-build-and-testing.md)**.
 
 ## Platform contract
 

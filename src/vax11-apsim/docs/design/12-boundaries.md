@@ -1,9 +1,7 @@
 # apsim — permanent boundaries and non-goals
 
 What apsim deliberately does **not** do, and why. Nothing here is on the
-roadmap; it is recorded so a reviewer does not file it again, and so the
-[deferred-work tracker](../deferred-work.md) can be read as what it claims to
-be — a list of work that is actually left.
+roadmap; it is recorded so a reviewer does not file it again.
 
 Three kinds of thing live here: boundaries that are **by design**, caveats that
 belong to the **environment** rather than to apsim, and ideas that are **out of

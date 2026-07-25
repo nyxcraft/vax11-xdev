@@ -626,10 +626,9 @@ value.
 
 ## Closed work, by commit
 
-Lifted out of the deferred-work tracker so that document holds only work that
-is still open. Kept because the useful question is not "what changed" -- git
-answers that -- but "has this ground already been covered", and a reviewer
-asking it wants one table rather than a log.
+Kept because the useful question is not "what changed" -- git answers that --
+but "has this ground already been covered", and a reviewer asking it wants one
+table rather than a log.
 
 | Area | Closed by |
 |---|---|
