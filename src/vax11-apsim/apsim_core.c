@@ -3384,6 +3384,42 @@ exec(void)
 	}
 }
 
+/* Store a floating-to-integer convert's result, and set the codes.
+ *
+ * Fourteen instructions end here -- cvt{f,d,g,h}{b,w,l} and the rounded
+ * cvtr{f,d,g,h}l -- differing only in the source format and the destination
+ * WIDTH.  The width is the whole of the difference that matters: the value is
+ * always produced as a longword and then truncated, so V means "the longword
+ * did not fit the destination", which is a different expression for each
+ * width.  Written out at each case, that was fourteen chances to get one
+ * wrong -- and a wrong V is invisible until something branches on it, which is
+ * exactly how the longword ALU's condition-code bugs survived as long as they
+ * did.  One copy, used fourteen times.
+ */
+
+static int
+cvt_store_int(struct opnd *o, int type, int32_t r, int ovf)
+{
+	if (type == TYPB) {
+		store_opnd(o, TYPB, (uint32_t)r & 0xff);
+		setNZ((int8_t)r);
+		CC_V = (ovf || r != (int8_t)r);
+	}
+	else if (type == TYPW) {
+		store_opnd(o, TYPW, (uint32_t)r & 0xffff);
+		setNZ((int16_t)r);
+		CC_V = (ovf || r != (int16_t)r);
+	}
+	else {
+		store_opnd(o, TYPL, (uint32_t)r);
+		setNZ(r);
+		CC_V = ovf;
+	}
+
+	CC_C = 0;
+	return 1;
+}
+
 /* ---- FP11 floating point ----------------------------------------------- *
  * VAX F/D formats: sign, 8-bit excess-128 exponent, hidden-1 fraction,
  * stored word-swapped.  The normalized fraction is in [0.5,1) -- the hidden
@@ -3690,44 +3726,28 @@ fp_dispatch_gh(int op, struct opnd *ops)
 			int ovf;
 			int32_t r = vfp_to_long_ovf(vfp_op_g(&ops[0]), 0, &ovf);
 
-			store_opnd(&ops[1], TYPB, r & 0xff);
-			setNZ((int8_t)r);
-			CC_V = (ovf || r != (int8_t)r); /* value did not fit the destination */
-			CC_C = 0;
-			return 1;
+			return cvt_store_int(&ops[1], TYPB, r, ovf);
 		} /* cvtgb */
 
 		case 0x149: {
 			int ovf;
 			int32_t r = vfp_to_long_ovf(vfp_op_g(&ops[0]), 0, &ovf);
 
-			store_opnd(&ops[1], TYPW, r & 0xffff);
-			setNZ((int16_t)r);
-			CC_V = (ovf || r != (int16_t)r); /* value did not fit the destination */
-			CC_C = 0;
-			return 1;
+			return cvt_store_int(&ops[1], TYPW, r, ovf);
 		} /* cvtgw */
 
 		case 0x14a: {
 			int ovf;
 			int32_t r = vfp_to_long_ovf(vfp_op_g(&ops[0]), 0, &ovf);
 
-			store_opnd(&ops[1], TYPL, r);
-			setNZ(r);
-			CC_V = ovf; /* value did not fit a longword */
-			CC_C = 0;
-			return 1;
+			return cvt_store_int(&ops[1], TYPL, r, ovf);
 		} /* cvtgl  */
 
 		case 0x14b: {
 			int ovf;
 			int32_t r = vfp_to_long_ovf(vfp_op_g(&ops[0]), 1, &ovf);
 
-			store_opnd(&ops[1], TYPL, r);
-			setNZ(r);
-			CC_V = ovf; /* value did not fit a longword */
-			CC_C = 0;
-			return 1;
+			return cvt_store_int(&ops[1], TYPL, r, ovf);
 		}	      /* cvtrgl */
 
 		case 0x14f: { /* acbg limit,add,index.m,disp -- add then compare-and-branch */
@@ -3883,44 +3903,28 @@ fp_dispatch_gh(int op, struct opnd *ops)
 			int ovf;
 			int32_t r = hfp_to_long_ovf(hfp_op(&ops[0]), 0, &ovf);
 
-			store_opnd(&ops[1], TYPB, r & 0xff);
-			setNZ((int8_t)r);
-			CC_V = (ovf || r != (int8_t)r); /* value did not fit the destination */
-			CC_C = 0;
-			return 1;
+			return cvt_store_int(&ops[1], TYPB, r, ovf);
 		} /* cvthb */
 
 		case 0x169: {
 			int ovf;
 			int32_t r = hfp_to_long_ovf(hfp_op(&ops[0]), 0, &ovf);
 
-			store_opnd(&ops[1], TYPW, r & 0xffff);
-			setNZ((int16_t)r);
-			CC_V = (ovf || r != (int16_t)r); /* value did not fit the destination */
-			CC_C = 0;
-			return 1;
+			return cvt_store_int(&ops[1], TYPW, r, ovf);
 		} /* cvthw */
 
 		case 0x16a: {
 			int ovf;
 			int32_t r = hfp_to_long_ovf(hfp_op(&ops[0]), 0, &ovf);
 
-			store_opnd(&ops[1], TYPL, r);
-			setNZ(r);
-			CC_V = ovf; /* value did not fit a longword */
-			CC_C = 0;
-			return 1;
+			return cvt_store_int(&ops[1], TYPL, r, ovf);
 		} /* cvthl  */
 
 		case 0x16b: {
 			int ovf;
 			int32_t r = hfp_to_long_ovf(hfp_op(&ops[0]), 1, &ovf);
 
-			store_opnd(&ops[1], TYPL, r);
-			setNZ(r);
-			CC_V = ovf; /* value did not fit a longword */
-			CC_C = 0;
-			return 1;
+			return cvt_store_int(&ops[1], TYPL, r, ovf);
 		} /* cvtrhl */
 
 		case 0x198:
@@ -4618,11 +4622,7 @@ fp_dispatch(int op, struct opnd *ops, int type)
 			int ovf;
 			int32_t r = vfp_to_long_ovf(vfp_unpack_f(ops[0].val), op == 0x4b, &ovf);
 
-			store_opnd(&ops[1], TYPL, (uint32_t)r);
-			setNZ(r);
-			CC_V = ovf; /* value did not fit a longword */
-			CC_C = 0;
-			return 1;
+			return cvt_store_int(&ops[1], TYPL, r, ovf);
 		}
 
 		case 0x6a:
@@ -4631,11 +4631,7 @@ fp_dispatch(int op, struct opnd *ops, int type)
 			int ovf;
 			int32_t r = vfp_to_long_ovf(vfp_unpack_d(ops[0].val, ops[0].val2), op == 0x6b, &ovf);
 
-			store_opnd(&ops[1], TYPL, (uint32_t)r);
-			setNZ(r);
-			CC_V = ovf; /* value did not fit a longword */
-			CC_C = 0;
-			return 1;
+			return cvt_store_int(&ops[1], TYPL, r, ovf);
 		}
 
 		case 0x4c: /* cvtbf: byte -> F */
@@ -4661,11 +4657,7 @@ fp_dispatch(int op, struct opnd *ops, int type)
 			int ovf;
 			int32_t r = vfp_to_long_ovf(vfp_unpack_f(ops[0].val), 0, &ovf);
 
-			store_opnd(&ops[1], TYPB, r & 0xff);
-			setNZ((int8_t)r);
-			CC_V = (ovf || r != (int8_t)r); /* value did not fit the destination */
-			CC_C = 0;
-			return 1;
+			return cvt_store_int(&ops[1], TYPB, r, ovf);
 		}
 
 		case 0x49: /* cvtfw: F -> word (soft) */
@@ -4673,11 +4665,7 @@ fp_dispatch(int op, struct opnd *ops, int type)
 			int ovf;
 			int32_t r = vfp_to_long_ovf(vfp_unpack_f(ops[0].val), 0, &ovf);
 
-			store_opnd(&ops[1], TYPW, r & 0xffff);
-			setNZ((int16_t)r);
-			CC_V = (ovf || r != (int16_t)r); /* value did not fit the destination */
-			CC_C = 0;
-			return 1;
+			return cvt_store_int(&ops[1], TYPW, r, ovf);
 		}
 
 		case 0x68: /* cvtdb: D -> byte (soft) */
@@ -4685,11 +4673,7 @@ fp_dispatch(int op, struct opnd *ops, int type)
 			int ovf;
 			int32_t r = vfp_to_long_ovf(vfp_unpack_d(ops[0].val, ops[0].val2), 0, &ovf);
 
-			store_opnd(&ops[1], TYPB, r & 0xff);
-			setNZ((int8_t)r);
-			CC_V = (ovf || r != (int8_t)r); /* value did not fit the destination */
-			CC_C = 0;
-			return 1;
+			return cvt_store_int(&ops[1], TYPB, r, ovf);
 		}
 
 		case 0x69: /* cvtdw: D -> word (soft) */
@@ -4697,11 +4681,7 @@ fp_dispatch(int op, struct opnd *ops, int type)
 			int ovf;
 			int32_t r = vfp_to_long_ovf(vfp_unpack_d(ops[0].val, ops[0].val2), 0, &ovf);
 
-			store_opnd(&ops[1], TYPW, r & 0xffff);
-			setNZ((int16_t)r);
-			CC_V = (ovf || r != (int16_t)r); /* value did not fit the destination */
-			CC_C = 0;
-			return 1;
+			return cvt_store_int(&ops[1], TYPW, r, ovf);
 		}
 
 		case 0x54:

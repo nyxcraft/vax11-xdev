@@ -363,6 +363,29 @@ sock_g2h(uint32_t gdom, uint32_t gtype, int *hdom, int *htype, int *perr)
 	return 0;
 }
 
+/* Allocate a buffer for a transfer whose length the GUEST chose.
+ *
+ * Two invariants, and both matter: the length is clamped to GIOMAX before it
+ * reaches malloc, so a guest cannot ask the host for an arbitrary allocation
+ * (a short read or write is legal, which is what makes clamping a correct
+ * answer rather than an error); and a zero length still yields a real pointer,
+ * because malloc(0) may return NULL and the callers test NULL for failure.
+ *
+ * *np is updated to the clamped length -- the caller must use it and not the
+ * value it asked for.  Named because the clamp is the threat model's promise
+ * about guest-controlled sizes, and five hand-written copies of a promise is
+ * five places for it to quietly stop being kept.
+ */
+
+static char *
+guest_buf(uint32_t *np)
+{
+	if (*np > GIOMAX)
+		*np = GIOMAX;
+
+	return malloc(*np ? *np : 1);
+}
+
 /* ---- syscall coordinator ------------------------------------------------- *
  * do_syscall() below is one large switch, one case per syscall number.  A case
  * decodes its arguments and sets the locals rv/rv2 (the values returned in
@@ -668,10 +691,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			uint32_t fd = sysarg(argbase, 0), buf = sysarg(argbase, 1), n = sysarg(argbase, 2);
 			char *tmp;
 
-			if (n > GIOMAX)
-				n = GIOMAX; /* clamp: a short write is legal */
-
-			tmp = malloc(n ? n : 1);
+			tmp = guest_buf(&n); /* clamp: a short write is legal */
 
 			if (!tmp) {
 				e = ENOMEM;
@@ -2442,10 +2462,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			uint32_t fd = sysarg(argbase, 0), b = sysarg(argbase, 1), n = sysarg(argbase, 2), fl = sysarg(argbase, 3);
 			char *t;
 
-			if (n > GIOMAX)
-				n = GIOMAX;
-
-			t = malloc(n ? n : 1);
+			t = guest_buf(&n);
 
 			if (!t) {
 				e = ENOMEM;
@@ -2468,10 +2485,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			uint32_t fd = sysarg(argbase, 0), b = sysarg(argbase, 1), n = sysarg(argbase, 2), fl = sysarg(argbase, 3);
 			char *t;
 
-			if (n > GIOMAX)
-				n = GIOMAX;
-
-			t = malloc(n ? n : 1);
+			t = guest_buf(&n);
 
 			if (!t) {
 				e = ENOMEM;
@@ -2499,10 +2513,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			int hl = to ? sockaddr_g2h(to, &ss) : 0;
 			char *t;
 
-			if (n > GIOMAX)
-				n = GIOMAX;
-
-			t = malloc(n ? n : 1);
+			t = guest_buf(&n);
 
 			if (!t) {
 				e = ENOMEM;
@@ -2528,10 +2539,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			socklen_t sl = sizeof ss;
 			char *t;
 
-			if (n > GIOMAX)
-				n = GIOMAX;
-
-			t = malloc(n ? n : 1);
+			t = guest_buf(&n);
 
 			if (!t) {
 				e = ENOMEM;
