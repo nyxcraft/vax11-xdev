@@ -92,6 +92,7 @@ va_valid(uint32_t va)
 int MemFault;
 uint32_t MemFaultVa;
 int InSyscall;
+int SyscallFault; /* a syscall named an address that does not exist -> EFAULT */
 int MemChk; /* 0 while apsim itself is populating the address space (image load,
 	     * stack setup); 1 once the guest is executing and a first touch of
 	     * an unaccounted page really is the guest's own wild pointer */
@@ -106,8 +107,18 @@ pageptr(uint32_t va, int alloc)
 	if (l2 && l2[i2])
 		return l2[i2]; /* already mapped: the common path, unchanged */
 
-	if (MemChk && !InSyscall && !va_valid(va)) {
-		if (!MemFault) {
+	if (MemChk && !va_valid(va)) {
+		if (InSyscall) {
+			/* apsim is touching this on the GUEST's behalf while
+			 * marshalling a syscall argument.  A kernel reports a bad
+			 * address there as EFAULT rather than a signal, so record it
+			 * and let syscall_finish turn it into one. */
+			SyscallFault = 1;
+
+			if (!alloc)
+				return 0;
+		}
+		else if (!MemFault) {
 			MemFault = 1;
 			MemFaultVa = va;
 		}

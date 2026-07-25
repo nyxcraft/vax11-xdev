@@ -353,6 +353,7 @@ void mem_region_add(uint32_t lo, uint32_t hi); /* guest ranges touchable before 
 void mem_region_reset(void);
 extern int InSyscall; /* suppress memory faults while marshalling syscall args */
 extern int MemChk;    /* enable guest memory-fault checking (set once loaded) */
+extern int SyscallFault; /* set when a syscall argument names a bad address */
 int raise_fault(int s);
 int raise_trap(int s);
 int semcmd_g2h(int c);

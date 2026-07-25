@@ -202,6 +202,15 @@ load_image(const char *path)
 {
 	FILE *f = fopen(path, "rb");
 	unsigned char m[4];
+	int savechk = MemChk;
+	uint32_t entry;
+
+	/* apsim is about to build a fresh address space.  Those writes are its
+	 * own, not the guest's, so suspend memory checking for the duration --
+	 * otherwise an in-process execve (which runs inside a syscall) would see
+	 * the image being laid down as a bad syscall pointer and return EFAULT. */
+	MemChk = 0;
+	mem_region_reset();
 
 	if (!f)
 		die("%s: cannot open", path);
@@ -223,12 +232,16 @@ load_image(const char *path)
 	prctl(PR_SET_NAME, b ? b + 1 : path);
 
 	if (m[0] == 0x7f && m[1] == 'E' && m[2] == 'L' && m[3] == 'F')
-		return load_elf(path);
+		entry = load_elf(path);
+	else {
+		if (!ForceNetbsd)
+			Knetbsd = 0; /* a.out is BSD unless APSIM_KERNEL=netbsd forced it */
 
-	if (!ForceNetbsd)
-		Knetbsd = 0; /* a.out is BSD unless APSIM_KERNEL=netbsd forced it */
+		entry = load_aout(path) + 2;
+	}
 
-	return load_aout(path) + 2;
+	MemChk = savechk;
+	return entry;
 }
 
 uint32_t

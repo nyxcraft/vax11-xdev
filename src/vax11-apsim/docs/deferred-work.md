@@ -186,12 +186,6 @@ is a belt-and-braces item: mapping the unmappable onto `EIO` would close it.
 
 ### 3.4 Other ABI shortfalls — `PARTIAL`
 
-- **A bad pointer in a SYSCALL argument should be `EFAULT`.** Guest memory now
-  faults for the guest's own accesses, but the check is suppressed while a
-  syscall marshals its arguments: apsim reads on the guest's behalf there, and a
-  kernel reports a bad address as `EFAULT` rather than a signal. Wiring that
-  through means every marshalling helper (`gstr`, `guest_read`, `sysarg`) needs
-  a failure path back to the case, which is a wide change.
 - **`*at` resolution** — the dirfd is honoured, but resolution is not modelled
   as strictly parent-relative in every case; it composes correctly and has not
   been audited case by case.
@@ -200,7 +194,8 @@ is a belt-and-braces item: mapping the unmappable onto `EIO` would close it.
 
 Checked and found sound, so no longer listed: `stat`'s 64-bit time fields
 (verified against known mtimes either side of the 2038 boundary — `ls -l` shows
-1999, 2026 and 2040 correctly).
+1999, 2026 and 2040 correctly), and bad syscall-argument pointers, which now
+return `EFAULT`.
 
 ### 3.5 Personality dispatch shape — `OPEN`, architectural
 

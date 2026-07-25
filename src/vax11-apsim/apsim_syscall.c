@@ -429,6 +429,18 @@ syscall_trace_enter(uint32_t code)
 static void
 syscall_finish(uint32_t code, long rv, long rv2, int e)
 {
+	if (SyscallFault) {
+		/* Marshalling touched an address the guest does not have.  That is
+		 * EFAULT, not a signal -- and reporting it also stops a bogus
+		 * pointer from quietly allocating guest pages a syscall at a time. */
+		SyscallFault = 0;
+
+		if (!e) {
+			e = EFAULT;
+			rv = -1;
+		}
+	}
+
 	if (e == EINTR && syscall_should_restart(code)) {
 		R[PC] = ChmkPC;
 
@@ -571,6 +583,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 	ocode = code;
 	syscall_trace_enter(code);
+	SyscallFault = 0;
 	InSyscall = 1; /* argument marshalling reads guest memory on the guest's
 			* behalf; a bad pointer there is the kernel's problem to
 			* report as EFAULT, not a signal (see deferred-work.md) */

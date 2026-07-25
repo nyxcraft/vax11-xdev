@@ -20,6 +20,9 @@
  * In-line checks that must NOT fault (the whole risk of this change):
  *   2  bss far from any initialised data reads back as zero, then holds a value
  *   3  the stack can be grown well below sp and used
+ *   4  a wild pointer in a SYSCALL argument is EFAULT, not a signal and not a
+ *      silent transfer of whatever happened to be there
+ *   5  a valid buffer in the same call still works (no false positive)
  *
  * apsim reports an unhandled fatal guest signal s as exit 128+s, so SIGSEGV(11)
  * is 139.  r11 holds the case id; on failure it becomes the exit code (offset by
@@ -78,6 +81,34 @@ loop:	movl	r6,r11
 	cmpl	(sp),$0x1234abcd
 	jneq	fail
 	movl	r7,sp			/* restore before any syscall */
+
+	/* --- 4: a wild pointer in a SYSCALL argument is EFAULT, not a signal ---
+	 * A kernel reports a bad address handed to a syscall through errno; it
+	 * does not kill the process, and it must not quietly transfer whatever
+	 * happens to be there.  apsim used to write 8 bytes of nothing and
+	 * report success. */
+	movl	$4,r11
+	pushl	$8
+	pushl	$0x20000000		/* wild source buffer */
+	pushl	$2
+	pushl	$3
+	movl	sp,ap
+	chmk	$4			/* write(2, wild, 8) */
+	jcc	fail			/* must FAIL */
+	cmpl	r0,$14			/* EFAULT */
+	jneq	fail
+
+	/* --- 5: a VALID buffer in the same call still works (no false positive) */
+	movl	$5,r11
+	pushl	$3
+	pushab	okmsg
+	pushl	$2
+	pushl	$3
+	movl	sp,ap
+	chmk	$4
+	jcs	fail
+	cmpl	r0,$3			/* all three bytes accepted */
+	jneq	fail
 
 	pushl	$3			/* write(1,"ok\n",3) */
 	pushab	okmsg
