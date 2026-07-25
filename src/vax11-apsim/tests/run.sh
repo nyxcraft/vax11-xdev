@@ -258,6 +258,19 @@ else
 	echo "FAIL (rc=$rc; 20+N = case N decoded instead of faulting)"; fail=1
 fi
 
+# CTL_QUERY node enumeration: sysctlbyname() resolves a name by walking the tree
+# with it, so without it every name-based lookup failed and `sysctl -a` printed
+# nothing.  Checks the root and kern enumerations, the node layout, and the
+# too-small-buffer path a caller uses to size its allocation.
+"$AS" -o "$here/sysctlq.out" "$here/sysctlq.s"
+printf '%-8s ' sysctlq
+rc=0; out=$(APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/sysctlq.out" 2>/dev/null) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    sysctl CTL_QUERY enumeration (sysctlbyname / sysctl -a)"
+else
+	echo "FAIL (rc=$rc)"; fail=1
+fi
+
 # Kernel sysctl values guests use as DIVISORS.  An unimplemented node succeeds
 # with an empty result, so the caller reads zero and divides by it: ps did that
 # with KERN_FSCALE, and w/uptime printed load averages of ~28847 from a zero

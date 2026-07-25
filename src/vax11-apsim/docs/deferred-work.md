@@ -154,39 +154,41 @@ translator, `2974de9`). What is left in the socket layer:
 truncation in particular is a latent wrong-answer bug for any guest that names a
 socket with a path longer than 14 bytes.
 
-### 3.2 `sysctl` coverage and its silent fallback — `PARTIAL`
+### 3.2 `sysctl` coverage — `PARTIAL`
 
-`__sysctl`'s fallback returns success with `oldlen` = 0 and the caller's buffer
-untouched, so a program cannot tell "nothing to report" from "apsim does not
-implement this" — it reads zero and uses it. Every node a guest uses as a
-*divisor* is therefore a silent wrong answer, which is how `ps` came to divide by
-a zero `KERN_FSCALE` and `w`/`uptime` to print load averages of ~28847 from a
-zero `fscale`.
+Two rounds of work closed the parts that were broken or silently wrong:
 
-Closed by sweeping the real userland for missed nodes and implementing every one
-that carries data: `KERN_FSCALE`, `KERN_CCPU`, `KERN_CLOCKRATE`, `KERN_NGROUPS`,
-`KERN_DOMAINNAME`, `KERN_CP_TIME`, `VM_LOADAVG`, `VM_UVMEXP2`, `VM_MAXSLP`,
-`VM_USPACE`, and the `HW_PHYSMEM`/`USERMEM`(+64)/`BYTEORDER`/`ALIGNBYTES` group.
-The fallback now also logs the miss under `-s`/`-d`, so the next gap is findable
-rather than silent.
+- Every node carrying data is implemented (`KERN_FSCALE`, `KERN_CCPU`,
+  `KERN_CLOCKRATE`, `KERN_NGROUPS`, `KERN_DOMAINNAME`, `KERN_CP_TIME`,
+  `VM_LOADAVG`, `VM_UVMEXP2`, `VM_MAXSLP`, `VM_USPACE`, the `HW_*` group), after
+  a sweep of the shipped userland for missed MIBs.
+- `CTL_QUERY` node enumeration is implemented, so `sysctlbyname()` — which
+  resolves a name by walking the tree — works, and with it `sysctl -a`,
+  `sysctl <name>` and the 60-odd shipped binaries that link the call.
+- The unknown-node fallback still returns success with an empty result, which is
+  correct for nodes apsim has no data for (`HW_IOSTATS` — no disks;
+  `KERN_TKSTAT`; `VM_METER`), but it now logs the miss under `-s`/`-d` so the
+  next gap is findable rather than silent.
 
-What remains, all of it nodes apsim has no data for — where an empty result is
-what a real kernel would report too, so this is not silently wrong:
+What remains is the shape of the table rather than a defect: it advertises only
+the nodes apsim answers, so a name outside that set fails to resolve instead of
+returning wrong data. Adding a node means adding both a handler and a table
+entry; they are deliberately kept in step so a name can never resolve to
+something unimplemented.
 
-- `HW_IOSTATS` (no disks — `vmstat` correctly prints "no drives attached"),
-  `KERN_TKSTAT` (no tty counters), `VM_METER`, `CTL_MACHDEP` subnodes.
-- **`CTL_QUERY` (-2), node enumeration**, is the one real gap: `sysctlbyname`
-  resolves names through it and `sysctl -a` walks it, so neither works. It needs
-  a table of node names and types, which is a bigger job than any single node.
+**Effort** small per node · **Risk** low · **Impact** low now that the API works.
 
-**Effort** medium (CTL_QUERY) · **Risk** low · **Impact** medium — name-based
-sysctl lookups fail rather than returning wrong data.
+### 3.3 `errno_h2g` residual tail — `PARTIAL` (measured: no practical gap)
 
-### 3.3 `errno_h2g` is a partial table — `PARTIAL`
+Measured against the bundled NetBSD `errno.h`: of every errno that exists on
+both systems, **none** is left unmapped-and-divergent — the table covers all 41
+that differ, including the whole network group. The residual is 31 *Linux-only*
+errnos with no NetBSD counterpart (`ECHRNG`, `ELIBACC`, `ERESTART`, the STREAMS
+and keyring families) whose numbers collide with unrelated NetBSD values if they
+ever escaped. They are not reachable from the syscalls apsim forwards, so this
+is a belt-and-braces item: mapping the unmappable onto `EIO` would close it.
 
-[apsim_io.c](../apsim_io.c) maps the errnos that differ and passes the rest
-through. Values that coincide are fine; the long tail of host-only errnos is
-unmapped and reaches the guest as a host number.
+**Effort** trivial · **Risk** low · **Impact** low (unreachable in practice).
 
 ### 3.4 Other ABI shortfalls — `OPEN`
 

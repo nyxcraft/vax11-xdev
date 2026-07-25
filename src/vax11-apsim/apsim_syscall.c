@@ -202,6 +202,107 @@ open_apply_lock(int fd, int lockmode, int hf)
 	return -1;
 }
 
+/* ---- sysctl node table, for CTL_QUERY -------------------------------------
+ * libc's sysctlbyname() cannot resolve a name without walking the tree: it
+ * issues sysctl({...parent..., CTL_QUERY}) and expects an array of struct
+ * sysctlnode describing that node's children.  apsim answered nothing, so every
+ * name-based lookup failed -- `sysctl kern.osrelease` reported "top level name
+ * 'kern' is invalid" and `sysctl -a` printed nothing, taking the whole
+ * sysctlbyname API with it.
+ *
+ * This table advertises exactly the nodes apsim actually answers, so a name
+ * resolves only if the numeric handler really implements it.
+ */
+
+#define SC_NODE 1 /* CTLTYPE_* */
+#define SC_INT 2
+#define SC_STRING 3
+#define SC_QUAD 4
+#define SC_STRUCT 5
+
+struct sysctl_ent {
+	int parent; /* top-level MIB number, or 0 for the tree root */
+	int num;
+	const char *name;
+	int type;
+	uint32_t dsize; /* data size where fixed, else 0 */
+};
+
+static const struct sysctl_ent Sysctl_tab[] = {
+	/* root */
+	{0, 1, "kern", SC_NODE, 0},
+	{0, 2, "vm", SC_NODE, 0},
+	{0, 6, "hw", SC_NODE, 0},
+
+	/* CTL_KERN */
+	{1, 1, "ostype", SC_STRING, 0},
+	{1, 2, "osrelease", SC_STRING, 0},
+	{1, 4, "version", SC_STRING, 0},
+	{1, 10, "hostname", SC_STRING, 0},
+	{1, 12, "clockrate", SC_STRUCT, 20},
+	{1, 18, "ngroups", SC_INT, 4},
+	{1, 22, "domainname", SC_STRING, 0},
+	{1, 47, "proc2", SC_STRUCT, 0},
+	{1, 49, "fscale", SC_INT, 4},
+	{1, 50, "ccpu", SC_INT, 4},
+	{1, 51, "cp_time", SC_STRUCT, 40},
+	{1, 64, "lwp", SC_STRUCT, 0},
+	{1, 81, "arandom", SC_STRUCT, 0},
+
+	/* CTL_VM */
+	{2, 2, "loadavg", SC_STRUCT, 16},
+	{2, 5, "uvmexp2", SC_STRUCT, 712},
+	{2, 9, "maxslp", SC_INT, 4},
+	{2, 10, "uspace", SC_INT, 4},
+
+	/* CTL_HW */
+	{6, 1, "machine", SC_STRING, 0},
+	{6, 2, "model", SC_STRING, 0},
+	{6, 3, "ncpu", SC_INT, 4},
+	{6, 4, "byteorder", SC_INT, 4},
+	{6, 5, "physmem", SC_INT, 4},
+	{6, 6, "usermem", SC_INT, 4},
+	{6, 7, "pagesize", SC_INT, 4},
+	{6, 11, "alignbytes", SC_INT, 4},
+	{6, 12, "machine_arch", SC_STRING, 0},
+	{6, 13, "physmem64", SC_QUAD, 8},
+	{6, 14, "usermem64", SC_QUAD, 8},
+	{6, 16, "ncpuonline", SC_INT, 4},
+};
+
+/* struct sysctlnode is 96 bytes on the guest: every pointer and size_t field is
+ * wrapped in __sysc_pad(), a union with a uint64_t that fixes each at 8 bytes so
+ * the layout matches between 32- and 64-bit userlands. */
+#define SC_NODESZ 96
+#define SYSCTL_VERSION_1 0x01000000u
+#define SC_FLAG_PERMANENT 0x00000200u
+
+/* Write one struct sysctlnode for `en` at guest address va. */
+
+static void
+sysctl_put_node(uint32_t va, const struct sysctl_ent *en, int nkids)
+{
+	uint32_t k;
+
+	for (k = 0; k < SC_NODESZ; k += 4)
+		w32(va + k, 0);
+
+	w32(va + 0, SYSCTL_VERSION_1 | SC_FLAG_PERMANENT | (uint32_t)en->type);
+	w32(va + 4, (uint32_t)en->num);
+
+	for (k = 0; k < 32 && en->name[k]; k++)
+		wb(va + 8 + k, (unsigned char)en->name[k]);
+
+	/* 40 sysctl_ver and 44 __rsvd stay 0; 48.. is the union */
+
+	if (en->type == SC_NODE) {
+		w32(va + 48, (uint32_t)nkids); /* suc_csize */
+		w32(va + 52, (uint32_t)nkids); /* suc_clen  */
+	}
+
+	w32(va + 64, en->dsize); /* _sysctl_size (padded to 8 bytes) */
+}
+
 /* Translate a guest socket (domain, type) pair to the host's, for every call
  * that creates a socket -- socket(), __socket30() and socketpair().  One
  * translator, for the reason open_flags_g2h() exists: the alternative is a copy
@@ -3287,6 +3388,43 @@ do_syscall(uint32_t code, uint32_t argbase)
 			top = nlen >= 1 ? r32(namep) : 0;
 			sub = nlen >= 2 ? r32(namep + 4) : 0;
 			want = oldlenp ? r32(oldlenp) : 0;
+
+			/* CTL_QUERY (-2) as the LAST path element enumerates that node's
+			 * children -- how sysctlbyname() resolves a name to a MIB. */
+			if (nlen >= 1 && nlen <= 2 && (int32_t)r32(namep + (nlen - 1) * 4) == -2) {
+				int par = nlen == 1 ? 0 : (int)top; /* {-2} = root, {N,-2} = node N */
+				uint32_t need = 0, off = 0;
+				size_t j, qq;
+
+				for (j = 0; j < sizeof Sysctl_tab / sizeof Sysctl_tab[0]; j++)
+					if (Sysctl_tab[j].parent == par)
+						need += SC_NODESZ;
+
+				if (oldp && want >= need)
+					for (j = 0; j < sizeof Sysctl_tab / sizeof Sysctl_tab[0]; j++)
+						if (Sysctl_tab[j].parent == par) {
+							int kids = 0;
+
+							if (Sysctl_tab[j].type == SC_NODE)
+								for (qq = 0; qq < sizeof Sysctl_tab / sizeof Sysctl_tab[0]; qq++)
+									if (Sysctl_tab[qq].parent == Sysctl_tab[j].num)
+										kids++;
+
+							sysctl_put_node(oldp + off, &Sysctl_tab[j], kids);
+							off += SC_NODESZ;
+						}
+
+				if (oldlenp)
+					w32(oldlenp, need);
+
+				if (oldp && want < need) {
+					e = ENOMEM; /* the caller sizes its buffer from *oldlenp */
+					break;
+				}
+
+				rv = 0;
+				break;
+			}
 
 			if (top == 1 && sub == 81) { /* CTL_KERN.KERN_ARND -> random bytes (stack guard) */
 				for (i = 0; oldp && i < want; i++) {
