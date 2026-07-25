@@ -345,6 +345,7 @@ So the same ground is not re-covered. See the commit for each.
 | Area | Closed by |
 |---|---|
 | socket/socketpair creation-flag translation; unmappable families refused | `2974de9` |
+| EFAULT for bad syscall-argument pointers | `0746d52` |
 | Guest memory faults (wild pointer -> SIGSEGV); index-mode spurious base load | `638343d` |
 | AF_UNIX socket addresses returned; in/out addrlen honoured | `4e77b96` |
 | sysctl CTL_QUERY enumeration -- sysctlbyname / sysctl(8) work | `49df5b5` |
