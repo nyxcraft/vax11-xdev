@@ -408,6 +408,12 @@ lwp_thread_main(void *arg)
 	NB_lwp_private = l->start_priv;
 	Gsigmask = l->start_sigmask;
 	Cur = l;
+
+	/* A new host thread inherits the CREATOR's signal mask, which mirrors the
+	 * creator's guest mask -- not this LWP's.  Re-derive it from start_sigmask
+	 * before any guest code runs, or the first tty operation on this LWP is
+	 * judged against a sibling's mask. */
+	sync_tty_sigs();
 	LDBG("thread start lid=%d\n", l->lid);
 	gil_take();
 	exec();

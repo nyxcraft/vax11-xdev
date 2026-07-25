@@ -564,38 +564,61 @@ install_signal_handlers(void)
 	sigaction(WAKESIG, &wa, 0);
 }
 
-/* Keep the HOST disposition of the tty job-control signals in step with a
- * guest SIG_IGN.  The host kernel consults its own disposition table when a
- * background process touches the tty (read -> SIGTTIN, write/TIOCSPGRP ->
- * SIGTTOU), and for an ORPHANED process group it turns "would stop" into
- * EIO/ENOTTY instead.  A job-control shell -- whose pgrp is orphaned whenever
- * it runs under a pty driver whose parent sits in another session -- ignores
- * SIGTTOU precisely so it may reclaim the terminal with tcsetpgrp from the
- * background; unless the guest's SIG_IGN is mirrored to the host, the kernel
- * sees a caught (= not ignored) signal and fails the reclaim with ENOTTY.
+/* Keep the HOST's view of the tty job-control signals in step with the guest's.
+ *
+ * The host kernel consults its own state when a background process touches the
+ * tty (read -> SIGTTIN, write/TIOCSPGRP -> SIGTTOU), and for an ORPHANED
+ * process group it turns "would stop" into EIO/ENOTTY instead.  A job-control
+ * shell -- whose pgrp is orphaned whenever it runs under a pty driver whose
+ * parent sits in another session -- ignores SIGTTOU precisely so it may reclaim
+ * the terminal with tcsetpgrp from the background; unless that reaches the
+ * host, the kernel sees a caught (= not ignored) signal and fails the reclaim
+ * with ENOTTY.  A shell that BLOCKS SIGTTOU around tcsetpgrp instead (csh does)
+ * needs the same, or it livelocks: the host raises SIGTTOU on the tty op ->
+ * EINTR -> ERESTART, and the guest can never deliver it (blocked), so the ioctl
+ * re-issues forever.
+ *
+ * The two halves need DIFFERENT host mechanisms, because they have different
+ * scope on both sides:
+ *
+ *   the DISPOSITION (guest SIG_IGN) is per-process on the guest and per-process
+ *   on the host, so sigaction is exactly right;
+ *
+ *   the BLOCKED MASK is per-LWP on the guest and per-thread on the host, so it
+ *   belongs in pthread_sigmask.
+ *
+ * Both used to go through sigaction, which meant one LWP blocking SIGTTOU set
+ * the disposition to SIG_IGN for the whole process: every sibling then had its
+ * background tty writes silently succeed, and the next sibling to touch its own
+ * mask flipped the disposition back and returned the blocking LWP to the
+ * livelock this function exists to prevent.  Routing the mask through the
+ * thread mask is not a workaround for that -- it is what the host kernel
+ * actually reads.  Linux's tty_check_change() tests the CALLING THREAD's
+ * blocked set as well as the process-wide disposition, so the per-thread mask
+ * produces the required "ignored or blocked" outcome at exactly the granularity
+ * the guest specifies.
+ *
+ * It is also strictly better than the old mirror: SIG_IGN DISCARDS a real
+ * SIGTTOU arriving from elsewhere, while a blocked signal stays pending on the
+ * host and is delivered when the guest unblocks -- which is what the guest's
+ * own blocked mask means.
  */
 
 void
 sync_sigign(int s)
 {
 	struct sigaction sa;
+	sigset_t m;
+	int hs;
 
 	if (s != 18 && s != 21 && s != 22)
 		return; /* TSTP TTIN TTOU */
 
+	hs = sig_g2h(s);
 	memset(&sa, 0, sizeof sa);
 	sigemptyset(&sa.sa_mask);
 
-	/* Mirror the guest disposition to the host as SIG_IGN when the guest
-	 * IGNORES *or BLOCKS* the signal -- POSIX: a background process whose
-	 * SIGTTOU is ignored or blocked has tcsetpgrp/tcsetattr complete with no
-	 * signal.  Without honoring the BLOCK, a shell that blocks SIGTTOU around
-	 * tcsetpgrp (csh does) livelocks: the host keeps raising SIGTTOU on the
-	 * tty op -> EINTR -> ERESTART, and the guest can never deliver it
-	 * (blocked), so the ioctl re-issues forever.
-	 */
-
-	if (Gsig[s] == 1 || (Gsigmask & sigbit(s))) {
+	if (Gsig[s] == 1) { /* guest SIG_IGN: process-wide, both sides */
 		sa.sa_handler = SIG_IGN;
 		sa.sa_flags = 0;
 	}
@@ -604,7 +627,12 @@ sync_sigign(int s)
 		sa.sa_flags = SA_SIGINFO;
 	}
 
-	sigaction(sig_g2h(s), &sa, 0);
+	sigaction(hs, &sa, 0);
+
+	/* guest blocked mask: per-LWP, so per-thread on the host */
+	sigemptyset(&m);
+	sigaddset(&m, hs);
+	pthread_sigmask((Gsigmask & sigbit(s)) ? SIG_BLOCK : SIG_UNBLOCK, &m, 0);
 }
 
 /* Re-sync the tty stop signals after a mask change (sigprocmask/sigblock),

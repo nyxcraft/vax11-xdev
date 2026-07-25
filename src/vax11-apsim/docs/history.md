@@ -633,6 +633,7 @@ asking it wants one table rather than a log.
 
 | Area | Closed by |
 |---|---|
+| **Signals/threads — section closed and removed**: the tty-stop mirror split by scope, so a guest's blocked mask reaches the host as a per-thread mask rather than a process-wide SIG_IGN | this commit |
 | **Syscalls and ABI — section closed and removed**: `*at` audited (12 members, no defect), `sigaltstack` query/restore + SS_ONSTACK + validation fixed, `accept`(30) remap pinned | this commit |
 | Vector arithmetic exceptions: VAER, the disabled fault, ETYPE results; VCMP and VVCVT encodings corrected against the manual | `0df9406` + this commit |
 | **Instruction set — section closed and removed**; coverage 385/388 (the three are prefix bytes, not instructions) | `d008534` |

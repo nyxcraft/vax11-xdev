@@ -474,6 +474,27 @@ else
 	echo "FAIL (rc=$rc)"; echo "$out" | sed 's/^/    /'; fail=1
 fi
 
+# Blocking a tty stop signal must HOLD it, not discard it, and must not speak
+# for the other LWPs.  apsim mirrors the guest's handling of TSTP/TTIN/TTOU to
+# the host because the host kernel decides what a background process gets when
+# it touches the tty.  Both the guest's ignore AND its block used to go through
+# sigaction: SIG_IGN discards, so blocking threw the signal away, and a
+# disposition is per-process while a guest mask is per-LWP, so one LWP's block
+# changed the rules for every sibling.  Uses a forked child as the signal
+# source -- apsim services kill(self) internally and never touches the host.
+"$AS" -o "$here/ttoumask.out" "$here/ttoumask.s"
+printf '%-8s ' ttoumask
+# stdout only: a probe that creates an LWP draws sanitizer chatter on stderr
+# under `make SAN=1' ("Running thread was not suspended"), and that is a note
+# about the run, not output from the guest.  Checking rc AND stdout keeps the
+# assertion exact without letting the note fail it.
+rc=0; out=$(APSIM_KERNEL=netbsd timeout 40 "$APSIM" "$here/ttoumask.out" 2>/dev/null) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    blocked tty stop signals stay pending, and stay per-LWP"
+else
+	echo "FAIL (rc=$rc)"; echo "$out" | sed 's/^/    /'; fail=1
+fi
+
 # ---- CPU instruction coverage: one self-checking probe per instruction group.
 # Each prints "ok"; on failure it exits with the failing test's id (r11), shown
 # here.  See tests/README.md for the convention and tests/opcov.sh for a report

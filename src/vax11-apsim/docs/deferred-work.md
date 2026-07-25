@@ -33,28 +33,9 @@ schedule an item later, never a reason to call it unimportant or to close it.
 Silently-wrong results outrank missing diagnostics.
 
 ---
+## 1. Testing and infrastructure
 
-## 1. Signals, threads and process model
-
-### 1.1 Process-wide state that should be per-LWP — `PARTIAL`
-
-apsim runs one host thread per guest LWP behind a GIL, and a blocking syscall
-DROPS that GIL, so a sibling executes guest code while this LWP is still inside
-its syscall. Anything mutable the emulator keeps across that boundary has to be
-per-thread. One case is left:
-
-**`sync_sigign` mirrors the guest's SIG_IGN/blocked state for the tty stop
-signals to the host with `sigaction`, which is process-wide by definition.**
-With multiple LWPs, one blocking `SIGTTOU` flips the host disposition for every
-thread. A per-LWP model needs `pthread_sigmask` on the owning thread plus a
-reference-counted process-wide disposition.
-
-**Impact** low in practice (the tty-signal path is effectively single-threaded)
-· **Risk** medium to change.
-
-## 2. Testing and infrastructure
-
-### 2.1 Fuzzing beyond the loader — `PARTIAL`
+### 1.1 Fuzzing beyond the loader — `PARTIAL`
 
 The image-parser fuzzer is done (`make fuzz` / `fuzz-smoke`, see
 [tests/fuzz/README.md](../tests/fuzz/README.md)): `apsim_loadparse.c` is a
@@ -75,7 +56,7 @@ runs. The remaining targets from the testing review, in value order:
 The pattern is established: extract a dependency-free unit, give it a
 contract, assert the contract in the target.
 
-### 2.2 No CI — `OPEN` (blocked)
+### 1.2 No CI — `OPEN` (blocked)
 
 There is no CI workflow because this is a **local repository with no remote**.
 `make check` and `make check-san` exist as the local equivalents. If a remote is
@@ -84,12 +65,12 @@ ever added, the tiers the review proposed are the right shape: per-change
 nightly (NetBSD integration, TSan, longer fuzzing), scheduled (multi-hour
 fuzzing, corpus minimisation).
 
-### 2.3 TSan for the LWP tests — `OPEN`
+### 1.3 TSan for the LWP tests — `OPEN`
 
 Not yet run; the reviewer's container rejected the process memory layout. The
 LWP/GIL and signal paths are exactly where it would pay.
 
-### 2.4 Coverage is presence, not semantics — `PARTIAL`
+### 1.4 Coverage is presence, not semantics — `PARTIAL`
 
 `opcov.sh` measures one thing: was each opcode executed at least once. On that
 axis the ISA is **saturated** — 385 of 388, the three remainders being
@@ -104,11 +85,11 @@ syscall personality × error class. The dimensions where defects were actually
 found — condition codes, addressing modes, and the kind of exception a fault
 leaves behind — are pinned by hand-written probes, but that is depth at
 specific points, not breadth. Closing the rest wants generated tests or a
-differential oracle (§2.5); hand-written probes will not get there.
+differential oracle (§1.5); hand-written probes will not get there.
 
 **Effort** large · **Risk** low · **Impact** medium.
 
-### 2.5 Coupled oracle — `PARTIAL`, structural
+### 1.5 Coupled oracle — `PARTIAL`, structural
 
 Probes are assembled with **this project's own assembler**, which shares its ISA
 table with apsim, so a shared error (wrong opcode, operand width, access class)
@@ -121,9 +102,9 @@ and they cannot cover an error in a table both sides read.
 The fix is a **differential oracle**: trace against an independent VAX
 implementation (SIMH) and diff register/CC/memory state per instruction. That
 is the single highest-value testing item left, and it is the only one that also
-closes the breadth problem in §2.4.
+closes the breadth problem in §1.4.
 
-### 2.6 The NetBSD tier is not hermetic — `OPEN`
+### 1.6 The NetBSD tier is not hermetic — `OPEN`
 
 `tests/netbsd/rescue.sh` depends on host `hostname`, `/etc/shells`, `/proc`,
 live PTYs, a fixed TCP port (18099) and mutable files inside `NBROOT`, so
