@@ -2,6 +2,23 @@
 #  - blank line between every top-level definition (SeparateDefinitionBlocks)
 #  - break before else / while / catch, so every closing brace sits on its own line
 # The dense opcode dispatch tables in apsim_core.c opt out via /* clang-format off */.
+#
+# SCOPE: this describes how to format code you are WRITING.  It is not an
+# invariant over the existing tree, and running it across the tree is a mistake
+# -- `clang-format --dry-run` currently reports several thousand differences,
+# and the sampled ones are places where the hand formatting is BETTER, because
+# they are tables:
+#
+#     return code == 93 || code == 417       /* select / __select50  */
+#         || code == 209                     /* poll                 */
+#
+# reflows into something with the comments no longer in a column, and a run of
+# one-line `if (g & BIT) h |= HOSTBIT;` flag mappings -- which reads as a
+# two-column table -- triples in height.  clang-format cannot see that a
+# construct is tabular; a human can.
+#
+# So: format your own edits, read the diff, and keep any hand alignment the
+# tool would destroy.  Do not reformat a file you are not otherwise changing.
 Language: Cpp
 BasedOnStyle: LLVM
 UseTab: Always

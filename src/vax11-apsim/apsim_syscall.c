@@ -371,6 +371,26 @@ sock_g2h(uint32_t gdom, uint32_t gtype, int *hdom, int *htype, int *perr)
  * importantly, the ERESTART decision.  Context-replacing calls (exit, a
  * successful execve, sigreturn, setcontext, ...) install their own registers
  * and return from do_syscall directly, bypassing this path.
+ *
+ * The switch is long because the syscall table is long, and it stays one
+ * switch on purpose: a case is the whole implementation of its call, so the
+ * question "what does the guest get for number N" has exactly one place to
+ * look.  Navigate it by the `---- ` banners, which run in this order:
+ *
+ *     personality remap        low numbers NetBSD reassigned (27-32, 46-63)
+ *     v7 / 4.1BSD core         the numbers every lineage shares
+ *     4.2BSD reliable signals  sigvec/sigblock/sigsetmask/sigreturn
+ *     4.2BSD stat family       the 64-byte struct stat
+ *     System V IPC             msg/sem/shm, reserved in the BSD lineage
+ *     BSD sockets              opt-in via APSIM_NET
+ *     4.2BSD filesystem        host passthrough
+ *     more 4.2/4.3 user mode
+ *     NetBSD/vax personality   the numbers that diverge from BSD
+ *     libpthread LWP          park/unpark, _lwp_*
+ *     the *at family
+ *
+ * Within a group the cases are in the order the ABI assigns, not numeric
+ * order, so a related pair (open/openat, stat/fstatat) sits together.
  */
 
 /*
@@ -4843,6 +4863,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 	#define AT_G2H(f) (((f) & 0x100 ? AT_EACCESS : 0) | ((f) & 0x200 ? AT_SYMLINK_NOFOLLOW : 0) | ((f) & 0x400 ? AT_SYMLINK_FOLLOW : 0) | ((f) & 0x800 ? AT_REMOVEDIR : 0))
 
+	/* The guest's AT_FDCWD and the host's are both -100 -- two constants that
+	 * happen to agree rather than one shared one, which is why the conversion
+	 * is written out instead of passing the value through.  Naming it keeps
+	 * that reasoning in one place rather than restating -100 at each of the
+	 * twelve call sites. */
+	#define ATFD(f) ((int32_t)(f) == -100 ? AT_FDCWD : (int)(f))
+
 		case 457: { /* linkat(fd1, name1, fd2, name2, flags) */
 			int f1 = (int32_t)sysarg(argbase, 0), f2 = (int32_t)sysarg(argbase, 2);
 			char *n1, *n2;
@@ -4862,7 +4889,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
-			rv = linkat(f1 == -100 ? AT_FDCWD : f1, n1, f2 == -100 ? AT_FDCWD : f2, n2,
+			rv = linkat(ATFD(f1), n1, ATFD(f2), n2,
 					AT_G2H(sysarg(argbase, 4)) & AT_SYMLINK_FOLLOW);
 
 			if (rv < 0)
@@ -4892,7 +4919,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
-			rv = renameat(f1 == -100 ? AT_FDCWD : f1, n1, f2 == -100 ? AT_FDCWD : f2, n2);
+			rv = renameat(ATFD(f1), n1, ATFD(f2), n2);
 
 			if (rv < 0)
 				e = errno;
@@ -4910,7 +4937,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
-			rv = mkdirat(fd == -100 ? AT_FDCWD : fd, hostpath(sysarg(argbase, 1)), sysarg(argbase, 2) & 07777);
+			rv = mkdirat(ATFD(fd), hostpath(sysarg(argbase, 1)), sysarg(argbase, 2) & 07777);
 
 			if (rv < 0)
 				e = errno;
@@ -4926,7 +4953,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
-			rv = faccessat(fd == -100 ? AT_FDCWD : fd, hostpath(sysarg(argbase, 1)),
+			rv = faccessat(ATFD(fd), hostpath(sysarg(argbase, 1)),
 					sysarg(argbase, 2), AT_G2H(sysarg(argbase, 3)));
 
 			if (rv < 0)
@@ -4949,7 +4976,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			} /* NOFOLLOW = lchmod: symlink modes are a no-op */
 
-			rv = fchmodat(fd == -100 ? AT_FDCWD : fd, hostpath(sysarg(argbase, 1)), sysarg(argbase, 2) & 07777, 0);
+			rv = fchmodat(ATFD(fd), hostpath(sysarg(argbase, 1)), sysarg(argbase, 2) & 07777, 0);
 
 			if (rv < 0)
 				e = errno;
@@ -4965,7 +4992,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
-			rv = fchownat(fd == -100 ? AT_FDCWD : fd, hostpath(sysarg(argbase, 1)),
+			rv = fchownat(ATFD(fd), hostpath(sysarg(argbase, 1)),
 					(uid_t)sysarg(argbase, 2), (gid_t)sysarg(argbase, 3),
 					AT_G2H(sysarg(argbase, 4)) & AT_SYMLINK_NOFOLLOW);
 
@@ -4984,7 +5011,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
-			if (fstatat(fd == -100 ? AT_FDCWD : fd, hostpath(sysarg(argbase, 1)), &st,
+			if (fstatat(ATFD(fd), hostpath(sysarg(argbase, 1)), &st,
 					AT_G2H(sysarg(argbase, 3)) & AT_SYMLINK_NOFOLLOW) < 0)
 				e = errno;
 			else
@@ -5012,7 +5039,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				ts[1].tv_nsec = (int32_t)r32(tp + 20);
 			}
 
-			rv = utimensat(fd == -100 ? AT_FDCWD : fd, hostpath(sysarg(argbase, 1)), tp ? ts : 0,
+			rv = utimensat(ATFD(fd), hostpath(sysarg(argbase, 1)), tp ? ts : 0,
 					AT_G2H(sysarg(argbase, 3)) & AT_SYMLINK_NOFOLLOW);
 
 			if (rv < 0)
@@ -5081,7 +5108,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			snprintf(pbuf, sizeof pbuf, "%s", hostpath(sysarg(argbase, 1)));
 			p = pbuf;
 			gil_block_enter(); /* blocks on a FIFO; see case 5 */
-			rv = openat(fd == -100 ? AT_FDCWD : fd, p, hf, sysarg(argbase, 3) & 07777);
+			rv = openat(ATFD(fd), p, hf, sysarg(argbase, 3) & 07777);
 			gil_block_leave();
 
 			if (rv >= 0 && open_apply_lock((int)rv, lockmode, hf) < 0)
@@ -5113,7 +5140,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			if (gl > sizeof hb)
 				gl = sizeof hb;
 
-			n = readlinkat(fd == -100 ? AT_FDCWD : fd, hostpath_nf(sysarg(argbase, 1)), hb, gl);
+			n = readlinkat(ATFD(fd), hostpath_nf(sysarg(argbase, 1)), hb, gl);
 
 			if (n < 0) {
 				e = errno;
@@ -5144,7 +5171,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
-			rv = symlinkat(t, fd == -100 ? AT_FDCWD : fd, l);
+			rv = symlinkat(t, ATFD(fd), l);
 
 			if (rv < 0)
 				e = errno;
@@ -5162,7 +5189,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
-			rv = unlinkat(fd == -100 ? AT_FDCWD : fd, hostpath_nf(sysarg(argbase, 1)),
+			rv = unlinkat(ATFD(fd), hostpath_nf(sysarg(argbase, 1)),
 					AT_G2H(sysarg(argbase, 2)) & AT_REMOVEDIR);
 
 			if (rv < 0)
