@@ -18,7 +18,11 @@
 # both for `make -C src/vax11-<tool>` and for a plain `make` run inside it.
 
 CC     ?= cc
-OPT    ?= -O
+# -O2 is the normal build (~10-16% faster interpreter than -O1 with modest code
+# growth); the correctness knobs -fwrapv / -fno-strict-aliasing live in COMPAT /
+# APSIM_SEMANTIC, independent of this level.  Override for a release/perf build
+# (`make OPT=-O3`) or to debug (`make OPT='-O0 -g'`).
+OPT    ?= -O2
 COMMON  = ../common
 BIN     = ../../bin
 
