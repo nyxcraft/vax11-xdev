@@ -627,10 +627,19 @@ sig_suspend(uint32_t newmask)
 			return; /* process- or thread-directed, unblocked */
 
 		gil_block_enter();
-		pause();
-		gil_block_leave(); /* a caught host signal sets
-				    * Pending and returns us here; drop the GIL so siblings run
-				    */
+		{
+			/* Bound the wait (50 ms, the same cap lwp_park_wait uses):
+			 * a signal that raced the sig_deliverable_here() check above
+			 * has already set Pending, but a bare pause() would then sleep
+			 * for the NEXT signal and could hang forever.  Re-checking each
+			 * cap catches it.  The forwarded signals still interrupt the
+			 * sleep, so the common case wakes immediately.
+			 */
+			struct timespec ts = {0, 50 * 1000 * 1000};
+
+			nanosleep(&ts, 0);
+		}
+		gil_block_leave(); /* a caught host signal sets Pending; drop the GIL so siblings run */
 	}
 }
 

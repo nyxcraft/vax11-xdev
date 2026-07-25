@@ -841,10 +841,19 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
-		case 29: /* pause */
-			gil_block_enter();
-			pause();
-			gil_block_leave();
+		case 29: /* pause -- block until a deliverable signal, then EINTR */
+			for (;;) {
+				struct timespec ts = {0, 50 * 1000 * 1000};
+
+				if (sig_deliverable_here())
+					break; /* a signal is pending+unblocked: return, exec loop delivers */
+
+				gil_block_enter();
+				nanosleep(&ts, 0); /* bounded (see sig_suspend): a raced signal
+						    * can't hang us; forwarded signals wake it now */
+				gil_block_leave();
+			}
+
 			e = EINTR;
 			break;
 
