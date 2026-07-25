@@ -157,10 +157,13 @@ fi
 # diagnostic).
 "$AS" -o "$here/nbabi.out" "$here/nbabi.s"
 printf '%-8s ' nbabi
-if [ "$(APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/nbabi.out" 2>/dev/null)" = ok ]; then
+# stderr is discarded (the ENOSYS probe logs an expected diagnostic there), but
+# the exit status IS required: a probe that prints "ok" then crashes must fail.
+rc=0; out=$(APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/nbabi.out" 2>/dev/null) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    NetBSD getppid(39) and unimplemented-syscall ENOSYS"
 else
-	echo "FAIL"; fail=1
+	echo "FAIL (rc=$rc)"; fail=1
 fi
 
 # NetBSD low-cluster sockets: syscalls 27-32 are recvmsg/sendmsg/recvfrom/accept/
@@ -170,10 +173,11 @@ fi
 # getsockname/getpeername/recvfrom exercise the rest.  Needs sockets (APSIM_NET).
 "$AS" -o "$here/nbsock.out" "$here/nbsock.s"
 printf '%-8s ' nbsock
-if [ "$(APSIM_NET=1 APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/nbsock.out" 2>/dev/null)" = ok ]; then
+rc=0; out=$(APSIM_NET=1 APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/nbsock.out" 2>/dev/null) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    NetBSD sockets 27-32 (recvmsg/sendmsg SCM_RIGHTS, recvfrom, get{sock,peer}name)"
 else
-	echo "FAIL"; fail=1
+	echo "FAIL (rc=$rc)"; fail=1
 fi
 
 # ISA condition-code + operand-signature conformance: 17 checks against the VAX
@@ -208,9 +212,13 @@ fi
 for t in intalu intcvt fpfd fpgh cistr cidec cibit ctrl vec vecbic misc ashovf hmemop syscov regress; do
 	[ -f "$here/$t.s" ] || continue
 	"$AS" -o "$here/$t.out" "$here/$t.s"
-	out=$(APSIM_KERNEL=netbsd timeout 30 "$APSIM" "$here/$t.out" 2>&1); rc=$?
+	# `|| rc=$?` (not a bare `;rc=$?`) so a nonzero probe under `set -e` records
+	# the status instead of aborting the whole harness before the diagnostic; a
+	# pass now requires BOTH exit 0 AND "ok" (a probe that prints ok then crashes
+	# must fail).
+	rc=0; out=$(APSIM_KERNEL=netbsd timeout 30 "$APSIM" "$here/$t.out" 2>&1) || rc=$?
 	printf '%-8s ' "$t"
-	if [ "$out" = ok ]; then echo "ok"
+	if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then echo "ok"
 	else echo "FAIL (exit $rc)"; echo "$out" | sed 's/^/    /'; fail=1; fi
 done
 

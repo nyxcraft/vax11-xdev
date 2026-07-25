@@ -37,6 +37,19 @@ APSIM_WARN = -Wall -Wextra -Wformat=2 -Wstrict-prototypes -Wmissing-prototypes \
 # -fcommon is deliberately absent: apsim's globals are single-sourced, so it
 # links -fno-common (the default); tentative-definition merging is not relied on.
 CFLAGS = $(OPT) $(APSIM_SEMANTIC) $(APSIM_WARN) -I. -I$(COMMON)
+
+# SANITIZERS -- `make SAN=1` instruments the build with AddressSanitizer +
+# UBSan.  apsim's threat model promises resilience against malformed guest images
+# and guest-controlled sizes; those boundaries (loader, decoder, syscall
+# marshalling) are exactly what ASan/UBSan exercise.  Instrumentation changes the
+# generated code, so it is opt-in and outside APSIM_SEMANTIC -- not for release.
+# -fno-sanitize-recover makes UBSan abort (nonzero exit) on the first violation
+# so a probe run under it fails loudly rather than logging and continuing.
+ifeq ($(SAN),1)
+CFLAGS += -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+          -fno-omit-frame-pointer -g
+endif
+
 TARGET = $(BIN)/vax11-apsim
 
 # apsim is several separately-compiled units sharing apsim.h.  apsim_core.c is
@@ -59,4 +72,22 @@ $(TARGET): $(OBJS)
 clean:
 	rm -f $(TARGET) $(OBJS)
 
-.PHONY: all clean
+# Build the simulator (and the assembler the probes are assembled with), then
+# run the deterministic a.out regression suite.
+check test: all
+	$(MAKE) -C ../vax11-as
+	cd tests && ./run.sh
+
+# Same suite under ASan+UBSan, then restore a normal build so the tree is left
+# in its default (un-sanitized) state.  Leak detection is off: apsim is a short-
+# lived interpreter that intentionally never frees its global ISA tables / guest
+# address space, so the value here is memory-corruption detection (heap overflow,
+# use-after-free) on the hostile-input paths, not leak accounting.
+check-san:
+	$(MAKE) SAN=1 clean all
+	$(MAKE) -C ../vax11-as
+	cd tests && ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 \
+	            UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ./run.sh
+	$(MAKE) clean all
+
+.PHONY: all clean check test check-san

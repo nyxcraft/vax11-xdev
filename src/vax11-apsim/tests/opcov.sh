@@ -19,8 +19,12 @@ names=$(mktemp)
 trap 'rm -f "$cov" "$names"' EXIT
 
 # Record coverage across the whole suite (APSIM_OPCOV is inherited by every
-# apsim the suite launches).  run.sh's pass/fail output is not needed here.
-APSIM_OPCOV=$cov "$here/run.sh" >/dev/null 2>&1 || true
+# apsim the suite launches).  The report is still useful when the suite is red,
+# but the suite's exit status must NOT be swallowed: remember it, warn, and
+# propagate it (below) so a coverage run over a failing suite isn't mistaken for
+# a healthy one.
+suite=0
+APSIM_OPCOV=$cov "$here/run.sh" >/dev/null 2>&1 || suite=$?
 
 # opcode -> mnemonic, normalised to the 3-hex-digit keys apsim dumps (%03x):
 # base instrs are 0x00-0xff, the ESCD (G/H/vector) table is 0x1xx.
@@ -49,3 +53,11 @@ echo "opcode coverage: $covered / $total  (${pct}%) exercised by the a.out suite
 echo
 echo "uncovered opcodes (expand coverage toward these):"
 printf '%s\n' $uncov | sed 's/:/ /' | awk '{printf "  %s %-10s", $1, $2; if (NR%5==0) print ""} END{print ""}'
+
+# Don't let a green-looking coverage report mask a red suite.
+if [ "$suite" -ne 0 ]; then
+	echo
+	echo "WARNING: the underlying probe suite FAILED (status $suite) -- the" >&2
+	echo "coverage above is from a RED run and is almost certainly incomplete." >&2
+fi
+exit $suite

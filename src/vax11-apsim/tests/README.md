@@ -5,20 +5,49 @@ Two harnesses plus an opcode-coverage report.
 ## Harnesses
 
 - **`run.sh`** — the a.out probe suite. Assembles each `.s` probe with
-  `vax11-as`, runs it under `vax11-apsim`, and checks it prints exactly `ok`.
-  Covers job control (via a real pty in `jc.c`), SVR2 shared memory + IPC,
-  ptrace, LWP create/park/wake/kill, integer/FP/CISC/vector instruction
-  groups, the build-flag tripwires, and syscall round-trips.
+  `vax11-as`, runs it under `vax11-apsim`, and requires it to print exactly
+  `ok` **and** exit 0 (a probe that prints `ok` then crashes fails). Covers job
+  control (via a real pty in `jc.c`), SVR2 shared memory + IPC, ptrace, LWP
+  create/park/wake/kill, integer/FP/CISC/vector instruction groups, condition-
+  code + operand-signature conformance (`cctest`), the divide-by-zero trap
+  (`divzero`), the build-flag tripwires, and syscall round-trips.
   Usage: `./run.sh` (auto-locates `../../../bin/vax11-{as,apsim}`), or
   `AS=... APSIM=... ./run.sh`.
 
 - **`netbsd/rescue.sh`** — end-to-end: runs real NetBSD/4.xBSD rescue binaries
-  under apsim. Opt-in via `NBRESCUE=<root>` and `NBGDB=<root>`.
+  under apsim. Opt-in via `NBRESCUE=<root>` and `NBGDB=<root>`; fetch the sets
+  with `netbsd/fetch-sets.sh`, which verifies each download against a pinned
+  SHA-512 before use (apsim runs guests with the host user's privileges).
 
 - **`opcov.sh`** — opcode-coverage report. Runs `run.sh` with `APSIM_OPCOV`
   set and reports which of the 388 ISA opcodes (from `common/instrs{,.esc}`)
   the suite exercises, naming the uncovered ones. `-v` also lists the covered
-  set. Use it to find and close coverage gaps.
+  set. It reports even over a red suite but propagates the suite's exit status
+  (and warns), so a coverage run can't be mistaken for a passing one. This is
+  *presence* coverage (opcode executed at least once), not semantic coverage of
+  addressing modes / initial CC / outcomes.
+
+## Running from make
+
+- `make check` (root or `src/vax11-apsim`) builds the tools and runs `run.sh`.
+- `make check-san` rebuilds the simulator with AddressSanitizer + UBSan
+  (`make SAN=1`) and runs the suite under it, exercising the hostile-input
+  boundaries the threat model hardens (loader, decoder, syscall marshalling),
+  then restores a normal build. Leak detection is off by design (apsim never
+  frees its global ISA tables / guest address space); the value is memory-
+  corruption detection.
+
+## A caveat on the oracle
+
+These probes assemble with *this project's* `vax11-as`, which shares its ISA
+table (`common/vaxisa.h` → `instrs{,.esc}`) with apsim. A shared error — a wrong
+opcode, operand width, or access class accepted by the assembler and interpreted
+the same way by apsim — is invisible to an assemble-then-run probe. Mitigations
+already in the suite: hand-encoded bytes with independently computed results
+(`fltlit.s`'s G/H patterns), and results derived from architecture semantics
+rather than apsim's output. Stronger still (not yet here): raw `.byte`-encoded
+instruction probes independent of the assembler, and differential traces against
+another VAX implementation.
 
 ## Writing a self-checking probe
 

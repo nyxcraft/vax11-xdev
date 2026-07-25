@@ -1,6 +1,8 @@
 # Top-level Makefile: build the three VAX-11 host tools into ./bin
 #
 #   make          build vax11-as, vax11-das, vax11-apsim
+#   make check    build all, then run the deterministic apsim regression suite
+#   make check-san same suite under AddressSanitizer + UBSan
 #   make clean    remove objects and ./bin
 
 TOOLS = vax11-as vax11-das vax11-apsim
@@ -10,8 +12,17 @@ all: $(TOOLS)
 $(TOOLS):
 	$(MAKE) -C src/$@
 
+# Deterministic probe suite (assembler + simulator).  The NetBSD integration
+# tier (src/vax11-apsim/tests/netbsd/rescue.sh) needs downloaded binary sets and
+# is run separately -- see that directory's fetch-sets.sh.
+check test: all
+	cd src/vax11-apsim/tests && ./run.sh
+
+check-san: vax11-as
+	$(MAKE) -C src/vax11-apsim check-san
+
 clean:
 	@for t in $(TOOLS); do $(MAKE) -C src/$$t clean; done
 	rm -rf bin
 
-.PHONY: all clean $(TOOLS)
+.PHONY: all clean check test check-san $(TOOLS)
