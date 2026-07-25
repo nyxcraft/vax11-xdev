@@ -62,6 +62,16 @@ documents give the structure those comments assume. Read the overview first.
 - **guest** = the emulated VAX program (32-bit, big-endian *word order* in the
   floating formats but little-endian integers); **host** = this Linux process.
 - Source references are given as `file:function` (e.g. `apsim_core.c:exec`).
-  Line numbers drift; function and struct names are stable anchors.
+  Line numbers drift; function and struct names are stable anchors — so these
+  documents never cite a line number.
+- Inline code and data-layout blocks are **illustrative sketches, not the
+  authoritative source**: they show the shape of an algorithm, contract, or
+  struct layout — often simplified, eliding error paths — to make the prose
+  concrete. The code is the source of truth, so a sketch is updated only when
+  the *contract* it illustrates changes, not on every refactor. New material
+  should favour contracts, invariants, module ownership, concurrency rules,
+  guest/host translation semantics, and failure behaviour over transcribing a
+  function body; a body is worth quoting only when the algorithm itself is the
+  point (as with `gil_yield`'s hand-off or the native signal-frame layout).
 - "the kernel" means apsim's own syscall/signal/scheduler code — there is no
   separate guest kernel image.

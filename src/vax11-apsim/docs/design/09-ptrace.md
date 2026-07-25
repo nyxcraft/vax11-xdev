@@ -55,7 +55,8 @@ host-stops. On a trace event it *parks inside apsim*, serving a small control
 socket, and does the register/memory/step work on itself on behalf of the
 tracer — exactly as a real kernel keeps a traced-stopped process inspectable,
 the same shape `gdbserver` uses when debugger and target are different programs.
-(See the block comment above `PT_TRACE_ME` in `apsim_signal.c`.)
+(See the wire-protocol block comment introducing the ptrace channel in
+`apsim_signal.c`; the `PT_*` op-codes themselves are in `apsim.h`.)
 
 ### Two opt-in flags
 

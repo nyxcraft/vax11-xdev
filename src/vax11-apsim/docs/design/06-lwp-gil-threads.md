@@ -14,11 +14,11 @@ The scheduler primitives (`gil_*`, `lwp_*`) live in **`apsim_lwp.c`**; the
 `_lwp_*` guest syscall cases that call them live in **`apsim_syscall.c`**; the
 preemption tick lives in the interpreter loop, **`apsim_core.c:exec`**. One
 wrinkle: the backing *storage* for the LWP table and its counters (`Lwp[]`,
-`Cur`, `Nlwp`, `LidNext`, `PreemptCtr`, and the `NLWP` / `LWP_*` /
-`PREEMPT_SLICE` macros) is defined at the tail of **`apsim_signal.c`**, with the
-macros and `extern` declarations mirrored in `apsim.h`; `apsim_lwp.c` defines
-`Gil_*` and the condvar plumbing. This split is historical — treat `apsim_lwp.c`
-plus the LWP tail of `apsim_signal.c` as one subsystem.
+`Cur`, `Nlwp`, `LidNext`, `PreemptCtr`) is defined at the tail of
+**`apsim_signal.c`**, with its `extern` declarations — and the `NLWP` / `LWP_*` /
+`PREEMPT_SLICE` constants — in `apsim.h`; `apsim_lwp.c` defines `Gil_*` and the
+condvar plumbing. This split is historical — treat `apsim_lwp.c` plus the LWP
+tail of `apsim_signal.c` as one subsystem.
 
 ---
 
