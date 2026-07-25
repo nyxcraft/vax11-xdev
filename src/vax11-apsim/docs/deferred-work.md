@@ -137,7 +137,7 @@ point); this is the same shape.
 **Effort** small · **Risk** low · **Impact** medium (fd leaks across `exec`).
 This is the best next syscall item.
 
-*(The open(2)/openat(2) half of this item was closed by `6ff90b1` — one shared
+*(The open(2)/openat(2) half of this item was closed by `707cc02` — one shared
 translator now serves both, and the System V flag values it uncovered are fixed
 too.)*
 
@@ -306,7 +306,7 @@ So the same ground is not re-covered. See the commit for each.
 
 | Area | Closed by |
 |---|---|
-| open(2)/openat(2) flag translation unified; System V open flag values; open-time file locks | `6ff90b1` |
+| open(2)/openat(2) flag translation unified; System V open flag values; open-time file locks | `707cc02` |
 | Reserved addressing modes/operands, INDEX trap, MOVTUC state, CVT overflow V | `6331028` |
 | NetBSD `__getlogin`/`__setlogin`, compat-stub collisions, `__syscall`, `getrandom`, 64-bit `truncate`/`ftruncate` | `3f3a1d5` |
 | Loader split into a pure parser + libFuzzer target | `a066129` |
