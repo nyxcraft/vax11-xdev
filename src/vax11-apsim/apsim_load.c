@@ -1,4 +1,5 @@
 #include "apsim.h"
+#include "apsim_loadparse.h"
 
 /* ---- a.out loader ------------------------------------------------------ */
 #define OMAGIC 0407
@@ -54,21 +55,51 @@ uint32_t NB_mmap_next = 0x40000000; /* bump allocator for anonymous mmap */
 
 /* NB_lwp_private is declared _Thread_local near the LWP scheduler (per-LWP TLS). */
 
-static uint32_t
-rd32le(const unsigned char *p)
-{
-	return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
-}
+/* Read an entire guest image file into a freshly malloc'd buffer.  The image
+ * parsers (apsim_loadparse.c) validate the whole file in memory, bounds-checking
+ * every attacker-controlled offset, so the loader reads once here and never does
+ * fseek/fread at guest-chosen offsets itself.  Returns NULL on any error (the
+ * caller die()s); *plen is the byte count on success.  The caller frees.
+ */
 
-static uint32_t
-rd16le(const unsigned char *p)
+static unsigned char *
+slurp(const char *path, size_t *plen)
 {
-	return p[0] | p[1] << 8;
+	FILE *f = fopen(path, "rb");
+	long n;
+	unsigned char *b;
+
+	if (!f)
+		return NULL;
+
+	if (fseek(f, 0, SEEK_END) != 0 || (n = ftell(f)) < 0) {
+		fclose(f);
+		return NULL;
+	}
+
+	rewind(f);
+	b = malloc((size_t)n ? (size_t)n : 1);
+
+	if (!b) {
+		fclose(f);
+		return NULL;
+	}
+
+	if (fread(b, 1, (size_t)n, f) != (size_t)n) {
+		free(b);
+		fclose(f);
+		return NULL;
+	}
+
+	fclose(f);
+	*plen = (size_t)n;
+	return b;
 }
 
 /* Load one ELF image's PT_LOADs at p_vaddr+base (base nonzero only for the
  * ET_DYN interpreter).  Fills *interp with a PT_INTERP path if present.
- * Returns e_entry (+base); *ptop = highest mapped VA (for the brk).
+ * Returns e_entry (+base); *ptop = highest mapped VA (for the brk).  All header
+ * validation is parse_elf()'s; here we only apply a validated result.
  */
 
 #define RTLD_BASE 0x70000000u /* where ld.elf_so itself is placed */
@@ -79,124 +110,41 @@ static uint32_t
 load_elf_obj(const char *path, uint32_t base, char *interp,
 	     uint32_t *ptop, int is_main)
 {
-	FILE *f = fopen(path, "rb");
-	unsigned char eh[52], ph[32];
-	uint32_t entry, phoff, phnum, phentsize, i, top = 0;
-	long flen;
+	size_t len;
+	unsigned char *b = slurp(path, &len);
+	struct elf_image im;
+	enum load_err e;
+	int s;
 
-	if (!f)
-		die("%s: cannot open", path);
+	if (!b)
+		die("%s: cannot open/read", path);
 
-	fseek(f, 0, SEEK_END);
-	flen = ftell(f);
-	fseek(f, 0, SEEK_SET);
+	e = parse_elf(b, len, base, &im);
 
-	if (fread(eh, 1, 52, f) != 52)
-		die("%s: short ELF header", path);
+	if (e != LOAD_OK) {
+		free(b);
+		die("%s: %s", path, load_strerror(e));
+	}
 
-	if (eh[4] != 1 || eh[5] != 1)
-		die("%s: not ELF32 little-endian", path);
+	for (s = 0; s < im.nseg; s++)
+		if (im.seg[s].filesz) /* bss tail past filesz reads as 0 (calloc'd pages) */
+			guest_write(im.seg[s].vaddr, b + im.seg[s].off, im.seg[s].filesz);
 
-	if (rd16le(eh + 18) != 75)
-		die("%s: not EM_VAX (e_machine=%u)", path, rd16le(eh + 18));
-
-	entry = rd32le(eh + 24);
-	phoff = rd32le(eh + 28);
-	phentsize = rd16le(eh + 42);
-	phnum = rd16le(eh + 44);
-
-	/* Structural validation before trusting the phdr table: the loop reads
-	 * exactly-32-byte program headers, so e_phentsize must be 32, and the
-	 * whole table must lie within the file.  Checking phoff + phnum*phentsize
-	 * against flen in 64-bit up front also guarantees the per-iteration
-	 * (phoff + i*phentsize) fseek offset cannot wrap uint32_t below.
-	 */
-	if (flen < 0)
-		die("%s: cannot determine file size", path);
-
-	if (phnum && phentsize != 32)
-		die("%s: e_phentsize %u (want 32 for ELF32-VAX)", path, phentsize);
-
-	if ((uint64_t)phoff + (uint64_t)phnum * phentsize > (uint64_t)flen)
-		die("%s: phdr table (off 0x%x, %u x %u) exceeds the %ld-byte file", path, phoff, phnum, phentsize, flen);
+	if (interp && im.has_interp)
+		memcpy(interp, im.interp, sizeof im.interp);
 
 	if (is_main) {
-		NB_entry = entry;
-		NB_phent = phentsize;
-		NB_phnum = phnum;
-		NB_phdr_va = 0;
+		NB_entry = im.entry;
+		NB_phent = im.phentsize;
+		NB_phnum = im.phnum;
+		NB_phdr_va = im.phdr_va;
 	}
-
-	for (i = 0; i < phnum; i++) {
-		uint32_t ptype, poff, pvaddr, pfilesz, pmemsz;
-
-		fseek(f, phoff + i * phentsize, SEEK_SET);
-
-		if (fread(ph, 1, 32, f) != 32)
-			die("%s: short program header", path);
-
-		ptype = rd32le(ph + 0);
-		poff = rd32le(ph + 4);
-		pvaddr = rd32le(ph + 8) + base;
-		pfilesz = rd32le(ph + 16);
-		pmemsz = rd32le(ph + 20);
-
-		if (ptype == 3 && interp) { /* PT_INTERP */
-			uint32_t n = pfilesz;
-
-			if (n > 255)
-				n = 255;
-
-			fseek(f, poff, SEEK_SET);
-
-			if (fread(interp, 1, n, f) != n)
-				die("%s: short PT_INTERP", path);
-
-			interp[n] = 0;
-			continue;
-		}
-
-		if (ptype != 1)
-			continue; /* PT_LOAD only */
-
-		if (pfilesz > pmemsz) /* file image can't exceed the memory image */
-			die("%s: PT_LOAD filesz 0x%x exceeds memsz 0x%x", path, pfilesz, pmemsz);
-
-		if (pfilesz) {
-			unsigned char *seg;
-
-			if (flen < 0 || (uint64_t)poff + pfilesz > (uint64_t)flen) /* must fit the file */
-				die("%s: PT_LOAD off/filesz (0x%x/0x%x) exceed the %ld-byte file", path, poff, pfilesz, flen);
-
-			seg = malloc(pfilesz);
-
-			if (!seg)
-				die("%s: out of memory loading segment", path);
-
-			fseek(f, poff, SEEK_SET);
-
-			if (fread(seg, 1, pfilesz, f) != pfilesz) {
-				free(seg);
-				die("%s: short PT_LOAD read", path);
-			}
-
-			guest_write(pvaddr, seg, pfilesz);
-			free(seg);
-		}
-
-		if (is_main && poff <= phoff && phoff < poff + pfilesz) /* segment holding the phdrs */
-			NB_phdr_va = pvaddr + (phoff - poff);
-
-		if (pvaddr + pmemsz > top)
-			top = pvaddr + pmemsz; /* bss reads as 0 (calloc'd pages) */
-	}
-
-	fclose(f);
 
 	if (ptop)
-		*ptop = top;
+		*ptop = im.top;
 
-	return entry + base;
+	free(b);
+	return im.entry + base;
 }
 
 uint32_t
@@ -280,55 +228,24 @@ load_image(const char *path)
 uint32_t
 load_aout(const char *path)
 {
-	FILE *f = fopen(path, "rb");
-	uint32_t magic, text, data, bss, syms, entry, trsize, drsize;
-	unsigned char hdr[32];
-	uint32_t toff, va, i;
-	unsigned char *buf;
-	long flen;
+	size_t len;
+	unsigned char *b = slurp(path, &len);
+	struct aout_image im;
+	enum load_err e;
+	uint32_t i, datava;
 
-	if (!f)
+	if (!b)
 		die("%s: cannot open", path);
 
-	if (fread(hdr, 1, 32, f) != 32)
-		die("%s: short header", path);
+	e = parse_aout(b, len, &im);
 
-	magic = hdr[0] | hdr[1] << 8 | hdr[2] << 16 | (uint32_t)hdr[3] << 24;
-	text = hdr[4] | hdr[5] << 8 | hdr[6] << 16 | (uint32_t)hdr[7] << 24;
-	data = hdr[8] | hdr[9] << 8 | hdr[10] << 16 | (uint32_t)hdr[11] << 24;
-	bss = hdr[12] | hdr[13] << 8 | hdr[14] << 16 | (uint32_t)hdr[15] << 24;
-	syms = hdr[16] | hdr[17] << 8 | hdr[18] << 16 | (uint32_t)hdr[19] << 24;
-	entry = hdr[20] | hdr[21] << 8 | hdr[22] << 16 | (uint32_t)hdr[23] << 24;
-	trsize = hdr[24] | hdr[25] << 8 | hdr[26] << 16 | (uint32_t)hdr[27] << 24;
-	drsize = hdr[28] | hdr[29] << 8 | hdr[30] << 16 | (uint32_t)hdr[31] << 24;
-	(void)syms;
-	(void)trsize;
-	(void)drsize;
+	if (e != LOAD_OK) {
+		free(b);
+		die("%s: %s", path, load_strerror(e));
+	}
 
-	if (magic != OMAGIC && magic != NMAGIC && magic != ZMAGIC)
-		die("%s: not a VAX a.out (magic 0%o)", path, magic);
-
-	toff = (magic == ZMAGIC) ? 1024 : 32;
-	fseek(f, 0, SEEK_END);
-	flen = ftell(f);
-	fseek(f, toff, SEEK_SET);
-	uint64_t need = (uint64_t)text + data; /* checked: no 32-bit wrap, must fit the file */
-
-	if (flen < 0 || (uint64_t)toff + need > (uint64_t)flen)
-		die("%s: header text/data (0x%x/0x%x) exceed the %ld-byte file", path, text, data, flen);
-
-	buf = malloc(need ? need : 1);
-
-	if (!buf)
-		die("%s: out of memory loading image", path);
-
-	if (fread(buf, 1, need, f) != need)
-		die("%s: short read", path);
-
-	fclose(f);
-
-	if (KernAuto) { /* re-detect the era for each loaded image */
-		Kern = text_uses_42_syscall(buf, text) ? 42 : 41;
+	if (KernAuto) { /* re-detect the era for each loaded image (text bytes only) */
+		Kern = text_uses_42_syscall(b + im.toff, im.text) ? 42 : 41;
 
 		if (!DirfmtExplicit)
 			Dir42 = (Kern >= 42);
@@ -338,24 +255,19 @@ load_aout(const char *path)
 				Kern >= 42 ? "4.2+" : "<=4.1", Dir42 ? "FFS" : "16-byte");
 	}
 
-	/* text at VA 0; data follows (NMAGIC/ZMAGIC page-align data start) */
-	va = 0;
+	/* text at VA 0; data follows.  OMAGIC packs data right after text; NMAGIC/
+	 * ZMAGIC round the data VA up to NBPG=512 (4.1BSD, not the host page size). */
+	for (i = 0; i < im.text; i++)
+		wb(i, b[im.toff + i]);
 
-	for (i = 0; i < text; i++)
-		wb(va + i, buf[i]);
+	datava = (im.magic == OMAGIC) ? im.text : ((im.text + 511) & ~511u);
 
-	uint32_t datava = (magic == OMAGIC) ? text : ((text + PGSZ - 1) & ~(PGSZ - 1));
+	for (i = 0; i < im.data; i++)
+		wb(datava + i, b[im.toff + im.text + i]);
 
-	/* 4.1 rounds to NBPG=512, not host PGSZ; data VA = round(text,512) */
-	datava = (magic == OMAGIC) ? text : ((text + 511) & ~511u);
-
-	for (i = 0; i < data; i++)
-		wb(datava + i, buf[text + i]);
-
-	Brk = datava + data + bss;
-	free(buf);
-	(void)flen;
-	return entry;
+	Brk = datava + im.data + im.bss;
+	free(b);
+	return im.entry;
 }
 
 /* ---- stack / argv-envp setup (mirrors kernel exec) --------------------- */

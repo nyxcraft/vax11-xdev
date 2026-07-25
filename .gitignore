@@ -3,6 +3,17 @@
 /bin/
 # downloaded NetBSD sets for the opt-in rescue tests (tests/netbsd/fetch-sets.sh)
 src/vax11-apsim/tests/netbsd/nbsets/
+# loader-fuzzer build products (tests/fuzz; Makefile targets regenerate them).
+# Curated regression seeds, if any, are committed under tests/fuzz/corpus and
+# force-added past this rule; transient libFuzzer artifacts stay ignored.
+src/vax11-apsim/tests/fuzz/corpus/
+src/vax11-apsim/tests/fuzz/mkseeds
+src/vax11-apsim/tests/fuzz/fuzz_load
+src/vax11-apsim/tests/fuzz/fuzz_smoke
+src/vax11-apsim/tests/fuzz/crash-*
+src/vax11-apsim/tests/fuzz/leak-*
+src/vax11-apsim/tests/fuzz/timeout-*
+src/vax11-apsim/tests/fuzz/oom-*
 # test-harness build products (tests/run.sh regenerates them)
 src/vax11-apsim/tests/jc
 src/vax11-apsim/tests/*.out

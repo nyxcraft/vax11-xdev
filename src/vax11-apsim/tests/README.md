@@ -35,7 +35,10 @@ Two harnesses plus an opcode-coverage report.
   boundaries the threat model hardens (loader, decoder, syscall marshalling),
   then restores a normal build. Leak detection is off by design (apsim never
   frees its global ISA tables / guest address space); the value is memory-
-  corruption detection.
+  corruption detection. It also runs `make fuzz-smoke`.
+- `make fuzz` / `make fuzz-smoke` fuzz the guest-image parsers (the loader's
+  hostile-input boundary) — coverage-guided with clang+libFuzzer, or a fast
+  ASan corpus replay. See [fuzz/README.md](fuzz/README.md).
 
 ## A caveat on the oracle
 
