@@ -233,6 +233,7 @@ static const struct sysctl_ent Sysctl_tab[] = {
 	{0, 1, "kern", SC_NODE, 0},
 	{0, 2, "vm", SC_NODE, 0},
 	{0, 6, "hw", SC_NODE, 0},
+	{0, 7, "machdep", SC_NODE, 0},
 
 	/* CTL_KERN */
 	{1, 1, "ostype", SC_STRING, 0},
@@ -247,9 +248,11 @@ static const struct sysctl_ent Sysctl_tab[] = {
 	{1, 50, "ccpu", SC_INT, 4},
 	{1, 51, "cp_time", SC_STRUCT, 40},
 	{1, 64, "lwp", SC_STRUCT, 0},
+	{1, 59, "tkstat", SC_NODE, 0},
 	{1, 81, "arandom", SC_STRUCT, 0},
 
 	/* CTL_VM */
+	{2, 1, "vmmeter", SC_STRUCT, 0},
 	{2, 2, "loadavg", SC_STRUCT, 16},
 	{2, 5, "uvmexp2", SC_STRUCT, 712},
 	{2, 9, "maxslp", SC_INT, 4},
@@ -263,11 +266,15 @@ static const struct sysctl_ent Sysctl_tab[] = {
 	{6, 5, "physmem", SC_INT, 4},
 	{6, 6, "usermem", SC_INT, 4},
 	{6, 7, "pagesize", SC_INT, 4},
+	{6, 9, "iostats", SC_STRUCT, 0},
 	{6, 11, "alignbytes", SC_INT, 4},
 	{6, 12, "machine_arch", SC_STRING, 0},
 	{6, 13, "physmem64", SC_QUAD, 8},
 	{6, 14, "usermem64", SC_QUAD, 8},
 	{6, 16, "ncpuonline", SC_INT, 4},
+
+	/* CTL_MACHDEP */
+	{7, 4, "booted_kernel", SC_STRING, 0},
 };
 
 /* struct sysctlnode is 96 bytes on the guest: every pointer and size_t field is
@@ -3511,6 +3518,25 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
+			/* Nodes apsim has genuinely NO data for.  An empty result is what
+			 * a machine with no disks and no tty accounting reports, and it
+			 * is what vmstat renders as "no drives attached" -- so answer
+			 * them explicitly rather than letting them fall through to the
+			 * unknown-node path, which cannot tell "nothing to report" from
+			 * "not implemented".
+			 *   6.9  HW_IOSTATS   -- no disks
+			 *   1.59 KERN_TKSTAT  -- no tty character counters
+			 *   2.1  VM_METER     -- legacy vmmeter
+			 */
+			if ((top == 6 && sub == 9) || (top == 1 && sub == 59) ||
+			    (top == 2 && sub == 1)) {
+				if (oldlenp)
+					w32(oldlenp, 0);
+
+				rv = 0;
+				break;
+			}
+
 			/* CTL_KERN.KERN_CLOCKRATE (12) -- struct clockinfo {hz, tick,
 			 * tickadj, stathz, profhz}.  Programs DIVIDE by hz (and by tick)
 			 * to turn ticks into time, so an unimplemented node handed them a
@@ -3958,6 +3984,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 					s = "VAX 11/780 (apsim)"; /* HW_MODEL */
 				else if (top == 6 && sub == 12)
 					s = "vax"; /* HW_MACHINE_ARCH */
+				else if (top == 7 && sub == 4)
+					s = "/netbsd"; /* CPU_BOOTED_KERNEL */
 
 				if (s) {
 					uint32_t l = strlen(s) + 1;

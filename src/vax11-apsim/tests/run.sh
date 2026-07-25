@@ -298,6 +298,19 @@ else
 	echo "FAIL (rc=$rc)"; fail=1
 fi
 
+# errno translation.  Linux and NetBSD agree on 1..34 and diverge above it, so
+# a failing syscall whose number differs must be mapped or the guest acts on a
+# different error than the one that happened.  Each case triggers a real failure
+# whose number differs; a fourth pins that a SHARED number is not remapped.
+"$AS" -o "$here/errno.out" "$here/errno.s"
+printf '%-8s ' errno
+rc=0; out=$(cd "$here" && APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/errno.out" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    errno translated to NetBSD numbering (EAGAIN/ENOTEMPTY/ELOOP)"
+else
+	echo "FAIL (rc=$rc)"; fail=1
+fi
+
 # AF_INET6 and paccept(2).  apsim supported only AF_UNIX and AF_INET; AF_INET6
 # was refused, and could not just be passed through because NetBSD numbers it 24
 # where Linux uses 10 (AF_PPPOX there).  paccept was ENOSYS.  Checks the family

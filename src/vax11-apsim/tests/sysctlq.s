@@ -12,9 +12,9 @@
  *   +4  sysctl_num     the MIB number
  *   +8  sysctl_name[32]
  *
- *   1  the ROOT query ({-2}) returns exactly 3 children (kern, vm, hw)
+ *   1  the ROOT query ({-2}) enumerates at least kern, vm and hw
  *   2  the first is num=1, type CTLTYPE_NODE, named "kern"
- *   3  the kern query ({1,-2}) returns 13 children
+ *   3  the kern query ({1,-2}) enumerates the kern subtree
  *   4  the first is num=1, type CTLTYPE_STRING, named "ostype"
  *   5  a buffer that is too small reports the required size and fails ENOMEM,
  *      which is how a caller learns how much to allocate
@@ -43,8 +43,12 @@ _main:
 	movl	sp,ap
 	chmk	$202
 	jcs	fail
-	cmpl	olen,$288
-	jneq	fail
+	cmpl	olen,$288		/* at least kern, vm and hw (3 x 96).  A
+					 * lower bound, not an equality: the table
+					 * grows as nodes are implemented, and this
+					 * check is about the enumeration working,
+					 * not about how many nodes exist today. */
+	jlssu	fail
 
 	/* --- 2: first root child is kern: num 1, CTLTYPE_NODE, name "kern" --- */
 	movl	$2,r11
@@ -72,8 +76,8 @@ _main:
 	movl	sp,ap
 	chmk	$202
 	jcs	fail
-	cmpl	olen,$1248
-	jneq	fail
+	cmpl	olen,$1248		/* lower bound, as above */
+	jlssu	fail
 
 	/* --- 4: first kern child is ostype: num 1, CTLTYPE_STRING, "ostype" --- */
 	movl	$4,r11
@@ -104,7 +108,7 @@ _main:
 	cmpl	r0,$12			/* ENOMEM */
 	jneq	fail
 	cmpl	olen,$1248		/* ...having reported the size needed */
-	jneq	fail
+	jlssu	fail
 
 	pushl	$3			/* write(1,"ok\n",3) */
 	pushab	okmsg

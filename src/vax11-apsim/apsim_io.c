@@ -437,8 +437,97 @@ errno_h2g(int e)
 			return 70;
 		case EDQUOT:
 			return 69;
+		/* Same NAME on both systems, different NUMBER.  Passed through these
+		 * would land on an unrelated NetBSD errno -- Linux EPROTO is 71, which
+		 * NetBSD reads as EREMOTE, and ECANCELED is 125, which is not an errno
+		 * there at all.  EPROTO and EBADMSG come straight off a socket and
+		 * ECANCELED off a timer, so these are reachable, not theoretical. */
+		case EUSERS:
+			return 68;
+		case EREMOTE:
+			return 71;
+		case ECANCELED:
+			return 87;
+		case EBADMSG:
+			return 88;
+		case ENODATA:
+			return 89;
+		case ENOSR:
+			return 90;
+		case ENOSTR:
+			return 91;
+		case ETIME:
+			return 92;
+		case EMULTIHOP:
+			return 94;
+		case ENOLINK:
+			return 95;
+		case EPROTO:
+			return 96;
+		case EOWNERDEAD:
+			return 97;
+		case ENOTRECOVERABLE:
+			return 98;
+
+		/* Host errnos with NO NetBSD counterpart.  Returned verbatim these
+		 * would COLLIDE: Linux ERESTART is 85, which NetBSD reads as EILSEQ;
+		 * EBADFD is 77, which it reads as ENOLCK.  The guest would act on a
+		 * completely unrelated error.  They are not reachable from the calls
+		 * apsim forwards -- these are STREAMS, shared-library and keyring
+		 * numbers -- but mapping them to the nearest real meaning costs
+		 * nothing and removes the trap. */
+		case ECHRNG:
+		case EL2NSYNC:
+		case EL3HLT:
+		case EL3RST:
+		case ELNRNG:
+		case EUNATCH:
+		case ENOCSI:
+		case EL2HLT:
+		case EBADE:
+		case EBADR:
+		case EXFULL:
+		case ENOANO:
+		case EBADRQC:
+		case EBADSLT:
+		case EBFONT:
+		case ENONET:
+		case ENOPKG:
+		case EADV:
+		case ESRMNT:
+		case ECOMM:
+		case EDOTDOT:
+		case ENOTUNIQ:
+		case EREMCHG:
+		case ESTRPIPE:
+		case EUCLEAN:
+		case ENOTNAM:
+		case ENAVAIL:
+		case EISNAM:
+		case EREMOTEIO:
+		case ENOMEDIUM:
+		case EMEDIUMTYPE:
+		case ERFKILL:
+		case EHWPOISON:
+			return 5 /* EIO */;
+		case ELIBACC:
+		case ELIBBAD:
+		case ELIBSCN:
+		case ELIBMAX:
+		case ELIBEXEC:
+			return 8 /* ENOEXEC */;
+		case ENOKEY:
+		case EKEYEXPIRED:
+		case EKEYREVOKED:
+		case EKEYREJECTED:
+			return 13 /* EACCES */;
+		case EBADFD:
+			return 9 /* EBADF */;
+		case ERESTART:
+			return 4 /* EINTR */;
+
 		default:
-			return e; /* 1-34 shared; anything else verbatim */
+			return e; /* 1-34 shared, and everything above is mapped */
 	}
 }
 

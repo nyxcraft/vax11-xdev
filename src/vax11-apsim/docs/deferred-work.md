@@ -127,48 +127,13 @@ where the longword forms of the same instructions turned out to be wrong.
 
 ## 3. Syscalls and ABI
 
-Number collisions are closed for the ranges that matter (commits `2e36ed0`,
-`3f3a1d5`): the socket low cluster (27–32), `__getlogin`(49), and the latent
-`compat_*` stubs now report ENOSYS instead of running an unrelated BSD/SysV
-handler. What remains:
+Most of this section is closed: the syscall-number collisions, the socket layer
+(families, creation flags, addresses, `paccept`), `sysctl` (every node a shipped
+binary asks for, plus `CTL_QUERY` name resolution), `open`/`openat` flag
+translation, `EFAULT` for bad pointers, and errno translation (all 131 host
+errnos accounted for). What remains:
 
-### 3.1 `sysctl` coverage — `PARTIAL`
-
-Two rounds of work closed the parts that were broken or silently wrong:
-
-- Every node carrying data is implemented (`KERN_FSCALE`, `KERN_CCPU`,
-  `KERN_CLOCKRATE`, `KERN_NGROUPS`, `KERN_DOMAINNAME`, `KERN_CP_TIME`,
-  `VM_LOADAVG`, `VM_UVMEXP2`, `VM_MAXSLP`, `VM_USPACE`, the `HW_*` group), after
-  a sweep of the shipped userland for missed MIBs.
-- `CTL_QUERY` node enumeration is implemented, so `sysctlbyname()` — which
-  resolves a name by walking the tree — works, and with it `sysctl -a`,
-  `sysctl <name>` and the 60-odd shipped binaries that link the call.
-- The unknown-node fallback still returns success with an empty result, which is
-  correct for nodes apsim has no data for (`HW_IOSTATS` — no disks;
-  `KERN_TKSTAT`; `VM_METER`), but it now logs the miss under `-s`/`-d` so the
-  next gap is findable rather than silent.
-
-What remains is the shape of the table rather than a defect: it advertises only
-the nodes apsim answers, so a name outside that set fails to resolve instead of
-returning wrong data. Adding a node means adding both a handler and a table
-entry; they are deliberately kept in step so a name can never resolve to
-something unimplemented.
-
-**Effort** small per node · **Risk** low · **Impact** low now that the API works.
-
-### 3.2 `errno_h2g` residual tail — `PARTIAL` (measured: no practical gap)
-
-Measured against the bundled NetBSD `errno.h`: of every errno that exists on
-both systems, **none** is left unmapped-and-divergent — the table covers all 41
-that differ, including the whole network group. The residual is 31 *Linux-only*
-errnos with no NetBSD counterpart (`ECHRNG`, `ELIBACC`, `ERESTART`, the STREAMS
-and keyring families) whose numbers collide with unrelated NetBSD values if they
-ever escaped. They are not reachable from the syscalls apsim forwards, so this
-is a belt-and-braces item: mapping the unmappable onto `EIO` would close it.
-
-**Effort** trivial · **Risk** low · **Impact** low (unreachable in practice).
-
-### 3.3 Other ABI shortfalls — `PARTIAL`
+### 3.1 Other ABI shortfalls — `PARTIAL`
 
 - **`*at` resolution** — the dirfd is honoured, but resolution is not modelled
   as strictly parent-relative in every case; it composes correctly and has not
@@ -181,7 +146,7 @@ Checked and found sound, so no longer listed: `stat`'s 64-bit time fields
 1999, 2026 and 2040 correctly), and bad syscall-argument pointers, which now
 return `EFAULT`.
 
-### 3.4 Personality dispatch shape — `OPEN`, architectural
+### 3.2 Personality dispatch shape — `OPEN`, architectural
 
 Dispatch is one shared `switch` plus a `Knetbsd`-gated remap into a private
 `0x1000+` slot range. A per-personality number→operation table (the LUT idea)
