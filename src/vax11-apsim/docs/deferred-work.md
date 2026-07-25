@@ -98,29 +98,30 @@ an instruction no assembler emits. Documented at the flag in
 [apsim_core.c](../apsim_core.c). A true fix is a pre-validation pass over all
 specifiers before any side effect.
 
-### 2.5 Opcode coverage — `PARTIAL` (278/388, 71%)
+### 2.5 Opcode coverage — `PARTIAL` (313/388, 80%)
 
-`tests/opcov.sh` reports which opcodes the suite executes. The uncovered set is
-mostly:
+`tests/opcov.sh` reports which opcodes the suite executes. The scalar gap is
+largely closed: `tests/intwb.s` now covers the word/byte integer ALU
+(add/sub/mul/div/bis/bic/xor/inc/dec/mneg), `popr`/`pushr`, `bbsc`/`bbcs`,
+`movpsl`, `callg`, the two-operand D_floating forms, `movo`/`clro`, and the
+integer to G/H_floating converts — 35 opcodes, taking coverage from 71% to 80%.
+All of it verified correct against the architecture; no defect was found there.
+
+What is left uncovered:
 
 - **Privileged / not applicable in user mode** — `rei`, `ldpctx`, `svpctx`,
   `mtpr`, `mfpr`, `prober`, `probew`, `chme`/`chms`/`chmu`. These are covered by
   *faulting* correctly, not by executing.
-- **Word/byte ALU variants** — `addw3`, `subw2/3`, `mulw3`, `divw2/3`,
-  `bisw2/3`, `bicw2/3`, `xorw2/3`, `xorb3`, `incb`, `decb`, `mnegw`, `popr`,
-  `pushr`.
-- **G/H converts and arithmetic** — `subg2`, `divg2`, `cvtgb/gw/rgl`,
-  `cvtbg/wg`, `acbg`, `emodg`, `polyg`, and the H equivalents, `cvtdh`,
-  `cvthf/hd`, `movo`, `clrh/clro`, `movah/ao`, `pushah/ao`.
-- **The whole vector unit** — `vvaddf/d/g`, `vsaddf/d/g`, `vvsub*`, `vvmul*`,
-  `vvdiv*`, `vvcmp*`, `vldq`, `vstq`, `vgathq`, `vscatq`, `vsync`, `vvcvt`.
-- `callg`, `bbcs`, `bbsc`, `movpsl`, `bugl`/`bugw`, `xfc`, the escape opcodes.
+- **The vector unit** — `vvaddf/d/g`, `vsadd*`, `vvsub*`, `vvmul*`, `vvdiv*`,
+  `vvcmp*`, `vldq`, `vstq`, `vgathq`, `vscatq`, `vsync`, `vvcvt`.
+- **A tail of G/H arithmetic** — `subg2`, `divg2`, `acbg`, `emodg`, `polyg` and
+  the H equivalents, `cvtdh`/`cvtfh`/`cvthf`/`cvthd`, `movah`/`movao`/`pushah`/
+  `pushao`, `clrh`.
 
-Note also that this is **presence** coverage (opcode executed ≥ once), not
-semantic coverage — see §5.4.
-
-**Priority order if resumed:** scalar word/byte ALU variants first (cheap,
-real), then G/H converts, then vector.
+Note this remains **presence** coverage (opcode executed at least once), not
+semantic coverage of addressing modes, initial condition codes and outcomes —
+see §5.4. The intwb probe does pin condition codes deliberately, because that is
+where the longword forms of the same instructions turned out to be wrong.
 
 ---
 

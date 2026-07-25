@@ -298,6 +298,20 @@ else
 	echo "FAIL (rc=$rc)"; fail=1
 fi
 
+# Word- and byte-width integer ALU, callg, the octaword moves and the G/H
+# converts: all implemented but never executed by any probe (opcov listed them
+# uncovered), and a wrong V or C only shows when something branches on it, which
+# running real binaries does not establish.  Expectations derive from the VAX
+# architecture, not from apsim's output.
+"$AS" -o "$here/intwb.out" "$here/intwb.s"
+printf '%-8s ' intwb
+rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/intwb.out" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    word/byte ALU codes, callg, octaword moves, G/H converts"
+else
+	echo "FAIL (rc=$rc)"; fail=1
+fi
+
 # A guest access to an address that does not exist must fault.  apsim used to
 # read ANY address as zero and allocate on ANY write, so a wild pointer silently
 # "worked": the SIGSEGV a real VAX delivers never happened, and a runaway loop
