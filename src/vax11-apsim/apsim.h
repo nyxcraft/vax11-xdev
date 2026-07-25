@@ -281,7 +281,9 @@ extern _Thread_local int Susp_pending;
 extern _Thread_local int TraceStep;
 extern _Thread_local struct glwp *Cur;
 extern _Thread_local struct sigsave SigSave[SIG_MAXNEST];
-extern _Thread_local uint32_t AltSp;
+extern _Thread_local uint32_t AltSp;	 /* derived TOP of the alt stack, 0 = none */
+extern _Thread_local uint32_t AltBase;	 /* ss_sp exactly as the guest gave it */
+extern _Thread_local uint32_t AltSize;	 /* ss_size exactly as the guest gave it */
 extern _Thread_local uint32_t ChmkPC;
 extern _Thread_local uint32_t Gsigmask;
 extern _Thread_local uint32_t NB_lwp_private;

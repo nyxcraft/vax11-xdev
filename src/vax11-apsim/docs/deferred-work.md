@@ -44,35 +44,63 @@ does not file them again.
 | **Guest process table _is_ the host process table** — `fork`/`execve`/`wait` are real host operations. | Deliberate: it is what makes job control, ptrace and `ps` work against real host state. |
 | **The MFVP/MTVP `regnum` values are an apsim convention** (0=VLR, 1=VMR<31:0>, 2=VMR<63:32>, 3=VCR), not the architecture's. | Every other vector encoding now follows the VAX MACRO and Instruction Set Reference ch.10 — the control word, the VCMP conditions, the VVCVT functions, the VAER layout and the disabled-fault reporting. These four numbers are the one thing the manual gives only as a figure. Both ends of the encoding are ours, so the sole cost is running a genuine VMS vector binary, which is out of scope above. |
 ---
+
 ## 2. Syscalls and ABI
 
-Most of this section is closed: the syscall-number collisions, the socket layer
-(families, creation flags, addresses, `paccept`), `sysctl` (every node a shipped
-binary asks for, plus `CTL_QUERY` name resolution), `open`/`openat` flag
-translation, `EFAULT` for bad pointers, and errno translation (all 131 host
-errnos accounted for). What remains:
+**Closed.**  The syscall-number collisions, the socket layer (families, creation
+flags, addresses, `paccept`), `sysctl` (every node a shipped binary asks for,
+plus `CTL_QUERY` name resolution), `open`/`openat` flag translation, `EFAULT`
+for bad pointers, errno translation (131 of 131 host errnos), the `*at` family,
+and `sigaltstack` are all done and pinned.
 
-### 2.1 Other ABI shortfalls — `PARTIAL`
+Two entries were carried here for a while as "implemented but not audited", and
+auditing them is what closed the section — with opposite results, which is the
+argument for auditing rather than assuming either way:
 
-- **`*at` resolution** — the dirfd is honoured, but resolution is not modelled
-  as strictly parent-relative in every case; it composes correctly and has not
-  been audited case by case.
-- **`sigaltstack` state** is tracked (`Gonstack`, `AltSp`) but the full
-  save/restore semantics across nested handlers are unverified.
+- **The `*at` family was correct.**  `tests/atfam.s` walks all twelve members
+  against a dirfd that is not the cwd: relative paths resolve against the
+  dirfd, absolute paths ignore it, and every `AT_*` flag does what it says.
+  That last part is the one that had to be checked rather than reasoned about,
+  because the flag BITS differ — guest `AT_SYMLINK_NOFOLLOW` (0x200) is the
+  host's `AT_REMOVEDIR`/`AT_EACCESS`, and guest `AT_REMOVEDIR` (0x800) is a
+  host automount bit — so passing them raw would not ignore a flag, it would
+  perform a different operation.  The translation was already right; the probe
+  is verified to fail if it is removed.
 
-Checked and found sound, so no longer listed: `stat`'s 64-bit time fields
-(verified against known mtimes either side of the 2038 boundary — `ls -l` shows
-1999, 2026 and 2040 correctly), and bad syscall-argument pointers, which now
-return `EFAULT`.
+- **`sigaltstack` was wrong**, in everything a program can ask rather than in
+  what it does.  Running a handler on the alternate stack was right, including
+  the rule that a nested handler does not switch again.  But the query form
+  reported the derived TOP as `ss_sp` and a fabricated `0x4000` as `ss_size`,
+  so the ordinary save-and-restore idiom did not restore — it drifted further
+  every round.  `ss_flags` never reported `SS_ONSTACK`, which is the one
+  question the query form exists to answer.  The stack could be replaced while
+  a handler stood on it, and a too-small size or a junk flag word was accepted
+  in silence.  All fixed and pinned by `tests/altstack.s`.
 
-### 2.2 Personality dispatch shape — `OPEN`, architectural
+The collision set is now fully pinned as well: `tests/nbsock.s` covers all six
+of the socket numbers NetBSD reassigned (27-32) and `tests/nbsysc.s` the
+`compat_*` stubs.  `accept` (30) was the last one unguarded, and it is the
+easiest of the six to break quietly — BSD 30 is `utime`, which takes different
+arguments and can plausibly return 0, so a broken remap looks like a successful
+accept that yields fd 0.  The probe pushes a byte through the accepted
+descriptor, which is what tells the two apart.
+
+### 2.1 Personality dispatch shape — `WON'T FIX`
 
 Dispatch is one shared `switch` plus a `Knetbsd`-gated remap into a private
-`0x1000+` slot range. A per-personality number→operation table (the LUT idea)
-would express the collisions declaratively. It fixes *number* collisions only,
-not ABI *layout* differences (which is where the real work is), and the
-collisions are now concentrated in ~15 handled low numbers — so this is a
-readability/structure investment, not a correctness one.
+`0x1000+` slot range.  The recurring suggestion is a per-personality
+number→operation table.  Declining it, now that the collision set is measured
+rather than estimated: it is **fourteen numbers**, all in one block, each
+carrying a comment naming both meanings and the hazard.  A table per
+personality would be several hundred entries of which those fourteen matter,
+which is harder to audit, not easier — and it addresses only *number*
+collisions, while the actual difficulty is ABI *layout* differences, which no
+dispatch shape fixes.
+
+Reclassified from `OPEN` because leaving it open implied the work was wanted
+and merely unscheduled.  It is not wanted.  If a third personality with heavy
+overlap ever arrives, revisit — the fourteen cases and their probes are exactly
+the specification a table would have to satisfy.
 
 ---
 
@@ -259,6 +287,7 @@ So the same ground is not re-covered. See the commit for each.
 
 | Area | Closed by |
 |---|---|
+| **Syscalls and ABI — section closed and removed**: `*at` audited (12 members, no defect), `sigaltstack` query/restore + SS_ONSTACK + validation fixed, `accept`(30) remap pinned | this commit |
 | Vector arithmetic exceptions: VAER, the disabled fault, ETYPE results; VCMP and VVCVT encodings corrected against the manual | `0df9406` + this commit |
 | **Instruction set — section closed and removed**; coverage 385/388 (the three are prefix bytes, not instructions) | `d008534` |
 | ISA section closed: memory-fault restartability, `VVCVT`, `XFC` operand | `d008534` |

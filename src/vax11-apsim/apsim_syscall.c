@@ -1706,8 +1706,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			if (ss) {
-				AltSp = r32(ss + 0);
-			} /* new signal stack pointer */
+				/* 4.2BSD sigstack names the usable stack POINTER
+				 * directly rather than a base and a size, so there
+				 * is no size to record; a later __sigaltstack14
+				 * query reports what this set, with size 0. */
+				AltSp = AltBase = r32(ss + 0);
+				AltSize = 0;
+			}
 
 			rv = 0;
 			break;
@@ -5533,9 +5538,9 @@ do_syscall(uint32_t code, uint32_t argbase)
 			w32(ucp + 12, 0);
 			w32(ucp + 16, 0);
 			w32(ucp + 20, 0);
-			w32(ucp + 24, 0);
-			w32(ucp + 28, 0);
-			w32(ucp + 32, AltSp ? 0 : 4); /* SS_DISABLE */
+			w32(ucp + 24, AltBase); /* uc_stack {ss_sp, ss_size, ss_flags} */
+			w32(ucp + 28, AltSize);
+			w32(ucp + 32, (AltBase ? 0 : 4) | (Gonstack ? 1 : 0));
 			w32(ucp + 36 + 0, 0);	      /* r0: success on resume */
 
 			for (k = 1; k < 12; k++)
@@ -6138,30 +6143,67 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
-		case 281: { /* __sigaltstack14(ss, oss) -- struct {sp, size, flags};
-				* maps onto the sigstack(2) alternate-stack pointer
+		case 281: { /* __sigaltstack14(ss, oss) -- stack_t {ss_sp, ss_size,
+				* ss_flags} at +0/+4/+8 (sys/sigtypes.h).
+				*
+				* The query half used to report the DERIVED top as
+				* ss_sp and a fabricated 0x4000 as ss_size, so the
+				* ordinary save-and-restore idiom
+				*	sigaltstack(&new, &old); ...; sigaltstack(&old, 0);
+				* did not restore anything -- it set the stack to
+				* (base+size)+0x4000, drifting further every round.
+				* And ss_flags never reported SS_ONSTACK, so a
+				* handler could not find out it was running on the
+				* alternate stack, which is the one question the
+				* query form exists to answer.
 				*/
 			uint32_t ss = sysarg(argbase, 0), oss = sysarg(argbase, 1);
+			uint32_t obase = AltBase, osize = AltSize;
 
 			if (!Knetbsd) {
 				e = EINVAL;
 				break;
 			}
 
-			if (oss) {
-				w32(oss + 0, AltSp);
-				w32(oss + 4, AltSp ? 0x4000 : 0); /* SS_DISABLE if none */
-				w32(oss + 8, AltSp ? 0 : 4);
+			if (ss) {
+				uint32_t sp = r32(ss + 0), sz = r32(ss + 4), fl = r32(ss + 8);
+
+				/* Changing the stack out from under a handler that
+				 * is standing on it would pull the rug out; the
+				 * architecture of the call is to refuse. */
+				if (Gonstack) {
+					e = EPERM;
+					break;
+				}
+
+				if (fl & ~4u) { /* only SS_DISABLE may be set */
+					e = EINVAL;
+					break;
+				}
+
+				if (fl & 4) { /* SS_DISABLE */
+					AltSp = AltBase = AltSize = 0;
+				}
+				else {
+					if (sz < 8192) { /* MINSIGSTKSZ */
+						e = ENOMEM;
+						break;
+					}
+
+					AltBase = sp;
+					AltSize = sz;
+					AltSp = sp + sz; /* the stack grows down */
+				}
 			}
 
-			if (ss) {
-				uint32_t fl = r32(ss + 8);
-
-				if (fl & 4)
-					AltSp = 0; /* SS_DISABLE */
-				else
-					AltSp = r32(ss + 0) + r32(ss + 4);
-			} /* stack grows down: sp+size */
+			/* oss is filled from the state as it was BEFORE this call,
+			 * so a single call that both sets and queries reports the
+			 * stack being replaced rather than the replacement. */
+			if (oss) {
+				w32(oss + 0, obase);
+				w32(oss + 4, osize);
+				w32(oss + 8, (obase ? 0 : 4) | (Gonstack ? 1 : 0));
+			} /* SS_DISABLE 4, SS_ONSTACK 1 */
 
 			rv = 0;
 			break;

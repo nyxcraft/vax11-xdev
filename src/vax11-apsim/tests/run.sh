@@ -447,6 +447,33 @@ else
 	echo "FAIL (rc=$rc)"; echo "$out" | sed 's/^/    /'; fail=1
 fi
 
+# The *at family: dirfd resolution and the AT_* flag translation.  The flag
+# BITS differ between the systems -- guest NOFOLLOW 0x200 is the host's
+# REMOVEDIR/EACCESS, guest REMOVEDIR 0x800 is a host automount bit -- so passing
+# them through raw does not ignore the flag, it performs a different operation.
+# Audits all twelve members against a dirfd that is not the cwd.
+"$AS" -o "$here/atfam.out" "$here/atfam.s"
+printf '%-8s ' atfam
+rc=0; out=$(cd "$here" && APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/atfam.out" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    *at dirfd resolution and AT_* flag translation (12 members)"
+else
+	echo "FAIL (rc=$rc)"; echo "$out" | sed 's/^/    /'; fail=1
+fi
+
+# sigaltstack(2)'s query form.  Running a handler on the alternate stack was
+# already right; what was wrong is everything a program can ASK -- the query
+# reported a derived top and a fabricated size, so save-and-restore drifted, and
+# it never reported SS_ONSTACK, which is the one question the call answers.
+"$AS" -o "$here/altstack.out" "$here/altstack.s"
+printf '%-8s ' altstack
+rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/altstack.out" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    sigaltstack query/restore, SS_ONSTACK, EPERM while on it"
+else
+	echo "FAIL (rc=$rc)"; echo "$out" | sed 's/^/    /'; fail=1
+fi
+
 # ---- CPU instruction coverage: one self-checking probe per instruction group.
 # Each prints "ok"; on failure it exits with the failing test's id (r11), shown
 # here.  See tests/README.md for the convention and tests/opcov.sh for a report

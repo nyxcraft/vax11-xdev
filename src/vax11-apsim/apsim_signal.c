@@ -60,6 +60,13 @@ int ForceNetbsd;		    /* APSIM_KERNEL=netbsd: keep NetBSD ABI for an a.out */
 _Thread_local uint32_t Gsigmask;	    /* current LWP blocked-signal mask (per-thread) */
 _Thread_local int Gonstack;		    /* nonzero while running on the signal stack */
 _Thread_local uint32_t AltSp;	    /* signal stack pointer (sigstack ss_sp), 0 = none */
+/* sigaltstack(2) is defined in terms of the BASE and the SIZE, and its query
+ * form has to give back exactly what was set -- a program that saves the old
+ * stack and later restores it is the normal use, and it must be idempotent.
+ * Only the delivery path wants the derived top (base+size, since the stack
+ * grows down), so keep both rather than reconstructing either. */
+_Thread_local uint32_t AltBase;
+_Thread_local uint32_t AltSize;
 int Gsig_onstack[32];		    /* per-signal SV_ONSTACK: run this handler on AltSp */
 volatile sig_atomic_t Pending[32];  /* per-signal pending flags (set by catcher) */
 volatile sig_atomic_t SigRaised;    /* cheap "something may be deliverable" gate */

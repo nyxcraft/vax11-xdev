@@ -1507,7 +1507,7 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 	}
 
 	Gonstack = 0;
-	AltSp = 0;
+	AltSp = AltBase = AltSize = 0;
 	SigDepth = 0;
 	Susp_pending = 0;
 
