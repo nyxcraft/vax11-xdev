@@ -54,8 +54,6 @@ map_gid(gid_t g)
  * vs Linux SIGSYS=31), so both directions translate explicitly.
  */
 
-#define SIG_RET_MAGIC 0xfffffffeu   /* sentinel return PC = "signal return" */
-#define sigbit(s) (1u << ((s) - 1)) /* BSD sigmask(s) */
 
 int Gsig_reliable[32];		    /* 1 = installed via sigvec (4.2 reliable) */
 uint32_t Gsig_mask[32];		    /* sv_mask: extra signals blocked in the handler */
@@ -107,8 +105,6 @@ int LwpDbg;			/* APSIM_LWPDBG: trace LWP/fork/ptrace lifecycle */
 
 _Thread_local int TraceStep; /* single-step armed: trap after one instruction */
 int PtInjectSig;	/* PT_CONTINUE(sig): deliver once, don't trace-stop */
-
-#define SIG_MAXNEST 16
 
 _Thread_local struct sigsave SigSave[SIG_MAXNEST];
 _Thread_local int SigDepth;
@@ -501,8 +497,6 @@ wait_status_42(int st)
  * pthread_kill) reaches it promptly instead of only when the syscall returns on
  * its own.  The handler does nothing; the interruption is the whole point.
  */
-
-#define WAKESIG (SIGRTMIN + 2)
 
 static void
 on_wake_signal(int hs)
@@ -902,24 +896,12 @@ deliver_one(int s)
  * (CONTINUE/STEP/KILL/DETACH) get no reply.
  */
 
-#define PT_TRACE_ME 0
+/* wire op-codes (PT_TRACE_ME / PT_READ_* / PT_WRITE_* / PT_CONTINUE / PT_STEP /
+ * PT_GETREGS / PT_SETREGS / PT_MSG_STOP / PT_CH_IOR / PT_CH_IOW / PT_TRACEES ...)
+ * are shared, so they live in apsim.h; the constants below are private here. */
 #define PT_CONNECT_TRIES 500 /* pt_connect_tracer: ~10s cap (x 20ms) so a tracee
 			      * whose tracer never listens gives up, not hangs */
-#define PT_READ_I 1
-#define PT_READ_D 2
-#define PT_WRITE_I 4
-#define PT_WRITE_D 5
-#define PT_CONTINUE 7
-#define PT_KILL 8
-#define PT_DETACH 10
-#define PT_IO 11
-#define PT_STEP 32
-#define PT_GETREGS 33
-#define PT_SETREGS 34
-#define PT_MSG_STOP 0x53544f50 /* "STOP" */
 #define PT_MSG_HELLO 0x48454c4f /* "HELO": auth preamble a tracee sends on connect */
-#define PT_CH_IOR 0x100	       /* channel-only: bulk read from tracee mem */
-#define PT_CH_IOW 0x101	       /* channel-only: bulk write to tracee mem */
 #define PT_HELLO_MS 2000       /* accept-time handshake read timeout (ms): an
 				* unauthenticated peer that connects but never
 				* sends must not block the tracer indefinitely */
@@ -938,8 +920,6 @@ int PtListen = -1;    /* tracer's abstract listening socket */
  */
 static uint64_t PtNonce;
 static int PtNonceSet;
-
-#define PT_TRACEES 16
 
 struct tracee Tracee[PT_TRACEES];
 
@@ -1885,12 +1865,6 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
 _Thread_local uint32_t NB_lwp_private; /* _lwp_setprivate TCB pointer (TLS), per-LWP */
 uint32_t NB_lwpctl;		  /* _lwp_ctl per-LWP fast-info area (guest addr) */
 
-#define NLWP 64
-#define LWP_FREE 0
-#define LWP_RUN 1
-#define LWP_PARK 2
-#define LWP_ZOMB 3
-
 /* Each guest LWP is a real host thread; its live execution context (R[]/CC and
  * the per-LWP signal state) lives in that thread's _Thread_local storage, so glwp
  * holds only the scheduling bookkeeping and the wake condvar.  start_* is the
@@ -1901,7 +1875,5 @@ uint32_t NB_lwpctl;		  /* _lwp_ctl per-LWP fast-info area (guest addr) */
 struct glwp Lwp[NLWP];
 _Thread_local struct glwp *Cur; /* the LWP this host thread runs (per-thread) */
 int LidNext = 1;
-
-#define PREEMPT_SLICE 20000		 /* instructions between GIL hand-off checks */
 
 _Thread_local int PreemptCtr = PREEMPT_SLICE; /* countdown to the next yield tick */

@@ -12,11 +12,7 @@
 #include "vaxfp.h"  /* bit-exact VAX F/D/G/H softfloat (no host float used) */
 
 /* ---- guest memory: sparse 2-level page table over the 4 GB VA space ---- */
-#define PGBITS 12
-#define PGSZ (1u << PGBITS)
-#define PGMASK (PGSZ - 1)
-#define L1BITS 10
-#define L2BITS (32 - PGBITS - L1BITS) /* 10 */
+/* page/table geometry (PGBITS/PGSZ/PGMASK/L1BITS/L2BITS) lives in apsim.h */
 
 unsigned char **L1[1u << L1BITS];     /* [1024] -> [1024] -> page */
 
@@ -56,8 +52,6 @@ void fault(uint32_t va, const char *what);
  * ordinary (calloc'd) guest memory stays private.  The bookkeeping exists
  * so these foreign pointers are never free()d, and so exec detaches them.
  */
-
-#define SHMATT_MAX 16
 
 struct shmatt Shmatt[SHMATT_MAX];
 uint32_t Shm_next = 0x50000000u; /* kernel-chosen attach addresses */
@@ -244,12 +238,7 @@ guest_write(uint32_t va, const void *src, size_t n)
  * live in _Thread_local storage instead of being swapped through a save area.
  */
 
-_Thread_local uint32_t R[16]; /* r0..r11, ap=12, fp=13, sp=14, pc=15 */
-
-#define AP 12
-#define FP 13
-#define SP 14
-#define PC 15
+_Thread_local uint32_t R[16]; /* r0..r11, ap=12, fp=13, sp=14, pc=15 (indices in apsim.h) */
 
 _Thread_local int CC_N, CC_Z, CC_V, CC_C; /* condition codes */
 
@@ -284,8 +273,6 @@ const char *Progname;
 
 /* ---- traps ------------------------------------------------------------- */
 /* recent-PC ring for post-mortem diagnostics, dumped by die() */
-
-#define PCRING_N 16
 
 uint32_t g_pcring[PCRING_N];
 int g_pcri; /* next slot to write */

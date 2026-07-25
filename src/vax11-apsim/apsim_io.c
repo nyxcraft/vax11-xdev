@@ -469,14 +469,6 @@ sockopt_g2h(int lvl, int opt, int *hl, int *ho)
 }
 
 /* gather guest iov[iovc] into a fresh host buffer (*ptotal = byte count) */
-/* Upper bound on any single guest-driven host allocation (read/write/iov/...).
- * A guest that asks for more gets a short transfer, which is always legal; the
- * point is that a bogus or extreme length can neither overflow a size nor make
- * the host allocate gigabytes.  16 MiB comfortably covers real guest I/O.
- */
-
-#define GIOMAX (16u * 1024 * 1024)
-
 char *
 iov_gather(uint32_t iovp, uint32_t iovc, long *ptotal)
 {
@@ -560,13 +552,6 @@ iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long n)
 #define SG_CRMOD 0x0010
 #define SG_ECHO 0x0008
 #define SG_CBREAK 0x0002
-#define B_TIOCGETP 0x7408
-#define B_TIOCSETP 0x7409
-#define B_TIOCSETN 0x740a
-#define B_TIOCFLUSH 0x7410
-#define B_TIOCGWINSZ 0x7468 /* _IOR('t',104): 4.3+ curses window-size query */
-#define B_TIOCGPGRP 0x7477  /* _IOR('t',119): get tty foreground process group */
-#define B_TIOCSPGRP 0x7476  /* _IOW('t',118): set tty foreground process group */
 
 static int
 guest_flags_of(int fd)
@@ -1022,7 +1007,6 @@ put_guest_stat_nb(uint32_t d, struct stat *st)
  * mntfromlabel@2244[1024] = 3268 bytes.  Filled from the host filesystem
  * holding `hpath` (or fd), presented as a single ffs root.
  */
-#define NB_STATVFS_SZ 3268
 
 static void
 w64(uint32_t va, uint64_t v)
@@ -1396,8 +1380,6 @@ semcmd_g2h(int c)
  * data@16(i64) udata@24 = 28 bytes.
  */
 
-#define KQ_MAX 8
-#define KQEV_MAX 32
 struct kq Kq[KQ_MAX];
 
 struct kq *
@@ -1512,8 +1494,6 @@ hostproc_scan(struct hostproc *hp, int max)
 	closedir(d);
 	return n;
 }
-
-#define KP2_SZ 680
 
 void
 kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz)

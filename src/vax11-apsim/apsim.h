@@ -83,11 +83,24 @@ union semun_h {
 	unsigned short *array;
 };
 
-#define LWP_FREE 0
-#define KP2_SZ 680
+/* ===================================================================== *
+ * Shared machine constants, grouped by subsystem.  Constants private to one
+ * translation unit live in that .c (e.g. the NetBSD termios/sgtty tables in
+ * apsim_io.c, the auxv tags and a.out magics in apsim_load.c), not here.
+ * ===================================================================== */
+
+/* -- operand type widths -- */
 #define TYPB 0
 #define TYPW 1
 #define TYPL 2
+
+/* -- LWP scheduling (real host threads + the GIL); LDBG is the LWP trace macro -- */
+#define NLWP 64
+#define LWP_FREE 0
+#define LWP_RUN 1
+#define LWP_PARK 2
+#define LWP_ZOMB 3
+#define PREEMPT_SLICE 20000 /* instructions between GIL hand-off checks */
 #define LDBG(...)                                                        \
 	do {                                                             \
 		if (LwpDbg) {                                            \
@@ -96,106 +109,64 @@ union semun_h {
 		}                                                        \
 	}                                                                \
 	while (0)
+/* -- register-file indices (R[]) -- */
 #define AP 12
-#define AT_G2H(f) (((f) & 0x100 ? AT_EACCESS : 0) | ((f) & 0x200 ? AT_SYMLINK_NOFOLLOW : 0) | ((f) & 0x400 ? AT_SYMLINK_FOLLOW : 0) | ((f) & 0x800 ? AT_REMOVEDIR : 0))
-#define BRANCH(cond, tgt)              \
-	do {                           \
-		if (cond)              \
-			R[PC] = (tgt); \
-	}                              \
-	while (0)
-#define B_TIOCFLUSH 0x7410
-#define B_TIOCGETP 0x7408
-#define B_TIOCGPGRP 0x7477  /* _IOR('t',119): get tty foreground process group */
-#define B_TIOCGWINSZ 0x7468 /* _IOR('t',104): 4.3+ curses window-size query */
-#define B_TIOCSETN 0x740a
-#define B_TIOCSETP 0x7409
-#define B_TIOCSPGRP 0x7476 /* _IOW('t',118): set tty foreground process group */
-#define DIRBLKSIZ 512
 #define FP 13
-#define GIOMAX (16u * 1024 * 1024)
-#define KQEV_MAX 32
-#define KQ_MAX 8
+#define SP 14
+#define PC 15
+#define PCRING_N 16 /* g_pcring[]: recent-PC history ring for diagnostics */
+
+/* -- guest memory: sparse 2-level page table over the 4 GB VA space -- */
+#define PGBITS 12
+#define PGSZ (1u << PGBITS)
+#define PGMASK (PGSZ - 1)
 #define L1BITS 10
 #define L2BITS (32 - PGBITS - L1BITS) /* 10 */
 
-#define LWP_PARK 2
-#define LWP_RUN 1
-#define LWP_ZOMB 3
-#define NBT_BRKINT 0x2u
-#define NBT_ECHO 0x8u
-#define NBT_ECHOCTL 0x40u
-#define NBT_ECHOE 0x2u
-#define NBT_ECHOK 0x4u
-#define NBT_ECHONL 0x10u
-#define NBT_ICANON 0x100u
-#define NBT_ICRNL 0x100u
-#define NBT_IEXTEN 0x400u
-#define NBT_IGNCR 0x80u
-#define NBT_INLCR 0x40u
-#define NBT_ISIG 0x80u
-#define NBT_ISTRIP 0x20u
-#define NBT_IXOFF 0x400u
-#define NBT_IXON 0x200u
-#define NBT_NOFLSH 0x80000000u
-#define NBT_ONLCR 0x2u
-#define NBT_OPOST 0x1u
-#define NBT_TOSTOP 0x400000u
-#define NB_AT_BASE 7
-#define NB_AT_EGID 2002
-#define NB_AT_ENTRY 9
-#define NB_AT_EUID 2000
-#define NB_AT_FLAGS 8
-#define NB_AT_NULL 0
-#define NB_AT_PAGESZ 6
-#define NB_AT_PHDR 3
-#define NB_AT_PHENT 4
-#define NB_AT_PHNUM 5
-#define NB_AT_RGID 2003
-#define NB_AT_RUID 2001
-#define NB_AT_STACKBASE 13
-#define NB_SI_SZ 128
-#define NB_STATVFS_SZ 3268
-#define NB_UC_SZ 104
-#define NLWP 64
-#define NMAGIC 0410
-#define OMAGIC 0407
-#define PC 15
-#define PCRING_N 16
-#define PGBITS 12
-#define PGMASK (PGSZ - 1)
-#define PGSZ (1u << PGBITS)
-#define PREEMPT_SLICE 20000 /* instructions between GIL hand-off checks */
-#define PT_CH_IOR 0x100	    /* channel-only: bulk read from tracee mem */
-#define PT_CH_IOW 0x101	    /* channel-only: bulk write to tracee mem */
-#define PT_CONTINUE 7
-#define PT_DETACH 10
-#define PT_GETREGS 33
-#define PT_IO 11
-#define PT_KILL 8
-#define PT_MSG_STOP 0x53544f50 /* "STOP" */
-#define PT_READ_D 2
-#define PT_READ_I 1
-#define PT_SETREGS 34
-#define PT_STEP 32
-#define PT_TRACEES 16
-#define PT_TRACE_ME 0
-#define PT_WRITE_D 5
-#define PT_WRITE_I 4
-#define RTLD_BASE 0x70000000u /* where ld.elf_so itself is placed */
-#define SG_CBREAK 0x0002
-#define SG_CRMOD 0x0010
-#define SG_ECHO 0x0008
-#define SG_RAW 0x0020
-#define SG_XTABS 0x0400
-#define SHMATT_MAX 16
-#define SIG_MAXNEST 16
-#define SIG_RET_MAGIC 0xfffffffeu /* sentinel return PC = "signal return" */
-#define SP 14
-#define USRSTACK (0x80000000u - 8u * 512u) /* 0x7ffff000 */
-#define WAKESIG (SIGRTMIN + 2)
-#define ZMAGIC 0413
+/* -- upper bound on any single guest-driven host allocation -- */
+#define GIOMAX (16u * 1024 * 1024) /* 16 MiB; comfortably covers real guest I/O */
+
+/* -- signals -- */
+#define WAKESIG (SIGRTMIN + 2)	    /* RT signal that only EINTRs a target LWP */
+#define SIG_MAXNEST 16		    /* SigSave[] nesting depth */
+#define SIG_RET_MAGIC 0xfffffffeu   /* sentinel return PC = "signal return" */
 #define sigbit(s) (1u << ((s) - 1)) /* BSD sigmask(s) */
+
+/* -- ptrace channel wire op-codes (both ends are the same apsim) -- */
+#define PT_TRACE_ME 0
+#define PT_READ_I 1
+#define PT_READ_D 2
+#define PT_WRITE_I 4
+#define PT_WRITE_D 5
+#define PT_CONTINUE 7
+#define PT_KILL 8
+#define PT_DETACH 10
+#define PT_IO 11
+#define PT_STEP 32
+#define PT_GETREGS 33
+#define PT_SETREGS 34
+#define PT_MSG_STOP 0x53544f50 /* "STOP" */
+#define PT_CH_IOR 0x100 /* channel-only: bulk read from tracee mem */
+#define PT_CH_IOW 0x101 /* channel-only: bulk write to tracee mem */
+#define PT_TRACEES 16 /* Tracee[]/PtFd[] fan-out */
+
+/* -- kqueue and /proc scanning -- */
+#define KQ_MAX 8
+#define KQEV_MAX 32
+#define KP2_SZ 680	   /* struct kinfo_proc2 size (KERN_PROC2) */
+#define NB_STATVFS_SZ 3268 /* struct statvfs90 size */
+
+/* -- SysV IPC -- */
+#define SHMATT_MAX 16
+
+/* -- BSD terminal ioctl codes (4.x compat tty path) -- */
+#define B_TIOCGETP 0x7408
+#define B_TIOCSETP 0x7409
+#define B_TIOCSETN 0x740a
+#define B_TIOCFLUSH 0x7410
+#define B_TIOCGWINSZ 0x7468 /* _IOR('t',104): 4.3+ curses window-size query */
+#define B_TIOCSPGRP 0x7476  /* _IOW('t',118): set tty foreground process group */
+#define B_TIOCGPGRP 0x7477  /* _IOR('t',119): get tty foreground process group */
 
 /* ---- shared types (cross-module; the ISA/FP types live in apsim_core.c) - */
 struct glwp {
