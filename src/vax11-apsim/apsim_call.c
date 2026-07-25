@@ -62,6 +62,14 @@ do_ret(void)
 	mask = (frameword >> 16) & 0x0fff;
 	spa = (frameword >> 30) & 3;
 	s = (frameword >> 29) & 1;
+
+	/* RET restores the condition codes from the saved PSW in the frame's low
+	 * 16 bits (C,V,Z,N = bits 0..3).  do_call writes those bits as 0, so a
+	 * normal return clears NZVC rather than leaking the callee's codes. */
+	CC_C = (frameword >> 0) & 1;
+	CC_V = (frameword >> 1) & 1;
+	CC_Z = (frameword >> 2) & 1;
+	CC_N = (frameword >> 3) & 1;
 	R[AP] = r32(sp);
 	sp += 4;
 	R[FP] = r32(sp);

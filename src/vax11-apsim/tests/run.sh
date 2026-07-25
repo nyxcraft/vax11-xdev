@@ -176,6 +176,31 @@ else
 	echo "FAIL"; fail=1
 fi
 
+# ISA condition-code + operand-signature conformance: 17 checks against the VAX
+# Architecture Reference Manual (CVT clears C, ROTL/MOV preserve C, CMPC N/C
+# signedness, LOCC/SOB/ACB/DIVB flags, RET restoring the frame PSW, and the
+# cvtbf F-floating / divd3 write-quotient operand signatures).  Each check is
+# written to fail on the pre-fix behaviour.
+"$AS" -o "$here/cctest.out" "$here/cctest.s"
+printf '%-8s ' cctest
+if out=$(timeout 15 "$APSIM" "$here/cctest.out" 2>&1) && [ "$out" = "ok" ]; then
+	echo "ok    NZVC + operand-signature conformance (17 checks vs the VAX ARM)"
+else
+	echo "FAIL (test id $out)"; fail=1
+fi
+
+# Mandatory architectural trap: integer divide-by-zero with no handler must kill
+# the guest with SIGFPE (guest signal 8 -> apsim exit 128+8=136), not silently
+# set V and continue.
+"$AS" -o "$here/divzero.out" "$here/divzero.s"
+printf '%-8s ' divzero
+rc=0; timeout 15 "$APSIM" "$here/divzero.out" >/dev/null 2>&1 || rc=$?
+if [ "$rc" = 136 ]; then
+	echo "ok    divide-by-zero raises SIGFPE (no handler -> terminate, not continue)"
+else
+	echo "FAIL  (rc=$rc; 0 means the trap was swallowed and the guest ran on)"; fail=1
+fi
+
 # ---- CPU instruction coverage: one self-checking probe per instruction group.
 # Each prints "ok"; on failure it exits with the failing test's id (r11), shown
 # here.  See tests/README.md for the convention and tests/opcov.sh for a report

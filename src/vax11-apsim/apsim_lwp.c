@@ -647,3 +647,28 @@ raise_fault(int s)
 
 	return 0;
 }
+
+/* A MANDATORY architectural trap (e.g. integer divide-by-zero -> SIGFPE): unlike
+ * raise_fault, a missing handler is NOT "keep running" -- the guest gets the
+ * signal's DEFAULT action (SIGFPE terminates the process, the way real VAX Unix
+ * kills a program that divides by zero with no handler).  Returns 1 if the
+ * caller must abort the current instruction (a handler runs, a trace stop is
+ * pending, or the default action is queued); 0 only when the signal is ignored
+ * or blocked, in which case the caller may continue (result unpredictable).
+ */
+
+int
+raise_trap(int s)
+{
+	if (raise_fault(s))
+		return 1; /* handler installed (or traced): deliver as usual */
+
+	/* No handler.  If ignored or blocked, discard and let the caller proceed;
+	 * otherwise queue the signal so the main loop performs its default action. */
+	if (s <= 0 || s >= 32 || Gsig[s] == 1 || (Gsigmask & sigbit(s)))
+		return 0;
+
+	Pending[s] = 1;
+	SigRaised = 1;
+	return 1;
+}

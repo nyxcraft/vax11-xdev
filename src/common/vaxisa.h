@@ -89,6 +89,28 @@ static void initoptab(void)
 	 * operand shape whose byte width the disassembler derives from this type.
 	 */
 	Optab[0xae].argt[1] = (Optab[0xae].argt[1] & ACCESSMASK) | TYPW;
+
+	/*
+	 * Two more as/instrs transcription errors, corrected here for the same
+	 * reason and by the same (as/das-output-neutral) argument as mnegw:
+	 *
+	 *  cvtbf (0x4c): its F_floating destination is declared ACCW+TYPB (byte)
+	 *  instead of ACCW+TYPF -- so a simulator strides an indexed/autoincrement
+	 *  destination by 1 instead of 4 ("cvtbf $2,(r1)+" must bump r1 by 4, the
+	 *  size it writes).  Compare cvtbd (0x6c) which is correctly ACCW+TYPD.
+	 *
+	 *  divd3 (0x67): its quotient is declared ACCR (read) instead of ACCW
+	 *  (write) -- every other divN3 (divb3/divf3/divl3/divw3) writes it.  A
+	 *  read class makes the decoder dereference the write-only destination
+	 *  (and wrongly accept a literal there); ACCW computes an address without
+	 *  the spurious read.
+	 *
+	 * Both are output-neutral for das (a write operand is never an immediate,
+	 * the only shape whose byte width the disassembler takes from this field),
+	 * so as/instrs stays byte-faithful to the tape.
+	 */
+	Optab[0x4c].argt[1] = (Optab[0x4c].argt[1] & ACCESSMASK) | TYPF;
+	Optab[0x67].argt[2] = (Optab[0x67].argt[2] & TYPMASK) | ACCW;
 }
 
 #endif /* VAXISA_H */

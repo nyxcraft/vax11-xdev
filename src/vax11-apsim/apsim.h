@@ -331,6 +331,7 @@ int pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long int *prv);
 int pt_wait(int wpid, int *hst, int opts, int *rpid);
 int put_guest_statvfs(uint32_t g, const char *hpath, int fd);
 int raise_fault(int s);
+int raise_trap(int s);
 int semcmd_g2h(int c);
 int shm_att_of(uint32_t va);
 int sig_deliverable_here(void);

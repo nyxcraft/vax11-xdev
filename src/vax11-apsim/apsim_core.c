@@ -1096,6 +1096,7 @@ exec(void)
 			store_opnd(&ops[1], TYPL, v);
 			setNZ(v);
 			CC_V = 0;
+			CC_C = 0; /* CVT clears C */
 			break;
 		}
 
@@ -1105,6 +1106,7 @@ exec(void)
 			store_opnd(&ops[1], TYPW, v);
 			setNZ((int16_t)v);
 			CC_V = 0;
+			CC_C = 0; /* CVT clears C */
 			break;
 		}
 
@@ -1114,6 +1116,7 @@ exec(void)
 			store_opnd(&ops[1], TYPL, v);
 			setNZ(v);
 			CC_V = 0;
+			CC_C = 0; /* CVT clears C */
 			break;
 		}
 
@@ -1123,6 +1126,7 @@ exec(void)
 			store_opnd(&ops[1], TYPB, s & 0xff);
 			setNZ((int8_t)s);
 			CC_V = ((int8_t)s != s);
+			CC_C = 0; /* CVT clears C */
 			break;
 		}
 
@@ -1132,6 +1136,7 @@ exec(void)
 			store_opnd(&ops[1], TYPW, s & 0xffff);
 			setNZ((int16_t)s);
 			CC_V = ((int16_t)s != s);
+			CC_C = 0; /* CVT clears C */
 			break;
 		}
 
@@ -1141,6 +1146,7 @@ exec(void)
 			store_opnd(&ops[1], TYPB, s & 0xff);
 			setNZ((int8_t)s);
 			CC_V = ((int8_t)s != s);
+			CC_C = 0; /* CVT clears C */
 			break;
 		}
 
@@ -1447,19 +1453,23 @@ exec(void)
 		case 0xa6:
 		case 0xc6: { /* divb2/divw2/divl2 */
 			int32_t a = sext(ops[1].val, type), b = sext(ops[0].val, type), r;
+			int32_t tmin = type == TYPB ? -128 : type == TYPW ? -32768
+									  : (int32_t)0x80000000;
 
 			if (b == 0) {
-				if (raise_fault(8))
+				if (raise_trap(8)) /* SIGFPE: handler, else default action (terminate) */
 					break;
 
 				CC_V = 1;
 				break;
-			}					   /* divide by zero */
+			} /* divide by zero, and it is ignored/blocked: quotient unpredictable */
 
-			if (b == -1 && a == (int32_t)0x80000000) { /* INT_MIN/-1: quotient
-								    * unrepresentable -- would trap (SIGFPE) on the host, so guard
-								    * it and set overflow the way the VAX does
-								    */
+			if (b == -1 && a == tmin) { /* type_min / -1: quotient unrepresentable
+						     * in the destination -- would trap (SIGFPE) on the
+						     * host, so guard it and set overflow like the VAX.
+						     * Recognized per data type (byte/word/long), not
+						     * just 32-bit INT_MIN, so divb/divw also set V.
+						     */
 				store_opnd(&ops[1], type, (uint32_t)a);
 				setNZ(a);
 				CC_V = 1;
@@ -1478,16 +1488,18 @@ exec(void)
 		case 0xa7:
 		case 0xc7: { /* divb3/divw3/divl3 */
 			int32_t a = sext(ops[1].val, type), b = sext(ops[0].val, type), r;
+			int32_t tmin = type == TYPB ? -128 : type == TYPW ? -32768
+									  : (int32_t)0x80000000;
 
 			if (b == 0) {
-				if (raise_fault(8))
+				if (raise_trap(8)) /* SIGFPE: handler, else default action (terminate) */
 					break;
 
 				CC_V = 1;
 				break;
-			} /* divide by zero */
+			} /* divide by zero, and it is ignored/blocked: quotient unpredictable */
 
-			if (b == -1 && a == (int32_t)0x80000000) {
+			if (b == -1 && a == tmin) { /* type_min / -1 overflow (per data type) */
 				store_opnd(&ops[2], type, (uint32_t)a);
 				setNZ(a);
 				CC_V = 1;
@@ -1661,8 +1673,8 @@ exec(void)
 			int32_t dvr = (int32_t)ops[0].val;
 
 			if (dvr == 0) {
-				if (raise_fault(8))
-					break; /* div0 -> SIGFPE */
+				if (raise_trap(8))
+					break; /* div0 -> SIGFPE (default action terminates) */
 
 				CC_V = 1;
 				store_opnd(&ops[2], TYPL, 0);
@@ -1755,8 +1767,7 @@ exec(void)
 
 			store_opnd(&ops[2], TYPL, r);
 			setNZ((int32_t)r);
-			CC_V = 0;
-			CC_C = 0;
+			CC_V = 0; /* ROTL: V<-0, C preserved (not cleared) */
 			break;
 		}
 
@@ -1825,44 +1836,58 @@ exec(void)
 		/* ---- add-compare-branch (integer)  limit,add,index.m,disp.bw ---- */
 		case 0x9d:
 		case 0x3d:
-		case 0xf1: { /* acbb/acbw/acbl */
+		case 0xf1: { /* acbb/acbw/acbl  limit, add, index.m, disp.bw */
 			int t = op == 0x9d ? TYPB : op == 0x3d ? TYPW
 							       : TYPL;
 			int32_t limit = sext(ops[0].val, t), add = sext(ops[1].val, t);
-			int32_t idx = sext(ops[2].val, t) + add;
-			store_opnd(&ops[2], t, (uint32_t)idx);
-			setNZ(sext((uint32_t)idx, t));
-			CC_V = 0;
+			int64_t sum = (int64_t)sext(ops[2].val, t) + add;
+			int32_t idx = sext((uint32_t)sum, t);
+
+			store_opnd(&ops[2], t, (uint32_t)sum);
+			setNZ(idx);
+			CC_V = (idx != sum); /* integer overflow of the add; C preserved */
 			BRANCH(add >= 0 ? idx <= limit : idx >= limit, ops[3].addr);
 			break;
 		}
 
 		/* ---- loop / add-compare-branch ---- */
-		case 0xf4: { /* sobgeq  index.ml, disp.bb */
-			int32_t x = (int32_t)ops[0].val - 1;
+		case 0xf4: { /* sobgeq  index.ml, disp.bb -- N/Z/V set, C preserved */
+			int64_t d = (int64_t)(int32_t)ops[0].val - 1;
+			int32_t x = (int32_t)d;
 
 			store_opnd(&ops[0], TYPL, (uint32_t)x);
+			setNZ(x);
+			CC_V = ((int64_t)x != d); /* overflow: index was INT_MIN */
 			BRANCH(x >= 0, ops[1].addr);
 			break;
 		}
 		case 0xf5: { /* sobgtr */
-			int32_t x = (int32_t)ops[0].val - 1;
+			int64_t d = (int64_t)(int32_t)ops[0].val - 1;
+			int32_t x = (int32_t)d;
 
 			store_opnd(&ops[0], TYPL, (uint32_t)x);
+			setNZ(x);
+			CC_V = ((int64_t)x != d);
 			BRANCH(x > 0, ops[1].addr);
 			break;
 		}
-		case 0xf2: { /* aoblss  limit.rl, index.ml, disp.bb */
-			int32_t x = (int32_t)ops[1].val + 1;
+		case 0xf2: { /* aoblss  limit.rl, index.ml, disp.bb -- N/Z/V set, C preserved */
+			int64_t d = (int64_t)(int32_t)ops[1].val + 1;
+			int32_t x = (int32_t)d;
 
 			store_opnd(&ops[1], TYPL, (uint32_t)x);
+			setNZ(x);
+			CC_V = ((int64_t)x != d); /* overflow: index was INT_MAX */
 			BRANCH(x < (int32_t)ops[0].val, ops[2].addr);
 			break;
 		}
 		case 0xf3: { /* aobleq */
-			int32_t x = (int32_t)ops[1].val + 1;
+			int64_t d = (int64_t)(int32_t)ops[1].val + 1;
+			int32_t x = (int32_t)d;
 
 			store_opnd(&ops[1], TYPL, (uint32_t)x);
+			setNZ(x);
+			CC_V = ((int64_t)x != d);
 			BRANCH(x <= (int32_t)ops[0].val, ops[2].addr);
 			break;
 		}
@@ -2075,7 +2100,7 @@ exec(void)
 			R[3] = dst + dlen;
 			R[4] = 0;
 			R[5] = 0;
-			CC_N = 0;
+			CC_N = (slen < dlen); /* N<-srclen LSS dstlen, C<-srclen LSSU dstlen (lengths >=0) */
 			CC_Z = (slen == dlen);
 			CC_V = 0;
 			CC_C = (slen < dlen);
@@ -2084,21 +2109,21 @@ exec(void)
 
 		case 0x29: { /* cmpc3  len.rw, src1.ab, src2.ab */
 			uint32_t len = ops[0].val & 0xffff, s1 = ops[1].addr, s2 = ops[2].addr, k;
-			int d = 0;
+			int c1 = 0, c2 = 0;
 
 			for (k = 0; k < len; k++) {
-				int c1 = rb(s1 + k), c2 = rb(s2 + k);
+				c1 = rb(s1 + k);
+				c2 = rb(s2 + k);
 
-				if (c1 != c2) {
-					d = c1 - c2;
+				if (c1 != c2)
 					break;
-				}
 			}
 
-			CC_N = d < 0;
-			CC_Z = d == 0;
+			/* CC set by a CMPB of the last (differing) pair: N signed, C unsigned */
+			CC_N = (int8_t)c1 < (int8_t)c2;
+			CC_Z = (c1 == c2);
 			CC_V = 0;
-			CC_C = 0;
+			CC_C = (unsigned)c1 < (unsigned)c2;
 			R[0] = len - k;
 			R[1] = s1 + k;
 			R[2] = len - k;
@@ -2110,12 +2135,22 @@ exec(void)
 			/* translate each source byte through the 256-entry table, move to
 			 * dst; if dst longer, pad with fill; if shorter, truncate. Like
 			 * movc5 but table-translated; same completion-register spec.
+			 * The VAX guarantees the result is as if the whole source were read
+			 * before any store, so an overlapping dst>src must copy backward
+			 * (mirroring movc3/movc5); a naive forward loop would translate
+			 * bytes it had already overwritten.
 			 */
 			uint32_t slen = ops[0].val & 0xffff, src = ops[1].addr, fill = ops[2].val & 0xff,
 				 tbl = ops[3].addr, dlen = ops[4].val & 0xffff, dst = ops[5].addr, k;
 
-			for (k = 0; k < dlen; k++)
-				wb(dst + k, k < slen ? rb(tbl + rb(src + k)) : fill);
+			if (dst > src && dst < src + slen)
+
+				for (k = dlen; k-- > 0;)
+					wb(dst + k, k < slen ? rb(tbl + rb(src + k)) : fill);
+			else
+
+				for (k = 0; k < dlen; k++)
+					wb(dst + k, k < slen ? rb(tbl + rb(src + k)) : fill);
 
 			R[0] = slen > dlen ? slen - dlen : 0;
 			R[1] = src + (slen < dlen ? slen : dlen);
@@ -2123,7 +2158,7 @@ exec(void)
 			R[3] = tbl;
 			R[4] = 0;
 			R[5] = dst + dlen;
-			CC_N = 0;
+			CC_N = (slen < dlen); /* N<-srclen LSS dstlen, C<-srclen LSSU dstlen */
 			CC_Z = (slen == dlen);
 			CC_V = 0;
 			CC_C = (slen < dlen);
@@ -2173,7 +2208,10 @@ exec(void)
 				if (rb(a + k) == ch)
 					break;
 
+			CC_N = 0; /* LOCC: N<-0, Z<-R0==0, V<-0, C<-0 */
 			CC_Z = (k == len);
+			CC_V = 0;
+			CC_C = 0;
 			R[0] = len - k;
 			R[1] = a + k;
 			break;
@@ -2187,7 +2225,10 @@ exec(void)
 				if (rb(a + k) != ch)
 					break;
 
+			CC_N = 0; /* SKPC: N<-0, Z<-R0==0, V<-0, C<-0 */
 			CC_Z = (k == len);
+			CC_V = 0;
+			CC_C = 0;
 			R[0] = len - k;
 			R[1] = a + k;
 			break;
@@ -2219,21 +2260,21 @@ exec(void)
 		case 0x2d: { /* cmpc5  len1.rw,src1.ab,fill.rb,len2.rw,src2.ab */
 			uint32_t l1 = ops[0].val & 0xffff, s1 = ops[1].addr, fill = ops[2].val & 0xff,
 				 l2 = ops[3].val & 0xffff, s2 = ops[4].addr, k, mx = l1 > l2 ? l1 : l2;
-			int d = 0;
+			int c1 = 0, c2 = 0;
 
 			for (k = 0; k < mx; k++) {
-				int c1 = k < l1 ? rb(s1 + k) : fill, c2 = k < l2 ? rb(s2 + k) : fill;
+				c1 = k < l1 ? rb(s1 + k) : fill;
+				c2 = k < l2 ? rb(s2 + k) : fill;
 
-				if (c1 != c2) {
-					d = c1 - c2;
+				if (c1 != c2)
 					break;
-				}
 			}
 
-			CC_N = d < 0;
-			CC_Z = d == 0;
+			/* CC set by a CMPB of the last (differing) pair: N signed, C unsigned */
+			CC_N = (int8_t)c1 < (int8_t)c2;
+			CC_Z = (c1 == c2);
 			CC_V = 0;
-			CC_C = 0;
+			CC_C = (unsigned)c1 < (unsigned)c2;
 			R[0] = k < l1 ? l1 - k : 0;
 			R[1] = s1 + (k < l1 ? k : l1);
 			R[2] = k < l2 ? l2 - k : 0;
@@ -2485,12 +2526,12 @@ exec(void)
 			int64_t d = packed_to_i64(ops[1].addr, ops[0].val & 0xffff);
 
 			if (d == 0) {
-				if (raise_fault(8))
+				if (raise_trap(8))
 					break;
 
 				CC_V = 1;
 				break;
-			} /* div0 -> SIGFPE / V */
+			} /* div0 -> SIGFPE (default action terminates) */
 
 			cvtlp(packed_to_i64(ops[3].addr, ops[2].val & 0xffff) / d, ops[4].val & 0xffff, ops[5].addr);
 			break;
@@ -2857,8 +2898,12 @@ fp_dispatch_gh(int op, struct opnd *ops)
 		case 0x147:
 			return vfp_store_g(&ops[2], vfp_div(vfp_op_g(&ops[1]), vfp_op_g(&ops[0]), VAXFP_FBITS_G));
 		
-		case 0x150:
-			return vfp_store_g(&ops[1], vfp_op_g(&ops[0])); /* movg  */
+		case 0x150: { /* movg -- MOV preserves C */
+			int savec = CC_C, rc = vfp_store_g(&ops[1], vfp_op_g(&ops[0]));
+
+			CC_C = savec;
+			return rc;
+		}
 		
 		case 0x152:
 			return vfp_store_g(&ops[1], vfp_neg(vfp_op_g(&ops[0]))); /* mnegg */
@@ -3003,8 +3048,12 @@ fp_dispatch_gh(int op, struct opnd *ops)
 		case 0x167:
 			return hfp_store(&ops[2], hfp_div(hfp_op(&ops[1]), hfp_op(&ops[0]))); /* divh3 */
 
-		case 0x170:
-			return hfp_store(&ops[1], hfp_op(&ops[0])); /* movh  */
+		case 0x170: { /* movh -- MOV preserves C */
+			int savec = CC_C, rc = hfp_store(&ops[1], hfp_op(&ops[0]));
+
+			CC_C = savec;
+			return rc;
+		}
 
 		case 0x172:
 			return hfp_store(&ops[1], hfp_neg(hfp_op(&ops[0]))); /* mnegh */
@@ -3709,8 +3758,12 @@ fp_dispatch(int op, struct opnd *ops, int type)
 			return vfp_store(&ops[1], vfp_round_to(vfp_unpack_d(ops[0].val, ops[0].val2), VAXFP_FBITS_F), 0);
 
 		case 0x50:
-		case 0x70: /* movf/movd */
-			return vfp_store(&ops[1], vfp_op(&ops[0], isd), isd);
+		case 0x70: { /* movf/movd -- MOV preserves C (vfp_store's setcc clears it) */
+			int savec = CC_C, rc = vfp_store(&ops[1], vfp_op(&ops[0], isd), isd);
+
+			CC_C = savec;
+			return rc;
+		}
 
 		case 0x52:
 		case 0x72: /* mnegf/mnegd */
