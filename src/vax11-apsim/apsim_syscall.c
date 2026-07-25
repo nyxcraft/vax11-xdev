@@ -751,10 +751,29 @@ do_syscall(uint32_t code, uint32_t argbase)
 			* open.  open_flags_g2h translates the whole word for the
 			* running personality (shared with openat, case 468).
 			*/
-			char *p = hostpath(sysarg(argbase, 0));
+			/* open BLOCKS: on a FIFO with no peer yet, and on a tty or
+			 * other device that waits for carrier.  So it releases the
+			 * GIL like every other blocking call -- open_apply_lock
+			 * just below has always done so for its flock, which is
+			 * the same argument one step later.  Without it, one LWP
+			 * opening a FIFO freezes every sibling, and if the peer it
+			 * is waiting for is one of those siblings the guest
+			 * deadlocks where real hardware would not.
+			 *
+			 * The path is copied to the stack first.  hostpath returns
+			 * one of four rotating static buffers, and the moment the
+			 * GIL is dropped a sibling can call hostpath enough times
+			 * to reuse ours -- while the host kernel is still reading
+			 * it.  A stack copy is per-thread by construction.
+			 */
+			char pbuf[2048];
 			int lockmode, hf = open_flags_g2h(sysarg(argbase, 1), &lockmode);
+			char *p = pbuf;
 
+			snprintf(pbuf, sizeof pbuf, "%s", hostpath(sysarg(argbase, 0)));
+			gil_block_enter();
 			rv = open(p, hf, sysarg(argbase, 2) & 07777);
+			gil_block_leave();
 
 			if (rv >= 0 && open_apply_lock((int)rv, lockmode, hf) < 0)
 				rv = -1; /* O_SHLOCK/O_EXLOCK denied: fd already closed */
@@ -5050,6 +5069,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			     * same open_flags_g2h() the open handler (case 5) uses */
 			int fd = (int32_t)sysarg(argbase, 0);
 			int lockmode, hf;
+			char pbuf[2048];
 			char *p;
 
 			if (!Knetbsd) {
@@ -5058,8 +5078,11 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			hf = open_flags_g2h(sysarg(argbase, 2), &lockmode);
-			p = hostpath(sysarg(argbase, 1));
+			snprintf(pbuf, sizeof pbuf, "%s", hostpath(sysarg(argbase, 1)));
+			p = pbuf;
+			gil_block_enter(); /* blocks on a FIFO; see case 5 */
 			rv = openat(fd == -100 ? AT_FDCWD : fd, p, hf, sysarg(argbase, 3) & 07777);
+			gil_block_leave();
 
 			if (rv >= 0 && open_apply_lock((int)rv, lockmode, hf) < 0)
 				rv = -1; /* O_SHLOCK/O_EXLOCK denied: fd already closed */

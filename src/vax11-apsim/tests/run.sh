@@ -495,6 +495,22 @@ else
 	echo "FAIL (rc=$rc)"; echo "$out" | sed 's/^/    /'; fail=1
 fi
 
+# open(2) must release the GIL: it BLOCKS on a FIFO with no peer, on a tty
+# waiting for carrier, on any device that waits.  Every other blocking syscall
+# dropped the lock; open and openat did not, and open_apply_lock three lines
+# later had always dropped it for its flock.  The consequence is a deadlock the
+# hardware does not have -- one LWP parks inside open holding the lock, and the
+# sibling that would open the other end can never run.  Without the fix this
+# does not fail, it hangs, so the timeout is the assertion.
+"$AS" -o "$here/fifolwp.out" "$here/fifolwp.s"
+printf '%-8s ' fifolwp
+rc=0; out=$(cd "$here" && APSIM_KERNEL=netbsd timeout 25 "$APSIM" "$here/fifolwp.out" 2>/dev/null) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    open() releases the GIL; two LWPs open opposite ends of a FIFO"
+else
+	echo "FAIL (rc=$rc; 124 = timed out, i.e. deadlocked)"; fail=1
+fi
+
 # ---- CPU instruction coverage: one self-checking probe per instruction group.
 # Each prints "ok"; on failure it exits with the failing test's id (r11), shown
 # here.  See tests/README.md for the convention and tests/opcov.sh for a report
