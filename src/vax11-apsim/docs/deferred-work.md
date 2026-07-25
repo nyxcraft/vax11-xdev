@@ -4,7 +4,7 @@ A living inventory of what is **not** done in apsim: work deliberately deferred,
 behaviour that is approximate, boundaries that are permanent by design, and
 ideas parked as out-of-scope-but-interesting.
 
-Current as of commit `6331028` (2026-07-25). There are no `TODO`/`FIXME` markers
+Current as of commit `d008534` (2026-07-25). There are no `TODO`/`FIXME` markers
 in the sources — the code documents decisions at the point they are made, and
 this file is the single place open work is tracked. Keep it that way: when an
 item is closed, delete it here and say so in the commit message.
@@ -15,6 +15,13 @@ a deliberate boundary, not a bug · `WON'T FIX` considered and declined.
 **Working rule.** Every behavioural fix lands with a regression probe that fails
 against the pre-fix binary (see [tests/README.md](../tests/README.md)). An item
 below is not "done" until that exists.
+
+Two habits worth keeping, both of which caught real problems: build the pre-fix
+binary from HEAD and run the *new* probe against it, rather than trusting that
+it would have failed; and when a probe passes on the first try, prove its checks
+are live by inverting each conditional branch in turn and confirming the probe
+exits with exactly that check's id. A probe whose failure path is broken passes
+for the wrong reason — `run.sh`'s `undefsym` check exists because one did.
 
 **How impact is judged.** The goal is that everything *practical* works, so the
 yardstick is the architecture and the ABI — not whether the current test corpus
@@ -32,7 +39,7 @@ does not file them again.
 | Boundary | Why |
 |---|---|
 | **Not a sandbox.** Guest syscalls become real host syscalls with the invoking user's privileges; `APSIM_ROOT` is path convenience, not confinement. | Stated in [README.md](../README.md) and [11-threat-model.md](design/11-threat-model.md). Run untrusted guests inside a real OS sandbox. |
-| **User mode only** — no MMU, no privileged processor state, no device model, no guest kernel. | apsim stands in for the kernel at the `chmk` boundary. Privileged opcodes (`rei`, `ldpctx`, `svpctx`, `mtpr`, `mfpr`, `prober`, `probew`, `chme`/`chms`/`chmu`) correctly fault rather than execute. |
+| **User mode only** — no MMU, no privileged processor state, no device model, no guest kernel. | apsim stands in for the kernel at the `chmk` boundary. Privileged opcodes (`ldpctx`, `svpctx`, `mtpr`, `mfpr`, `prober`, `probew`, `chme`/`chms`/`chmu`, `xfc`) correctly fault rather than execute, which [tests/privop.s](../tests/privop.s) pins — that fault is the branch a guest reaches when it executes stray data. `rei` is the exception: its user-visible half (restore PC and PSW from the stack) is implemented. |
 | **Little-endian LP64 Linux/glibc host**, GCC or Clang, with `-fwrapv` and `-fno-strict-aliasing` required. | Enforced at compile time by `_Static_assert`s in [apsim.h](../apsim.h); documented in the README's *Platform contract*. |
 | **Guest process table _is_ the host process table** — `fork`/`execve`/`wait` are real host operations. | Deliberate: it is what makes job control, ptrace and `ps` work against real host state. |
 ---
@@ -190,12 +197,15 @@ LWP/GIL and signal paths are exactly where it would pay.
 
 ### 5.4 Coverage is presence, not semantics — `PARTIAL`
 
-`opcov.sh` records "opcode executed at least once". It still does not measure
-initial condition-code combinations, operand boundaries and overlap, branch
-directions, or syscall personality x error class.
+`opcov.sh` records "opcode executed at least once", and on that measure the ISA
+is **saturated**: 385 of 388, the three remainders being `escd`/`esce`/`escf`,
+which are two-byte-opcode PREFIX bytes rather than instructions. Presence
+coverage has nothing left to say. What it still does not measure is initial
+condition-code combinations, operand boundaries and overlap, branch directions,
+or syscall personality x error class.
 
-Two of the dimensions it was blind to are now covered directly, because both are
-where defects were actually found:
+Three of the dimensions it was blind to are now covered directly, because each
+is where defects were actually found:
 
 - **Condition codes** — `tests/cctest.s` and `tests/intwb.s` assert N/Z/V/C
   against the architecture for the instructions whose codes were wrong.
@@ -206,13 +216,22 @@ where defects were actually found:
   base register points at unmapped memory and only base+index*size is real, so
   a spurious base read is a SIGSEGV. Verified to fail when the index-mode bug is
   reinstated.
+- **Exceptional paths** — the probes added while closing §2 assert the *kind* of
+  exception and the state left behind, not merely that something happened:
+  `pswtrap.s` (trap vs fault, and the result stored or not stored),
+  `resmode.s` and `memfault.s` (restartability — the destination sentinel and
+  the autoincrement register after a fault), `privop.s` (a fault reached with
+  data after the opcode, not a well-formed operand).
 
 What remains is the combinatorial part — every opcode against every addressing
 mode against every initial condition-code state — which wants generated tests or
-a differential oracle (§5.5) rather than hand-written probes.
+a differential oracle (§5.5) rather than hand-written probes. Note that the
+saturated presence number makes this *more* important, not less: it is now the
+only coverage axis with anything left on it, so "99%" must not be read as the
+ISA being 99% verified.
 
 **Effort** large · **Risk** low · **Impact** medium — the specific dimensions
-where bugs were found are now pinned; the rest is breadth.
+where bugs were found are pinned; the rest is breadth.
 
 ### 5.5 Coupled oracle — `PARTIAL`, structural
 
@@ -220,8 +239,14 @@ Probes are assembled with **this project's own assembler**, which shares its ISA
 table with apsim, so a shared error (wrong opcode, operand width, access class)
 is invisible to an assemble-then-run test. Mitigations in place: hand-encoded
 `.byte` probes ([resmode.s](../tests/resmode.s), the G/H patterns in
-`fltlit.s`), and expected values derived from the architecture manual rather
-than from apsim's output. The real fix is a **differential oracle** — trace
+`fltlit.s`, the reserved and privileged opcodes in [privop.s](../tests/privop.s)),
+and expected values derived from the architecture manual, from an algebraic
+identity, or from an independently built reference — never from apsim's output.
+The vector probes go one step further where the encoding is an apsim convention
+rather than architecture: [vecfp.s](../tests/vecfp.s) checks each vector-scalar
+operation against the vector-vector form over a broadcast vector, which is the
+architectural *definition* of a vector-scalar operation and so is a derivation
+rather than a restatement of the implementation. The real fix is a **differential oracle** — trace
 against an independent VAX implementation (SIMH) and diff register/CC/memory
 state per instruction. That is the single highest-value testing item left.
 
@@ -264,10 +289,15 @@ Not planned; recorded because they keep coming up.
   kernel). A different project — SIMH already does it.
 - **JIT / threaded dispatch** for interpreter speed. The `-O2` switch dispatch
   is fast enough that nothing in the suites is interpreter-bound.
-- **Vector unit completion.** Implemented but almost entirely unexercised
-  (§2.5). Kept here only because VAX vector hardware was rare and the Unix
-  userlands apsim targets predate it — not because the corpus happens to skip
-  it. If a vector-using binary turns up, this moves to §2.
+- **The vector exception register and its asynchronous delivery.** The vector
+  unit itself is implemented and now fully exercised ([vec.s](../tests/vec.s),
+  [vecbic.s](../tests/vecbic.s), [vecfp.s](../tests/vecfp.s)); what is missing
+  is the state through which the hardware *reports* an arithmetic exception, so
+  a program cannot ask which elements faulted (§2.1). Modelling it means
+  inventing a register format, since the real one is in a manual figure. Kept
+  here because VAX vector hardware was rare and the Unix userlands apsim targets
+  predate it — not because the corpus happens to skip it. If a vector-using
+  binary turns up, this moves to §2.
 
 ---
 
@@ -277,6 +307,10 @@ So the same ground is not re-covered. See the commit for each.
 
 | Area | Closed by |
 |---|---|
+| ISA section closed: memory-fault restartability, `VVCVT`, `XFC` operand | `d008534` |
+| Vector F/G/D arithmetic, quadword load/store/gather/scatter — coverage 385/388 | `faa830d` |
+| PSW trap enables `IV`/`FU`/`DV`/`T`; fault restartability; field-base access class; corrupt queue links; arithmetic `si_code`s | `7b045d9` |
+| errno translation complete (131/131); every sysctl node a shipped binary asks for | `52a9b81` |
 | socket/socketpair creation-flag translation; unmappable families refused | `2974de9` |
 | EFAULT for bad syscall-argument pointers | `0746d52` |
 | Guest memory faults (wild pointer -> SIGSEGV); index-mode spurious base load | `638343d` |
