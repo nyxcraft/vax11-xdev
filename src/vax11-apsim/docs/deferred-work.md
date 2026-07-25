@@ -273,14 +273,31 @@ fuzzing, corpus minimisation).
 Not yet run; the reviewer's container rejected the process memory layout. The
 LWP/GIL and signal paths are exactly where it would pay.
 
-### 5.4 Coverage is presence, not semantics — `OPEN`
+### 5.4 Coverage is presence, not semantics — `PARTIAL`
 
-`opcov.sh` records "opcode executed ≥ once". It does not measure addressing
-modes, initial condition-code combinations, operand boundaries/overlap,
-exception vs. successful completion, branch directions, or syscall
-personality × error class. Useful additions: compiler branch/region coverage,
-and semantic counters keyed on `opcode × addressing mode × initial CC ×
-outcome`.
+`opcov.sh` records "opcode executed at least once". It still does not measure
+initial condition-code combinations, operand boundaries and overlap, branch
+directions, or syscall personality x error class.
+
+Two of the dimensions it was blind to are now covered directly, because both are
+where defects were actually found:
+
+- **Condition codes** — `tests/cctest.s` and `tests/intwb.s` assert N/Z/V/C
+  against the architecture for the instructions whose codes were wrong.
+- **Addressing modes** — `tests/addrmode.s` covers index scaling per data type,
+  autoincrement/autodecrement amounts and ordering, deferred autoincrement
+  advancing by the pointer size, index applied after a deferred base, and the
+  displacement forms. Its check 6 asserts the ABSENCE of a memory reference: the
+  base register points at unmapped memory and only base+index*size is real, so
+  a spurious base read is a SIGSEGV. Verified to fail when the index-mode bug is
+  reinstated.
+
+What remains is the combinatorial part — every opcode against every addressing
+mode against every initial condition-code state — which wants generated tests or
+a differential oracle (§5.5) rather than hand-written probes.
+
+**Effort** large · **Risk** low · **Impact** medium — the specific dimensions
+where bugs were found are now pinned; the rest is breadth.
 
 ### 5.5 Coupled oracle — `PARTIAL`, structural
 

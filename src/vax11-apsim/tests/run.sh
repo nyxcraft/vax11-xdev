@@ -298,6 +298,20 @@ else
 	echo "FAIL (rc=$rc)"; fail=1
 fi
 
+# Addressing modes: effective addresses, operand-size scaling and side effects,
+# plus the absence of references the instruction never makes.  The decoder is
+# where a defect was already proven to live (index mode loaded from its
+# UN-indexed base), and check 6 pins exactly that: the base points at unmapped
+# memory and only base+index*size is real, so a spurious base read is a SIGSEGV.
+"$AS" -o "$here/addrmode.out" "$here/addrmode.s"
+printf '%-8s ' addrmode
+rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/addrmode.out" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    addressing modes: index scaling, side effects, no spurious base read"
+else
+	echo "FAIL (rc=$rc)"; fail=1
+fi
+
 # Word- and byte-width integer ALU, callg, the octaword moves and the G/H
 # converts: all implemented but never executed by any probe (opcov listed them
 # uncovered), and a wrong V or C only shows when something branches on it, which
