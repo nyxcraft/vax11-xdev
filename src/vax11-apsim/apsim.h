@@ -397,6 +397,7 @@ void put_guest_stat_nb(uint32_t d, struct stat *st);
 void semid_h2g(uint32_t g, const struct semid_ds *s);
 void setNZ(int32_t v);
 void set_page(uint32_t va, unsigned char *p);
+void clear_pages(uint32_t va, uint32_t len);
 void shmid_h2g(uint32_t g, const struct shmid_ds *s);
 void sig_suspend(uint32_t newmask);
 void sockaddr_h2g(struct sockaddr *sa, uint32_t gaddr, uint32_t glenp);

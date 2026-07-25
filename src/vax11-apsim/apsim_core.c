@@ -130,6 +130,34 @@ mem_reset(void)
 
 }
 
+/* Discard the private guest pages in [va, va+len) so the range reads back as
+ * zero (unmapped) and a later store re-allocates a fresh page.  Foreign
+ * (shm-attached) pages are left in place -- their memory belongs to the host
+ * segment.  Used by mmap/munmap to keep anonymous mappings sparse: a fresh
+ * MAP_ANON needs no allocation at all (unmapped reads already return 0), a
+ * remap (MAP_FIXED, or an rtld bss overlay) discards whatever was there, and
+ * munmap actually releases the pages instead of leaking them.  va/len are
+ * assumed page-granular (mmap rounds them); a page count avoids address wrap.
+ */
+void
+clear_pages(uint32_t va, uint32_t len)
+{
+	uint32_t npg = (len + PGMASK) >> PGBITS;
+	uint32_t a = va & ~PGMASK;
+	uint32_t k;
+
+	for (k = 0; k < npg; k++, a += PGSZ) {
+		uint32_t i1 = a >> (PGBITS + L2BITS);
+		uint32_t i2 = (a >> PGBITS) & ((1u << L2BITS) - 1);
+		unsigned char **l2 = L1[i1];
+
+		if (l2 && l2[i2] && shm_att_of(a) < 0) {
+			free(l2[i2]);
+			l2[i2] = 0; /* now reads as zero; a store re-allocates */
+		}
+	}
+}
+
 unsigned char
 rb(uint32_t va)
 {

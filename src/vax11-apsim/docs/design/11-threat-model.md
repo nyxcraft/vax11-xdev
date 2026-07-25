@@ -93,12 +93,13 @@ sandbox the guest from the host. That distinction is the whole point:
   are cooperating apsim processes by construction). See [09](09-ptrace.md).
 
 What the caps **do not** provide is an *aggregate* memory bound. `gbuf` limits
-any single guest-driven allocation, but a guest can still drive apsim's total
-resident memory arbitrarily high through legitimate-looking requests — a large
-anonymous `mmap` is populated eagerly, so the guest page table grows to cover
-the whole mapping, and nothing caps the sum of live mappings, open FDs, or LWP
-stacks. That is a denial-of-service surface, not a memory-safety one: apsim (or
-the host) may be pushed to OOM, but it will not corrupt memory or execute guest
+any single guest-driven allocation, and guest memory is sparse — an anonymous
+`mmap` allocates nothing until the guest touches a page, and `munmap` releases
+the pages it touched — so a mapping is only as resident as it is used. But a
+guest that actually *writes* a large region still grows apsim's resident memory
+by that much, and nothing caps the sum of live pages, open FDs, or LWP stacks.
+That is a denial-of-service surface, not a memory-safety one: apsim (or the
+host) may be pushed to OOM, but it will not corrupt memory or execute guest
 data. Bounding aggregate resident memory belongs to the outer sandbox — run
 apsim under a cgroup memory limit or `setrlimit(RLIMIT_AS)` if a hostile guest's
 memory use must be contained.

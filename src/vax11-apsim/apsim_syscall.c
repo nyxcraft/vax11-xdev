@@ -2705,30 +2705,29 @@ do_syscall(uint32_t code, uint32_t argbase)
 				NB_mmap_next += len;
 			}
 
-			if (flags & 0x1000) { /* MAP_ANON: zero-fill.
-						* Fresh pages are calloc'd, but a re-mapped range
-						* (rtld's bss overlay on the tail of a file map)
-						* holds stale bytes that MUST vanish.
-						*/
-				static char zpg[4096];
-				uint32_t o, n;
+			clear_pages(rv, len); /* discard any stale private pages in the range:
+					       * a fresh mapping is a no-op (never touched), a
+					       * MAP_FIXED remap or an rtld bss overlay on a file
+					       * map's tail drops whatever was there.  The range
+					       * now reads as zero until the guest writes it. */
 
-				for (o = 0; o < len; o += n) {
-					n = len - o > 4096 ? 4096 : len - o;
-					guest_write(rv + o, zpg, n);
-				}
+			if (flags & 0x1000) {
+				/* MAP_ANON: nothing more -- the cleared range already reads as
+				 * zero and stores allocate on demand, so an anonymous mapping
+				 * costs no host memory until the guest actually touches it. */
 			}
-			else if (fd >= 0) { /* file-backed: copy it in, one bounded chunk
-						* at a time.  The temp buffer is capped at GIOMAX
-						* rather than malloc'd at the full mapping size, so a
-						* huge len can't demand a multi-gigabyte host alloc
-						* (which would also NULL-deref pread on failure).
+			else if (fd >= 0) { /* file-backed: copy the content in, one bounded
+						* chunk at a time.  The temp buffer is capped at
+						* GIOMAX rather than malloc'd at the full mapping
+						* size, so a huge len can't demand a multi-gigabyte
+						* host alloc (which would also NULL-deref pread on
+						* failure).  The tail past the file content stays
+						* cleared, i.e. reads as zero.
 						*/
 				off_t pos;
 				unsigned char *tmp;
 				long got;
-				static char zpg[4096];
-				uint32_t o, n, filled = 0;
+				uint32_t o, n;
 				size_t chunk = len > GIOMAX ? GIOMAX : (len ? len : 1);
 
 				pos = (off_t)sysarg(argbase, 6) | ((off_t)sysarg(argbase, 7) << 32);
@@ -2748,22 +2747,16 @@ do_syscall(uint32_t code, uint32_t argbase)
 						break;
 					}
 
-					if (got == 0) /* EOF: the rest is the zero-fill tail */
+					if (got == 0) /* EOF: the rest stays cleared (zero) */
 						break;
 
 					guest_write(rv + o, (char *)tmp, got);
-					filled = o + (uint32_t)got;
 				}
 
 				free(tmp);
 
 				if (e)
 					break;
-
-				for (o = filled; o < len; o += n) {
-					n = len - o > 4096 ? 4096 : len - o;
-					guest_write(rv + o, zpg, n);
-				}
 			}
 			else
 				e = EINVAL;
@@ -2771,14 +2764,18 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
-		case 73: /* munmap -- accept (sparse VA is not reclaimed) */
+		case 73: { /* munmap(addr, len) -- release the private pages in the range */
+			uint32_t addr = sysarg(argbase, 0), len = sysarg(argbase, 1);
+
 			if (!Knetbsd) {
 				e = EINVAL;
 				break;
 			}
 
+			clear_pages(addr, (len + PGMASK) & ~PGMASK);
 			rv = 0;
 			break;
+		}
 
 		case 74: /* mprotect -- accept (no per-page protection emulated) */
 			if (!Knetbsd) {
