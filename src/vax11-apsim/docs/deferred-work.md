@@ -211,17 +211,24 @@ readability/structure investment, not a correctness one.
 
 ## 4. Signals, threads and process model
 
-### 4.1 `sync_sigign` is process-wide — `OPEN` (concurrency review, bug 8)
+### 4.1 Process-wide state that should be per-LWP — `PARTIAL`
 
-[apsim_signal.c](../apsim_signal.c) mirrors the guest's SIG_IGN/blocked state
-for the tty stop signals (`SIGTSTP`/`SIGTTIN`/`SIGTTOU`) to the host with
-`sigaction`, which is **process-wide by definition**. With multiple guest LWPs,
-one LWP blocking `SIGTTOU` flips the host disposition for every thread. A
-per-LWP model needs `pthread_sigmask` on the owning thread plus a
-reference-counted process-wide disposition.
+apsim runs one host thread per guest LWP behind a GIL, and a blocking syscall
+DROPS that GIL, so a sibling executes guest code while this LWP is still inside
+its syscall. Anything mutable the emulator keeps across that boundary has to be
+per-thread. Two cases:
 
-**Impact** low today (the tty-signal path is effectively single-threaded in
-practice) · **Risk** medium to change.
+- **`sync_sigign` mirrors the guest's SIG_IGN/blocked state for the tty stop
+  signals to the host with `sigaction`, which is process-wide by definition.**
+  With multiple LWPs, one blocking `SIGTTOU` flips the host disposition for
+  every thread. A per-LWP model needs `pthread_sigmask` on the owning thread
+  plus a reference-counted process-wide disposition. `OPEN`.
+- The memory-fault state (`InSyscall`, `MemFault`, `SyscallFault`) was
+  process-wide and is now `_Thread_local`, matching the condition codes and
+  `SigDepth` beside it. Closed.
+
+**Impact** low in practice (the tty-signal path is effectively single-threaded)
+· **Risk** medium to change.
 
 ### 4.2 Multithreaded guest `fork` — `BY DESIGN` (documented dependency)
 

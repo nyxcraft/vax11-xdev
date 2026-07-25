@@ -298,6 +298,19 @@ else
 	echo "FAIL (rc=$rc)"; fail=1
 fi
 
+# Memory checking must be per-LWP.  apsim runs one host thread per guest LWP and
+# a blocking syscall drops the GIL, so a sibling executes guest code while this
+# one sits inside its syscall.  A worker parks forever in a read; main must still
+# take SIGSEGV for a wild pointer (exit 128+11 = 139).
+"$AS" -o "$here/lwpfault.out" "$here/lwpfault.s"
+printf '%-8s ' lwpfault
+rc=0; APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/lwpfault.out" >/dev/null 2>&1 || rc=$?
+if [ "$rc" = 139 ]; then
+	echo "ok    a sibling parked in a syscall does not disable memory checking"
+else
+	echo "FAIL  (rc=$rc; 77 = the check was suppressed)"; fail=1
+fi
+
 # Addressing modes: effective addresses, operand-size scaling and side effects,
 # plus the absence of references the instruction never makes.  The decoder is
 # where a defect was already proven to live (index mode loaded from its

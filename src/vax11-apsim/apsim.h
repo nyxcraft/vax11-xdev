@@ -351,9 +351,10 @@ int pt_wait(int wpid, int *hst, int opts, int *rpid);
 int put_guest_statvfs(uint32_t g, const char *hpath, int fd);
 void mem_region_add(uint32_t lo, uint32_t hi); /* guest ranges touchable before first fault */
 void mem_region_reset(void);
-extern int InSyscall; /* suppress memory faults while marshalling syscall args */
+extern _Thread_local int InSyscall; /* suppress memory faults while marshalling
+				    * this LWP's syscall arguments */
 extern int MemChk;    /* enable guest memory-fault checking (set once loaded) */
-extern int SyscallFault; /* set when a syscall argument names a bad address */
+extern _Thread_local int SyscallFault; /* this LWP's syscall named a bad address */
 int raise_fault(int s);
 int raise_trap(int s);
 int semcmd_g2h(int c);

@@ -89,13 +89,20 @@ va_valid(uint32_t va)
  * docs/deferred-work.md.
  */
 
-int MemFault;
-uint32_t MemFaultVa;
-int InSyscall;
-int SyscallFault; /* a syscall named an address that does not exist -> EFAULT */
+/* Per-LWP, like the condition codes, SigDepth and PreemptCtr beside them: apsim
+ * runs one host thread per guest LWP and a blocking syscall DROPS the GIL, so a
+ * sibling executes guest code while this one is still inside its syscall.  Held
+ * process-wide these would cross-talk between LWPs -- a fault recorded by one
+ * consumed by another's syscall_finish, failing an innocent call with EFAULT. */
+_Thread_local int MemFault;
+_Thread_local uint32_t MemFaultVa;
+_Thread_local int InSyscall;
+_Thread_local int SyscallFault; /* a syscall named a bad address -> EFAULT */
 int MemChk; /* 0 while apsim itself is populating the address space (image load,
 	     * stack setup); 1 once the guest is executing and a first touch of
-	     * an unaccounted page really is the guest's own wild pointer */
+	     * an unaccounted page really is the guest's own wild pointer.  This
+	     * one IS process-wide: it describes the address space, which every
+	     * LWP shares. */
 
 static unsigned char *
 pageptr(uint32_t va, int alloc)
