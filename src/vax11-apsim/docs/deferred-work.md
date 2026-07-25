@@ -289,7 +289,7 @@ So the same ground is not re-covered. See the commit for each.
 
 | Area | Closed by |
 |---|---|
-| Vector arithmetic exceptions: VAER recording + report at `VSYNC`; control-word EXC | `2aa9782` |
+| Vector arithmetic exceptions: VAER recording + report at `VSYNC`; control-word EXC | `0df9406` |
 | ISA section closed: memory-fault restartability, `VVCVT`, `XFC` operand | `d008534` |
 | Vector F/G/D arithmetic, quadword load/store/gather/scatter — coverage 385/388 | `faa830d` |
 | PSW trap enables `IV`/`FU`/`DV`/`T`; fault restartability; field-base access class; corrupt queue links; arithmetic `si_code`s | `7b045d9` |
