@@ -154,23 +154,33 @@ translator, `2974de9`). What is left in the socket layer:
 truncation in particular is a latent wrong-answer bug for any guest that names a
 socket with a path longer than 14 bytes.
 
-### 3.2 Unknown `sysctl` nodes succeed with an empty result — `OPEN`
+### 3.2 `sysctl` coverage and its silent fallback — `PARTIAL`
 
 `__sysctl`'s fallback returns success with `oldlen` = 0 and the caller's buffer
-untouched, so a program cannot tell "unsupported node" from "empty answer" and
-happily uses whatever was in the buffer. This is how a real bug hid: `ps` read
-`KERN_FSCALE` as zero and divided `p_pctcpu` by it, which produced silent
-nonsense until floating divide-by-zero started faulting properly and turned it
-into a crash. `KERN_FSCALE`/`KERN_CCPU` and the `HW_PHYSMEM`/`USERMEM`(+64)/
-`BYTEORDER`/`ALIGNBYTES` nodes are now answered, but the permissive default
-remains and will hide the next one.
+untouched, so a program cannot tell "nothing to report" from "apsim does not
+implement this" — it reads zero and uses it. Every node a guest uses as a
+*divisor* is therefore a silent wrong answer, which is how `ps` came to divide by
+a zero `KERN_FSCALE` and `w`/`uptime` to print load averages of ~28847 from a
+zero `fscale`.
 
-Returning `ENOENT` for genuinely unknown nodes would be honest and would let
-callers take their fallback path; the risk is that some guest currently depends
-on the permissive behaviour, so it needs a careful sweep rather than a flip.
+Closed by sweeping the real userland for missed nodes and implementing every one
+that carries data: `KERN_FSCALE`, `KERN_CCPU`, `KERN_CLOCKRATE`, `KERN_NGROUPS`,
+`KERN_DOMAINNAME`, `KERN_CP_TIME`, `VM_LOADAVG`, `VM_UVMEXP2`, `VM_MAXSLP`,
+`VM_USPACE`, and the `HW_PHYSMEM`/`USERMEM`(+64)/`BYTEORDER`/`ALIGNBYTES` group.
+The fallback now also logs the miss under `-s`/`-d`, so the next gap is findable
+rather than silent.
 
-**Effort** small · **Risk** medium (behaviour change on an untested surface) ·
-**Impact** medium — it is a bug *concealer*.
+What remains, all of it nodes apsim has no data for — where an empty result is
+what a real kernel would report too, so this is not silently wrong:
+
+- `HW_IOSTATS` (no disks — `vmstat` correctly prints "no drives attached"),
+  `KERN_TKSTAT` (no tty counters), `VM_METER`, `CTL_MACHDEP` subnodes.
+- **`CTL_QUERY` (-2), node enumeration**, is the one real gap: `sysctlbyname`
+  resolves names through it and `sysctl -a` walks it, so neither works. It needs
+  a table of node names and types, which is a bigger job than any single node.
+
+**Effort** medium (CTL_QUERY) · **Risk** low · **Impact** medium — name-based
+sysctl lookups fail rather than returning wrong data.
 
 ### 3.3 `errno_h2g` is a partial table — `PARTIAL`
 
@@ -340,6 +350,7 @@ So the same ground is not re-covered. See the commit for each.
 | Area | Closed by |
 |---|---|
 | socket/socketpair creation-flag translation; unmappable families refused | `2974de9` |
+| sysctl divisor nodes (CLOCKRATE/LOADAVG/UVMEXP2/CP_TIME/...); silent fallback made visible | `db67808` |
 | Interlocked queue alignment/alias/interlock checks; misc.s queue test made layout-independent | `fa2bb0c` |
 | FP reserved-operand/overflow/div-zero faults; EMOD multiplier extension; KERN_FSCALE + HW sysctls | `3500579` |
 | open(2)/openat(2) flag translation unified; System V open flag values; open-time file locks | `707cc02` |
