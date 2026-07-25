@@ -17,6 +17,7 @@ src/vax11-apsim/tests/fuzz/oom-*
 # test-harness build products (tests/run.sh regenerates them)
 src/vax11-apsim/tests/jc
 src/vax11-apsim/tests/*.out
+src/vax11-apsim/tests/*.tmp
 src/vax11-apsim/tests/netbsd/*.out
 src/vax11-apsim/tests/netbsd/*.aout
 src/vax11-apsim/tests/netbsd/*.elf

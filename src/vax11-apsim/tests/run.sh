@@ -180,6 +180,20 @@ else
 	echo "FAIL (rc=$rc)"; fail=1
 fi
 
+# NetBSD low-number collisions, round 2: numbers NetBSD assigns to __getlogin,
+# the compat_* stubs, __syscall, getrandom and 64-bit truncate/ftruncate, which
+# the shared switch answered with unrelated BSD/SysV handlers (49 ran msgsys, so
+# logname(1) printed nothing; 46 would have run setgid).  stderr is discarded --
+# the ENOSYS check logs a diagnostic.
+"$AS" -o "$here/nbsysc.out" "$here/nbsysc.s"
+printf '%-8s ' nbsysc
+rc=0; out=$(cd "$here" && APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/nbsysc.out" 2>/dev/null) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    NetBSD get/setlogin, compat->ENOSYS, __syscall, getrandom, trunc64"
+else
+	echo "FAIL (rc=$rc)"; fail=1
+fi
+
 # ISA condition-code + operand-signature conformance: 17 checks against the VAX
 # Architecture Reference Manual (CVT clears C, ROTL/MOV preserve C, CMPC N/C
 # signedness, LOCC/SOB/ACB/DIVB flags, RET restoring the frame PSW, and the

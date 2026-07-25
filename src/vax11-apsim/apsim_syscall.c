@@ -174,6 +174,69 @@ msgfl_h2g(int h)
 	return g;
 }
 
+/* Private dispatch slots for NetBSD-only meanings of syscall numbers the
+ * BSD/SysV lineage already uses for something else.  Remapping into this range
+ * (far above any real syscall number) lets the shared switch keep its BSD cases
+ * untouched while the NetBSD personality reaches a different handler -- the same
+ * technique as the socket low-cluster, which could reuse the compat_43 numbers
+ * because apsim already implemented them.
+ */
+#define NBSYS(n) (0x1000u + (n))
+#define NBSYS_COMPAT NBSYS(0) /* a NetBSD compat_* stub apsim does not implement */
+
+/* The session login name the guest sees (NetBSD __getlogin/__setlogin).  A real
+ * kernel keeps this per session, set by login(1); apsim seeds it from the
+ * environment -- APSIM_LOGIN, else LOGNAME/USER, else the host login name -- and
+ * lets the guest replace it for the life of the process.  NetBSD's s_login field
+ * is MAXLOGNAME (16) bytes, so a name is at most 15 characters plus the NUL.
+ */
+
+/* Assemble a signed 64-bit syscall argument from the guest's two longwords
+ * (little-endian: low word first).  Built unsigned then bit-pattern-converted --
+ * a signed shift into the sign bit would be undefined. */
+
+static int64_t
+sq64_arg(uint32_t argbase, int i)
+{
+	return (int64_t)(((uint64_t)sysarg(argbase, i + 1) << 32) | sysarg(argbase, i));
+}
+
+#define GLOGIN_MAX 16
+static char Glogin[GLOGIN_MAX];
+static int Glogin_set;
+
+static const char *
+guest_login(void)
+{
+	if (!Glogin_set) {
+		const char *n = getenv("APSIM_LOGIN");
+		size_t k;
+
+		if (!n || !*n)
+			n = getenv("LOGNAME");
+
+		if (!n || !*n)
+			n = getenv("USER");
+
+		if (!n || !*n)
+			n = getlogin();
+
+		if (!n || !*n)
+			n = "root";
+
+		k = strlen(n);
+
+		if (k > sizeof Glogin - 1)
+			k = sizeof Glogin - 1;
+
+		memcpy(Glogin, n, k);
+		Glogin[k] = 0;
+		Glogin_set = 1;
+	}
+
+	return Glogin;
+}
+
 void
 do_syscall(uint32_t code, uint32_t argbase)
 {
@@ -181,11 +244,21 @@ do_syscall(uint32_t code, uint32_t argbase)
 	int e = 0;
 	long rv = 0, rv2 = 0;
 
+	uint32_t ocode; /* the number the guest issued, for diagnostics */
+
 	if (code == 0) {
 		code = r32(argbase);
 		argbase += 4;
-	} /* indirect */
+	} /* indirect: syscall(number, args...) */
 
+	if (Knetbsd && code == 198) { /* __syscall(quad_t number, args...): the
+				       * number occupies a full quadword, so the real
+				       * arguments start two longwords in */
+		code = r32(argbase);
+		argbase += 8;
+	}
+
+	ocode = code;
 	syscall_trace_enter(code);
 
 	if (Knetbsd) {
@@ -204,6 +277,29 @@ do_syscall(uint32_t code, uint32_t argbase)
 			case 30: code = 99;  break; /* accept      (BSD 30 = utime) */
 			case 31: code = 141; break; /* getpeername (BSD 31 = stty)  */
 			case 32: code = 150; break; /* getsockname (BSD 32 = gtty)  */
+
+			/* NetBSD's __getlogin sits on the number SVR2 uses for msgsys, so
+			 * getlogin(3) was running the SysV message-queue handler and failing
+			 * with EINVAL -- logname(1) printed nothing and exited 1. */
+			case 49: code = NBSYS(49); break; /* __getlogin (SVR2 49 = msgsys) */
+
+			/* NetBSD compat_* stubs parked on numbers apsim implements with
+			 * unrelated BSD/SysV semantics.  Modern NetBSD binaries call the
+			 * current numbers instead (sigaction -> 340, sigprocmask -> 293,
+			 * wait4 -> 449, ...), so these are latent -- but running the BSD
+			 * handler would silently do something entirely different: 46 would
+			 * call setgid() with sigaction's arguments.  Answer ENOSYS, which is
+			 * both honest and what a caller probing for the old ABI expects.
+			 */
+			case 7:	 /* compat_50_wait4         (BSD 7  = wait)      */
+			case 18: /* compat_20_getfsstat     (BSD 18 = stat)      */
+			case 46: /* compat_13_sigaction13   (BSD 46 = setgid)    */
+			case 48: /* compat_13_sigprocmask13 (BSD 48 = ssig)      */
+			case 52: /* compat_13_sigpending13  (SVR2 52 = shmsys)   */
+			case 53: /* compat_13_sigaltstack13 (SVR2 53 = semsys)   */
+			case 63: /* compat_43_ogetkerninfo  (SysIII 63 = ulimit) */
+				code = NBSYS_COMPAT;
+				break;
 		}
 	}
 
@@ -5000,6 +5096,130 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			if (!e)
 				rv = 1;
+
+			break;
+		}
+
+		case NBSYS_COMPAT:
+			/* A NetBSD compat_* stub whose number the BSD/SysV switch uses for
+			 * something unrelated (see the Knetbsd remap above).  ENOSYS is the
+			 * honest answer and keeps the wrong handler from running. */
+			fprintf(stderr, "apsim: NetBSD compat syscall %u unimplemented -> ENOSYS (pc=0x%08x)\n",
+				ocode, R[PC]);
+			e = ENOSYS;
+			break;
+
+		case NBSYS(49): { /* __getlogin(namebuf, namelen) -- NetBSD 49 */
+			uint32_t lbuf = sysarg(argbase, 0), llen = sysarg(argbase, 1);
+			const char *ln = guest_login();
+			char login[GLOGIN_MAX];
+			size_t k = strlen(ln);
+
+			if (k > sizeof login - 1)
+				k = sizeof login - 1;
+
+			memset(login, 0, sizeof login);
+			memcpy(login, ln, k);
+
+			if (llen > sizeof login)
+				llen = sizeof login; /* the kernel clamps to s_login's size */
+
+			if (lbuf && llen)
+				guest_write(lbuf, login, llen); /* NUL-padded, as copyout of s_login */
+
+			rv = 0;
+			break;
+		}
+
+		case 50: { /* __setlogin(namebuf) -- NetBSD 50 (unused by the a.out lineage) */
+			const char *s;
+
+			if (!Knetbsd) {
+				e = EINVAL;
+				break;
+			}
+
+			s = gstr(sysarg(argbase, 0));
+
+			if (strlen(s) >= GLOGIN_MAX) { /* NetBSD maps ENAMETOOLONG to EINVAL */
+				e = EINVAL;
+				break;
+			}
+
+			memset(Glogin, 0, sizeof Glogin);
+			memcpy(Glogin, s, strlen(s));
+			Glogin_set = 1;
+			rv = 0;
+			break;
+		}
+
+		case 91: { /* getrandom(buf, buflen, flags) -- NetBSD 91.  The GRND_* bits
+			    * (NONBLOCK 1, RANDOM 2, INSECURE 4) match the host's, so the
+			    * flag word passes through unchanged. */
+			uint32_t gb = sysarg(argbase, 0), n = sysarg(argbase, 1), fl = sysarg(argbase, 2);
+			unsigned char *t;
+			ssize_t got;
+
+			if (!Knetbsd) {
+				e = EINVAL;
+				break;
+			}
+
+			if (!n) {
+				rv = 0;
+				break;
+			}
+
+			t = gbuf_n(n, 1); /* bounded: the length is guest-controlled */
+
+			if (!t) {
+				e = EINVAL;
+				break;
+			}
+
+			got = getrandom(t, n, fl);
+
+			if (got < 0)
+				e = errno;
+			else {
+				if (got > 0)
+					guest_write(gb, t, (size_t)got);
+
+				rv = got;
+			}
+
+			free(t);
+			break;
+		}
+
+		case 200: { /* truncate(path, PAD, off_t length) -- NetBSD 64-bit length */
+			int64_t len;
+
+			if (!Knetbsd) {
+				e = EINVAL;
+				break;
+			}
+
+			len = sq64_arg(argbase, 2);
+
+			if (truncate(hostpath(sysarg(argbase, 0)), (off_t)len) < 0)
+				e = errno;
+
+			break;
+		}
+
+		case 201: { /* ftruncate(fd, PAD, off_t length) -- NetBSD 64-bit length */
+			int64_t len;
+
+			if (!Knetbsd) {
+				e = EINVAL;
+				break;
+			}
+
+			len = sq64_arg(argbase, 2);
+
+			if (ftruncate((int)sysarg(argbase, 0), (off_t)len) < 0)
+				e = errno;
 
 			break;
 		}
