@@ -38,3 +38,6 @@ src/vax11-apsim/tests/ptrace.out
 src/vax11-apsim/tests/lwp.out
 src/vax11-apsim/tests/lwppark.out
 src/vax11-apsim/tests/lwppipe.out
+# built docs site (gh-pages/build_site.py regenerates it; published by Actions)
+gh-pages/public/
+gh-pages/__pycache__/

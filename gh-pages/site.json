@@ -1,0 +1,180 @@
+{
+  "site_name": "vax11-unix-xdev",
+  "site_tagline": "Host-side VAX-11 cross-development tools: assemble, disassemble, and run VAX Unix.",
+  "site_description": "Three tools that share one VAX ISA source of truth \u2014 an assembler, a disassembler, and a user-mode simulator that runs unmodified VAX Unix binaries, from 7th Edition through NetBSD 10, on a modern Linux host.",
+  "github_href": "https://github.com/nyxcraft/vax11-unix-xdev",
+  "copyright": "Nicholas J. Kisseberth",
+  "status": "alpha",
+  "attribution": [
+    "Software Architecture, Design & Engineering by Nicholas J. Kisseberth."
+  ],
+  "tools": [
+    {
+      "id": "as",
+      "name": "vax11-as",
+      "tagline": "Universal full-ISA VAX-11 assembler",
+      "blurb": "The 4.1BSD assembler as its base, with --std presets for each era it has to reproduce. It owns instrs / instrs.esc, the operand-signature tables the other two tools read, which is what makes all three agree about the machine."
+    },
+    {
+      "id": "das",
+      "name": "vax11-das",
+      "tagline": "Full-binary VAX-11 disassembler",
+      "blurb": "Reads a.out 0407/0410/0413 and recovers assembly for the whole image, using the same operand model the assembler defines \u2014 so a round trip through as and das is a real check on both."
+    },
+    {
+      "id": "apsim",
+      "name": "vax11-apsim",
+      "tagline": "User-mode VAX-11 Unix simulator",
+      "blurb": "Interprets VAX instructions and translates the guest's chmk system calls into host ones, in the same process. Runs unmodified binaries from 7th Edition and 3BSD through 4.1/4.2/4.3BSD, System III/V R2, and the NetBSD 10/vax ELF userland \u2014 dynamic linking, real threads, job control, gdb."
+    }
+  ],
+  "docs": [
+    {
+      "slug": "overview",
+      "title": "Overview",
+      "source": "README.md",
+      "summary": "What the three tools are, how the tree is laid out, and how to build and run them.",
+      "template": "page",
+      "featured": true
+    },
+    {
+      "slug": "provenance",
+      "title": "Provenance",
+      "source": "NOTES.md",
+      "summary": "Where each tool came from, which version was chosen as the best standalone one, and why.",
+      "template": "page",
+      "featured": true
+    },
+    {
+      "slug": "apsim",
+      "title": "apsim \u2014 the simulator",
+      "source": "src/vax11-apsim/README.md",
+      "summary": "What apsim runs, the personalities it emulates, the environment switches, and the platform contract.",
+      "tool": "apsim",
+      "featured": true
+    },
+    {
+      "slug": "apsim-design",
+      "title": "Design documentation",
+      "source": "src/vax11-apsim/docs/design/README.md",
+      "summary": "Index of the thirteen-part design series: what apsim is, and the structure the source comments assume.",
+      "tool": "apsim",
+      "template": "page",
+      "featured": true
+    },
+    {
+      "slug": "apsim-00-overview",
+      "title": "Overview and architecture",
+      "source": "src/vax11-apsim/docs/design/00-overview.md",
+      "summary": "What apsim is, the shape of the program, and the choices that follow from being user-mode only.",
+      "tool": "apsim"
+    },
+    {
+      "slug": "apsim-01-guest-machine",
+      "title": "The guest machine",
+      "source": "src/vax11-apsim/docs/design/01-guest-machine.md",
+      "summary": "Registers, condition codes, and the sparse two-level page table over the 4 GB guest address space.",
+      "tool": "apsim"
+    },
+    {
+      "slug": "apsim-02-instruction-set",
+      "title": "The instruction set",
+      "source": "src/vax11-apsim/docs/design/02-instruction-set.md",
+      "summary": "Decode, the operand-signature model, addressing modes, faults and traps, and the shared ISA table.",
+      "tool": "apsim"
+    },
+    {
+      "slug": "apsim-03-floating-point-vector",
+      "title": "Floating point and the vector unit",
+      "source": "src/vax11-apsim/docs/design/03-floating-point-vector.md",
+      "summary": "Bit-exact F/D/G/H softfloat with no host FP, and the VAX vector architecture.",
+      "tool": "apsim"
+    },
+    {
+      "slug": "apsim-04-syscalls",
+      "title": "System calls",
+      "source": "src/vax11-apsim/docs/design/04-syscalls.md",
+      "summary": "The chmk boundary, the personality model, and how one number can mean different things to different lineages.",
+      "tool": "apsim"
+    },
+    {
+      "slug": "apsim-05-signals",
+      "title": "Signals",
+      "source": "src/vax11-apsim/docs/design/05-signals.md",
+      "summary": "Both delivery ABIs, the sigcontext and native trampolines, and the host catcher behind them.",
+      "tool": "apsim"
+    },
+    {
+      "slug": "apsim-06-lwp-gil-threads",
+      "title": "LWPs, the GIL and threads",
+      "source": "src/vax11-apsim/docs/design/06-lwp-gil-threads.md",
+      "summary": "One host thread per guest LWP, the lock they take turns holding, and what is dropped around a blocking call.",
+      "tool": "apsim"
+    },
+    {
+      "slug": "apsim-07-process-loading",
+      "title": "Process loading",
+      "source": "src/vax11-apsim/docs/design/07-process-loading.md",
+      "summary": "a.out and ELF32-VAX images, the dynamic linker, the stack and auxv a new process starts with.",
+      "tool": "apsim"
+    },
+    {
+      "slug": "apsim-08-io-filesystem",
+      "title": "I/O and the filesystem",
+      "source": "src/vax11-apsim/docs/design/08-io-filesystem.md",
+      "summary": "Descriptors, the guest root mapping, directories, terminals and the tty ioctl translation.",
+      "tool": "apsim"
+    },
+    {
+      "slug": "apsim-09-ptrace",
+      "title": "ptrace",
+      "source": "src/vax11-apsim/docs/design/09-ptrace.md",
+      "summary": "The cooperative debug channel that lets a guest gdb single-step a guest inferior.",
+      "tool": "apsim"
+    },
+    {
+      "slug": "apsim-10-build-and-testing",
+      "title": "Build system and test framework",
+      "source": "src/vax11-apsim/docs/design/10-build-and-testing.md",
+      "summary": "The build, the probe convention, the sanitizer and fuzzing tiers \u2014 and what the tests do not establish.",
+      "tool": "apsim"
+    },
+    {
+      "slug": "apsim-11-threat-model",
+      "title": "Threat model",
+      "source": "src/vax11-apsim/docs/design/11-threat-model.md",
+      "summary": "What apsim defends against, what it does not, and why it is not a sandbox.",
+      "tool": "apsim"
+    },
+    {
+      "slug": "apsim-12-boundaries",
+      "title": "Permanent boundaries and non-goals",
+      "source": "src/vax11-apsim/docs/design/12-boundaries.md",
+      "summary": "The limits that are settled by design, the environment caveats, and the ideas that keep coming up.",
+      "tool": "apsim"
+    },
+    {
+      "slug": "apsim-history",
+      "title": "Implementation history",
+      "source": "src/vax11-apsim/docs/history.md",
+      "summary": "How apsim grew from 4.1BSD tape binaries to the NetBSD 10 userland, the bug hunts along the way, and the table of closed work.",
+      "tool": "apsim",
+      "template": "page"
+    },
+    {
+      "slug": "apsim-tests",
+      "title": "Test suite",
+      "source": "src/vax11-apsim/tests/README.md",
+      "summary": "The self-checking probe convention, what each probe pins, and how to add one.",
+      "tool": "apsim"
+    },
+    {
+      "slug": "as-tests",
+      "title": "Test suite",
+      "source": "src/vax11-as/tests/README.md",
+      "summary": "How the assembler is verified byte-for-byte against the objects it used to produce.",
+      "tool": "as",
+      "featured": true
+    }
+  ]
+}
