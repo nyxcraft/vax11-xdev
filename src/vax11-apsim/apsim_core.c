@@ -1376,44 +1376,105 @@ exec(void)
 		 * uniprocessor user-mode sim, so C (insert) is always 0.
 		 */
 
-		case 0x5c: { /* insqhi entry,header -- insert at head */
-			uint32_t E = ops[0].addr, H = ops[1].addr, fwd = r32(H), first = H + fwd;
+		/* The four INTERLOCKED self-relative queue instructions share a set of
+		 * preconditions apsim used to skip entirely:
+		 *
+		 *  - the header, and an inserted entry, must be QUADWORD aligned, and an
+		 *    entry may not be the header itself; otherwise a reserved-operand
+		 *    fault.  Without the check a misaligned or self-referential queue was
+		 *    quietly built and later traversals walked off it.
+		 *  - bit 0 of the header's forward link is the SECONDARY INTERLOCK.  If it
+		 *    is already set the queue is busy: the instruction does nothing and
+		 *    reports C=1, which is what the guest's retry loop tests.  apsim not
+		 *    only ignored the bit, it folded it into the self-relative
+		 *    displacement -- so a guest that marked its queue busy had every link
+		 *    address computed one byte off.
+		 *
+		 * apsim is a uniprocessor emulator under the GIL, so an instruction is
+		 * indivisible and the interlock cannot be contended from another guest
+		 * LWP mid-operation; the bit is therefore never left set on exit.  What
+		 * matters architecturally is honouring a bit the GUEST set.
+		 */
 
+		case 0x5c: { /* insqhi entry.ab, header.aq -- insert at head */
+			uint32_t E = ops[0].addr, H = ops[1].addr, fwd, first;
+
+			if ((E & 7) || (H & 7) || E == H) {
+				RESERVED_OPERAND("interlocked queue entry/header misaligned or aliased");
+				break;
+			}
+
+			fwd = r32(H);
+
+			if (fwd & 1) { /* queue busy: insert nothing */
+				CC_N = CC_Z = CC_V = 0;
+				CC_C = 1;
+				break;
+			}
+
+			first = H + fwd;
 			w32(E, first - E);
 			w32(E + 4, H - E);
 			w32(first + 4, E - first);
 			w32(H, E - H);
 			CC_N = 0;
+			CC_Z = (fwd == 0); /* the queue was empty; this entry is now the only one */
 			CC_V = 0;
 			CC_C = 0;
-			CC_Z = (fwd == 0);
 			break;
 		}
 
-		case 0x5d: { /* insqti entry,header -- insert at tail */
-			uint32_t E = ops[0].addr, H = ops[1].addr, fwd = r32(H), last = H + r32(H + 4);
+		case 0x5d: { /* insqti entry.ab, header.aq -- insert at tail */
+			uint32_t E = ops[0].addr, H = ops[1].addr, fwd, last;
 
+			if ((E & 7) || (H & 7) || E == H) {
+				RESERVED_OPERAND("interlocked queue entry/header misaligned or aliased");
+				break;
+			}
+
+			fwd = r32(H);
+
+			if (fwd & 1) {
+				CC_N = CC_Z = CC_V = 0;
+				CC_C = 1;
+				break;
+			}
+
+			last = H + r32(H + 4);
 			w32(E, H - E);
 			w32(E + 4, last - E);
 			w32(last, E - last);
 			w32(H + 4, E - H);
 			CC_N = 0;
+			CC_Z = (fwd == 0);
 			CC_V = 0;
 			CC_C = 0;
-			CC_Z = (fwd == 0);
 			break;
 		}
 
-		case 0x5e: { /* remqhi header,addr -- remove from head */
-			uint32_t H = ops[0].addr, fwd = r32(H), E, next;
+		case 0x5e: { /* remqhi header.aq, addr.wl -- remove from head */
+			uint32_t H = ops[0].addr, fwd, E, next;
 
-			if (fwd == 0) {
+			if (H & 7) {
+				RESERVED_OPERAND("interlocked queue header misaligned");
+				break;
+			}
+
+			fwd = r32(H);
+
+			if (fwd & 1) { /* queue busy: remove nothing */
+				CC_N = CC_Z = CC_V = 0;
+				CC_C = 1;
+				break;
+			}
+
+			if (fwd == 0) { /* empty: V flags "nothing removed" */
 				CC_N = 0;
 				CC_Z = 1;
 				CC_V = 1;
 				CC_C = 0;
 				break;
-			} /* empty */
+			}
 
 			E = H + fwd;
 			next = E + r32(E);
@@ -1421,31 +1482,45 @@ exec(void)
 			w32(next + 4, H - next);
 			store_opnd(&ops[1], TYPL, E);
 			CC_N = 0;
+			CC_Z = (r32(H) == 0); /* queue empty after the removal */
 			CC_V = 0;
 			CC_C = 0;
-			CC_Z = (r32(H) == 0);
 			break;
 		}
-		case 0x5f: { /* remqti header,addr -- remove from tail */
-			uint32_t H = ops[0].addr, bwd = r32(H + 4), E, prev;
 
-			if (r32(H) == 0) {
+		case 0x5f: { /* remqti header.aq, addr.wl -- remove from tail */
+			uint32_t H = ops[0].addr, fwd, E, prev;
+
+			if (H & 7) {
+				RESERVED_OPERAND("interlocked queue header misaligned");
+				break;
+			}
+
+			fwd = r32(H);
+
+			if (fwd & 1) {
+				CC_N = CC_Z = CC_V = 0;
+				CC_C = 1;
+				break;
+			}
+
+			if (fwd == 0) {
 				CC_N = 0;
 				CC_Z = 1;
 				CC_V = 1;
 				CC_C = 0;
 				break;
-			} /* empty */
+			}
 
-			E = H + bwd;
+			E = H + r32(H + 4);
 			prev = E + r32(E + 4);
 			w32(H + 4, prev - H);
 			w32(prev, H - prev);
 			store_opnd(&ops[1], TYPL, E);
 			CC_N = 0;
+			CC_Z = (r32(H) == 0);
 			CC_V = 0;
 			CC_C = 0;
-			CC_Z = (r32(H) == 0);
 			break;
 		}
 

@@ -529,50 +529,58 @@ acbdl:	incl	r6
 
 	/* ================= insqti (interlocked queue insert at tail) ========= */
 
+	/* The interlocked queue instructions require QUADWORD-aligned objects and
+	 * take a reserved-operand fault otherwise.  Alignment cannot be arranged in
+	 * the data section: this assembler downgrades .align 3 to .align 2, and the
+	 * a.out it emits is OMAGIC, so the data segment starts immediately after the
+	 * text with no page rounding -- the absolute address of any datum therefore
+	 * moves with the text size, and a queue that happens to be aligned today
+	 * silently becomes misaligned when an unrelated test above it is edited.
+	 * So carve the header and both entries out of a scratch buffer at RUN time:
+	 *   r9 = header, r9+8 = entry 1, r9+16 = entry 2.
+	 */
+	movl	$57,r11
+	movab	qbuf,r9
+	addl2	$7,r9
+	bicl2	$7,r9
+
 	/* 57: insqti into an empty self-relative queue.  Z set (was empty);
 	 *     header forward and backward links both point at the new element. */
-	movl	$57,r11
-	clrl	qhdr			/* empty self-relative queue: both links 0 */
-	clrl	qhdr+4
-	insqti	qent1,qhdr
+	clrl	(r9)			/* empty self-relative queue: both links 0 */
+	clrl	4(r9)
+	movab	8(r9),r10		/* entry 1 */
+	insqti	(r10),(r9)
 	jneq	fail			/* Z set: queue had been empty */
-	movab	qhdr,r6
-	movl	qhdr,r0			/* hdr.fwd + hdr == first element */
-	addl2	r6,r0
-	movab	qent1,r7
-	cmpl	r0,r7
+	movl	(r9),r0			/* hdr.fwd + hdr == first element */
+	addl2	r9,r0
+	cmpl	r0,r10
 	jneq	fail
-	movl	qhdr+4,r0		/* hdr.bwd + hdr == last element (== qent1) */
-	addl2	r6,r0
-	cmpl	r0,r7
+	movl	4(r9),r0		/* hdr.bwd + hdr == last element (== entry 1) */
+	addl2	r9,r0
+	cmpl	r0,r10
 	jneq	fail
 
 	/* 58: insqti a second element at the tail.  Z clear (queue non-empty);
-	 *     verify the full ring hdr -> qent1 -> qent2 -> hdr. */
+	 *     verify the full ring hdr -> ent1 -> ent2 -> hdr. */
 	movl	$58,r11
-	insqti	qent2,qhdr
+	movab	16(r9),r8		/* entry 2 */
+	insqti	(r8),(r9)
 	jeql	fail			/* Z clear: queue was not empty */
-	movab	qhdr,r6			/* hdr.fwd still -> qent1 */
-	movl	qhdr,r0
-	addl2	r6,r0
-	movab	qent1,r7
-	cmpl	r0,r7
+	movl	(r9),r0			/* hdr.fwd still -> entry 1 */
+	addl2	r9,r0
+	cmpl	r0,r10
 	jneq	fail
-	movl	qhdr+4,r0		/* hdr.bwd -> qent2 (new tail) */
-	addl2	r6,r0
-	movab	qent2,r8
+	movl	4(r9),r0		/* hdr.bwd -> entry 2 (new tail) */
+	addl2	r9,r0
 	cmpl	r0,r8
 	jneq	fail
-	movab	qent1,r6		/* qent1.fwd -> qent2 */
-	movl	qent1,r0
-	addl2	r6,r0
+	movl	(r10),r0		/* ent1.fwd -> ent2 */
+	addl2	r10,r0
 	cmpl	r0,r8
 	jneq	fail
-	movab	qent2,r6		/* qent2.fwd -> hdr (ring closes) */
-	movl	qent2,r0
-	addl2	r6,r0
-	movab	qhdr,r7
-	cmpl	r0,r7
+	movl	(r8),r0			/* ent2.fwd -> hdr (ring closes) */
+	addl2	r8,r0
+	cmpl	r0,r9
 	jneq	fail
 
 	/* ------------- all checks passed: write(1,"ok\n",3), exit(0) ---------- */
@@ -597,11 +605,10 @@ aw:	.long	0			/* aligned word target for adawi */
 okmsg:	.byte	111,107,10
 	.byte	0
 
-	/* self-relative queue (longword links; apsim needs no quad alignment) */
+	/* scratch for the interlocked queue: a header and two entries are carved
+	 * out of this at run time, quadword aligned (see the note at test 57) */
 	.align	2
-qhdr:	.long	0,0
-qent1:	.long	0,0
-qent2:	.long	0,0
+qbuf:	.space	32
 
 	/* an arbitrary label whose address the movaX/pushaX tests compute */
 	.align	2

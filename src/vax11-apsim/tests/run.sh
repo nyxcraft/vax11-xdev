@@ -258,6 +258,20 @@ else
 	echo "FAIL (rc=$rc; 20+N = case N decoded instead of faulting)"; fail=1
 fi
 
+# Interlocked self-relative queues: the header (and an inserted entry) must be
+# quadword aligned and an entry may not alias the header, and bit 0 of the
+# header's forward link is the secondary interlock -- a busy queue means "do
+# nothing, set C".  apsim skipped every check and folded the interlock bit into
+# the link displacement.
+"$AS" -o "$here/qinterlock.out" "$here/qinterlock.s"
+printf '%-8s ' qintlk
+rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/qinterlock.out" 2>/dev/null) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    interlocked queues: alignment/alias faults, busy interlock -> C"
+else
+	echo "FAIL (rc=$rc; 20+N = fault case N did not fault)"; fail=1
+fi
+
 # Floating-point exceptional semantics: reserved operands, overflow and
 # divide-by-zero are FAULTS on the VAX (nothing is stored), and EMOD must honour
 # its multiplier-extension operand -- apsim used to propagate, saturate, and
