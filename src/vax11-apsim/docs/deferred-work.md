@@ -43,12 +43,9 @@ does not file them again.
 | **Little-endian LP64 Linux/glibc host**, GCC or Clang, with `-fwrapv` and `-fno-strict-aliasing` required. | Enforced at compile time by `_Static_assert`s in [apsim.h](../apsim.h); documented in the README's *Platform contract*. |
 | **Guest process table _is_ the host process table** — `fork`/`execve`/`wait` are real host operations. | Deliberate: it is what makes job control, ptrace and `ps` work against real host state. |
 ---
-
 ## 2. Instruction set (ISA)
 
-**Closed.**  Everything this section tracked is done, and what is left is one
-architectural boundary that is now precisely characterised and tested rather
-than merely asserted.
+**Closed.**  Nothing is outstanding here.
 
 Done: the condition codes, the RET frame, operand signatures and the mandatory
 faults (`3951d36`, `6331028`); the floating faults and EMOD's multiplier
@@ -58,39 +55,25 @@ as a field base; the PSW trap enables `IV`/`FU`/`DV`/`T`, reached from a
 procedure entry mask as well as from BISPSW, with the integer and decimal
 overflow TRAPS, the floating underflow FAULT and the architecture's own
 single-step; the arithmetic `si_code`s; fault restartability, for reserved-mode,
-reserved-operand, floating AND memory-management faults; `VVCVT`; and `XFC`
-consuming no operand specifier.
+reserved-operand, floating AND memory-management faults; `VVCVT`; `XFC`
+consuming no operand specifier; and the vector arithmetic exceptions — recorded
+in a VAER and reported at `VSYNC`, the split that lets a vector processor run
+ahead of the scalar one.
 
 **Opcode coverage is 385 / 388 (99%)** — the three remaining are `escd`, `esce`
 and `escf`, the two-byte-opcode PREFIX bytes, which are not instructions and
 cannot be executed.  Every opcode apsim implements is exercised.  Note this is
 **presence** coverage, not semantic coverage of every addressing mode, initial
-condition code and outcome — see §5.4.  The probes do pin condition codes,
-operand order and exact results, because that is where the longword forms
-turned out to be wrong.
+condition code and outcome — see §5.4.
 
-### 2.1 Vector arithmetic exceptions are not DELIVERED — `BY DESIGN`
-
-The vector unit's arithmetic does not route through the scalar fault path, and
-that part is correct: VAX vector exceptions are recorded in vector state (the
-vector arithmetic exception register) and delivered asynchronously, not as a
-fault on the scalar instruction that issued the operation.  Faulting that
-instruction would be a signal the hardware does not send.
-
-What this entry previously understated is what apsim does *instead*, which is
-not nothing.  An element whose operation is invalid — a divide by zero — is
-left holding sign=1, exponent=0: the VAX **reserved-operand encoding**.  That is
-the one bit pattern every scalar floating instruction refuses, so the moment
-ordinary code reads the element it takes a reserved-operand fault.  The element
-is not left holding a plausible number that propagates quietly; the failure is
-loud, at the point of use rather than the point of origin.  `tests/vecfp.s`
-check 16 pins the poisoning, `tests/fpexc.s` pins the fault it causes.
-
-What is genuinely absent is the exception REGISTER and its asynchronous
-delivery, so a program cannot ask "did any element fault, and which one".
-Modelling that means inventing the register format, since the real one is in a
-manual figure — worth doing only alongside a guest that reads it, and no Unix
-userland touches the vector unit at all.
+Two encodings in the vector unit are an **apsim convention** rather than the
+architecture's, because the real ones live in a manual figure rather than in
+the instruction-set text: the MTVP/MFVP processor-register numbers (now
+including 4 and 5 for the VAER) with the VCMP relation codes, and the `VVCVT`
+convert-function codes.  Both ends of each encoding are ours and the shapes are
+the architecture's, so the only thing this would cost is running a genuine VMS
+vector binary — which is out of scope (§1).  Recorded here so the convention is
+found before someone assumes it is documented behaviour.
 
 ## 3. Syscalls and ABI
 
@@ -289,15 +272,14 @@ Not planned; recorded because they keep coming up.
   kernel). A different project — SIMH already does it.
 - **JIT / threaded dispatch** for interpreter speed. The `-O2` switch dispatch
   is fast enough that nothing in the suites is interpreter-bound.
-- **The vector exception register and its asynchronous delivery.** The vector
-  unit itself is implemented and now fully exercised ([vec.s](../tests/vec.s),
-  [vecbic.s](../tests/vecbic.s), [vecfp.s](../tests/vecfp.s)); what is missing
-  is the state through which the hardware *reports* an arithmetic exception, so
-  a program cannot ask which elements faulted (§2.1). Modelling it means
-  inventing a register format, since the real one is in a manual figure. Kept
-  here because VAX vector hardware was rare and the Unix userlands apsim targets
-  predate it — not because the corpus happens to skip it. If a vector-using
-  binary turns up, this moves to §2.
+- **The rest of the vector processor's system state** — VPSR, VSAR, the
+  vector-processor-disabled fault, and saving/restoring vector state across a
+  context switch. The instruction set, and the arithmetic exceptions it can
+  raise, are implemented and exercised ([vec.s](../tests/vec.s),
+  [vecbic.s](../tests/vecbic.s), [vecfp.s](../tests/vecfp.s),
+  [vecexc.s](../tests/vecexc.s)); what is left is the machinery a KERNEL would
+  need, which is out of scope for a user-mode simulator (§1) rather than
+  deferred.
 
 ---
 
@@ -307,6 +289,7 @@ So the same ground is not re-covered. See the commit for each.
 
 | Area | Closed by |
 |---|---|
+| Vector arithmetic exceptions: VAER recording + report at `VSYNC`; control-word EXC | `2aa9782` |
 | ISA section closed: memory-fault restartability, `VVCVT`, `XFC` operand | `d008534` |
 | Vector F/G/D arithmetic, quadword load/store/gather/scatter — coverage 385/388 | `faa830d` |
 | PSW trap enables `IV`/`FU`/`DV`/`T`; fault restartability; field-base access class; corrupt queue links; arithmetic `si_code`s | `7b045d9` |

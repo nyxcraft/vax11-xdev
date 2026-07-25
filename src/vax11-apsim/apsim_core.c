@@ -709,6 +709,7 @@ static _Thread_local const char *ResOpWhat;
 #define G_FPE_FLTOVF 4
 #define G_FPE_FLTUND 5
 #define G_FPE_FLTSUB 8 /* INDEX subscript range */
+#define G_FPE_FLTINV 7 /* invalid floating operation */
 #define G_TRAP_TRACE 2 /* SIGTRAP: single-step, not a breakpoint */
 #define G_SEGV_MAPERR 1 /* SIGSEGV: address not mapped */
 
@@ -4015,6 +4016,73 @@ int Vlr = 0;	       /* vector length register (0..64) */
 uint64_t Vmr = 0;      /* vector mask register (bit i = element i) */
 int Vcr = 0;	       /* vector count register */
 
+/* ---- vector arithmetic exceptions -------------------------------------- *
+ * The vector unit does not fault the scalar instruction that issued an
+ * operation.  It RECORDS the exception and reports it later, at a
+ * synchronization point -- which is the whole reason a vector processor can run
+ * ahead of the scalar one.  Two pieces of state, mirroring the architecture's
+ * Vector Arithmetic Exception Register:
+ *
+ *   VDRM  vector destination register mask: bit n set means an element of Vn
+ *         was the destination of an operation that took an exception.  It
+ *         accumulates, so one read tells a handler every register to distrust.
+ *   VECS  which exception.  A single condition, the highest-priority one seen,
+ *         exactly as the hardware register holds one.
+ *
+ * The register NUMBERS (MFVP 4 and 5) and the VECS values are an apsim
+ * convention, on the same footing and for the same reason as the MTVP/MFVP
+ * numbers and the VCMP relation codes: the real ones are in a manual figure,
+ * both ends of the encoding are ours, and only a genuine VMS vector binary
+ * would care.  The SHAPE -- record now, report at a synchronization point,
+ * accumulate registers, keep one condition -- is the architecture's.
+ *
+ * VAER is sticky: it survives until software writes it (MTVP 4).  A handler
+ * that does not clear it will be told again at the next VSYNC, which is the
+ * correct behaviour for a condition that has not been acknowledged.
+ */
+
+#define VECS_FLTDIV 1 /* floating divide by zero	   */
+#define VECS_RESOP 2  /* a source was the reserved operand */
+#define VECS_FLTOVF 4 /* floating overflow		   */
+#define VECS_FLTUND 6 /* floating underflow (needs EXC)	   */
+#define VECS_INTOVF 8 /* integer overflow (needs EXC)	   */
+
+static uint32_t Vaer_vdrm; /* one bit per destination vector register */
+static int Vaer_vecs;	   /* the recorded condition, 0 = none */
+
+/* Priority when several elements of one instruction fault differently.  A
+ * reserved operand outranks everything (the data was already invalid before
+ * this instruction touched it), then divide-by-zero, then overflow, then the
+ * two enable-gated conditions.  Without an order the reported condition would
+ * depend on element index, which is not something software should have to
+ * reason about. */
+
+static int
+vec_aex_pri(int cond)
+{
+	switch (cond) {
+		case VECS_RESOP:
+			return 5;
+		case VECS_FLTDIV:
+			return 4;
+		case VECS_FLTOVF:
+			return 3;
+		case VECS_INTOVF:
+			return 2;
+		default:
+			return 1;
+	}
+}
+
+static void
+vec_aex(int vc, int cond)
+{
+	Vaer_vdrm |= 1u << (vc & 0xf);
+
+	if (vec_aex_pri(cond) > vec_aex_pri(Vaer_vecs) || !Vaer_vecs)
+		Vaer_vecs = cond;
+}
+
 static Vfp
 vec_unpack(uint64_t e, int dt) /* dt: 1=G,2=F,3=D */
 {
@@ -4027,20 +4095,32 @@ vec_unpack(uint64_t e, int dt) /* dt: 1=G,2=F,3=D */
 	return vfp_unpack_d((uint32_t)e, (uint32_t)(e >> 32));
 }
 
+/* *ovf: +1 the result was too large for the format, -1 too small.  Same
+ * contract as the scalar pack (vaxfp.h); the vector unit needs it to record an
+ * overflow or underflow rather than to fault. */
+
 static uint64_t
-vec_pack(Vfp v, int dt)
+vec_pack_ovf(Vfp v, int dt, int *ovf)
 {
 	uint32_t lo, hi;
 
 	if (dt == 2)
-		return vfp_pack_f(v);
+		return vfp_pack_f_ovf(v, ovf);
 
 	if (dt == 1)
-		vfp_pack_g(v, &lo, &hi);
+		vfp_pack_g_ovf(v, &lo, &hi, ovf);
 	else
-		vfp_pack_d(v, &lo, &hi);
+		vfp_pack_d_ovf(v, &lo, &hi, ovf);
 
 	return (uint64_t)lo | ((uint64_t)hi << 32);
+}
+
+static uint64_t
+vec_pack(Vfp v, int dt)
+{
+	int ovf;
+
+	return vec_pack_ovf(v, dt, &ovf);
 }
 
 static int
@@ -4078,6 +4158,12 @@ vec_dispatch(int op, struct opnd *ops)
 			case 3:
 				Vcr = v & 0x7f;
 				break;
+			case 4:
+				Vaer_vdrm = v & 0xffff;
+				break; /* writing it is how software ACKNOWLEDGES */
+			case 5:
+				Vaer_vecs = (int)(v & 0xff);
+				break;
 		}
 
 		return 1;
@@ -4100,14 +4186,48 @@ vec_dispatch(int op, struct opnd *ops)
 			case 3:
 				v = Vcr;
 				break;
+			case 4:
+				v = Vaer_vdrm;
+				break;
+			case 5:
+				v = (uint32_t)Vaer_vecs;
+				break;
 		}
 
 		store_opnd(&ops[1], TYPL, v);
 		return 1;
 	}
 
-	if (byte == 0xa8)
-		return 1; /* vsync: single-threaded, in-order sim -> no-op */
+	if (byte == 0xa8) { /* vsync -- synchronize with the vector processor.
+			     *
+			     * There is nothing to WAIT for in an in-order
+			     * single-threaded simulator, but synchronizing is
+			     * also when a vector arithmetic exception recorded
+			     * earlier is reported, and that half is real.  This
+			     * is the answer to "why not fault the instruction
+			     * that divided by zero": the architecture separates
+			     * the point where the exception happens from the
+			     * point where the program is told, and VSYNC is the
+			     * program asking to be told.
+			     *
+			     * The condition stays in VAER for the handler to
+			     * read; software clears it with MTVP 4.  Delivered
+			     * as a TRAP -- the PC is past the VSYNC -- so a
+			     * handler that returns without acknowledging simply
+			     * hears about it again at the next one.
+			     */
+		if (Vaer_vdrm) {
+			int code = Vaer_vecs == VECS_FLTDIV	? G_FPE_FLTDIV
+				   : Vaer_vecs == VECS_RESOP	? G_FPE_FLTINV
+				   : Vaer_vecs == VECS_FLTOVF	? G_FPE_FLTOVF
+				   : Vaer_vecs == VECS_INTOVF	? G_FPE_INTOVF
+								: G_FPE_FLTUND;
+
+			raise_trap_code(8, code);
+		}
+
+		return 1;
+	}
 
 	/* everything else: ops[0] = 16-bit vector control word */
 	int cw = ops[0].val & 0xffff;
@@ -4260,6 +4380,12 @@ vec_dispatch(int op, struct opnd *ops)
 		return 1;
 	}
 
+	int exc = (cw >> 13) & 1; /* control word <13> EXC: enable the two
+				   * exceptions that are optional on the scalar
+				   * side too -- floating underflow and integer
+				   * overflow.  The unconditional ones (reserved
+				   * operand, divide by zero, floating overflow)
+				   * are recorded whether it is set or not. */
 	int vs = byte & 1;	  /* odd opcode = vector-scalar */
 	int dt = (byte >> 1) & 3; /* 0=L,1=G,2=F,3=D */
 	int grp = byte & 0xf8;	  /* operation group: 80 add,88 sub,a0 mul,a8 div,c0 cmp */
@@ -4365,19 +4491,46 @@ vec_dispatch(int op, struct opnd *ops)
 		}
 		else if (dt == 0) { /* longword integer add/sub/mul */
 			uint32_t x = (uint32_t)a, y = (uint32_t)b, z;
+			int64_t wide = grp == 0x80 ? (int64_t)(int32_t)x + (int32_t)y
+				       : grp == 0x88
+					       ? (int64_t)(int32_t)x - (int32_t)y
+					       : (int64_t)(int32_t)x * (int32_t)y;
 
 			z = grp == 0x80 ? x + y : grp == 0x88 ? x - y
 							      : x * y; /* add/sub/mul */
+
+			/* Integer overflow is enable-gated, exactly as the scalar
+			 * unit's is by PSW<IV>; here the enable is per
+			 * instruction, in the control word. */
+			if (exc && wide != (int64_t)(int32_t)z)
+				vec_aex(Vc, VECS_INTOVF);
+
 			r = (uint64_t)z;
 		}
 		else { /* F/D/G float add/sub/mul/div */
 			Vfp fa = vec_unpack(a, dt), fb = vec_unpack(b, dt), fr;
-			int fbn = vec_fbits(dt);
+			int fbn = vec_fbits(dt), ovf;
+
+			/* Recorded before the operation, because afterwards the
+			 * reserved operand and the divide-by-zero are
+			 * indistinguishable: vfp_div has no channel to report a
+			 * zero divisor and returns the reserved-operand pattern
+			 * for it, which is the right VALUE to leave in the
+			 * element but loses which of the two happened. */
+			if (fa.cls == VFP_ROP || fb.cls == VFP_ROP)
+				vec_aex(Vc, VECS_RESOP);
+			else if (grp == 0xa8 && fb.cls == VFP_ZERO)
+				vec_aex(Vc, VECS_FLTDIV);
 
 			fr = grp == 0x80 ? vfp_add(fa, fb, fbn) : grp == 0x88 ? vfp_sub(fa, fb, fbn)
 							  : grp == 0xa0	      ? vfp_mul(fa, fb, fbn)
 									      : vfp_div(fa, fb, fbn);
-			r = vec_pack(fr, dt);
+			r = vec_pack_ovf(fr, dt, &ovf);
+
+			if (ovf > 0)
+				vec_aex(Vc, VECS_FLTOVF);
+			else if (ovf < 0 && exc)
+				vec_aex(Vc, VECS_FLTUND); /* like PSW<FU> */
 		}
 
 		Vreg[Vc][i] = r;

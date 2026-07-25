@@ -451,7 +451,7 @@ fi
 # Each prints "ok"; on failure it exits with the failing test's id (r11), shown
 # here.  See tests/README.md for the convention and tests/opcov.sh for a report
 # of which ISA opcodes the suite exercises.
-for t in intalu intcvt fpfd fpgh fpghx cistr cidec cibit ctrl vec vecfp vecbic misc ashovf hmemop syscov regress; do
+for t in intalu intcvt fpfd fpgh fpghx cistr cidec cibit ctrl vec vecfp vecexc vecbic misc ashovf hmemop syscov regress; do
 	[ -f "$here/$t.s" ] || continue
 	"$AS" -o "$here/$t.out" "$here/$t.s"
 	# `|| rc=$?` (not a bare `;rc=$?`) so a nonzero probe under `set -e` records
