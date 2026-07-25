@@ -68,8 +68,8 @@ _Thread_local uint32_t AltSp;	    /* signal stack pointer (sigstack ss_sp), 0 = 
 _Thread_local uint32_t AltBase;
 _Thread_local uint32_t AltSize;
 int Gsig_onstack[32];		    /* per-signal SV_ONSTACK: run this handler on AltSp */
-volatile sig_atomic_t Pending[32];  /* per-signal pending flags (set by catcher) */
-volatile sig_atomic_t SigRaised;    /* cheap "something may be deliverable" gate */
+_Atomic sig_atomic_t Pending[32];  /* per-signal pending flags (set by catcher) */
+_Atomic sig_atomic_t SigRaised;	   /* cheap "something may be deliverable" gate */
 static int SigPipe[2] = {-1, -1};   /* self-pipe: the async catcher writes each
 				     * signal's siginfo body here; deliver_one/trace_stop
 				     * drain it synchronously (under the GIL), so the
@@ -385,12 +385,25 @@ static void
 on_host_signal(int hs, siginfo_t *hi, void *uc)
 {
 	int g = sig_h2g(hs);
+	int saved_errno = errno;
 	struct gsiginfo gi;
 
 	(void)uc;
 
-	if (!g)
+	/* Save and restore errno across the whole handler.  It writes to the
+	 * self-pipe, and write() sets errno on failure -- EAGAIN when the pipe is
+	 * full is expected and ignored here.  The interrupted code is very often
+	 * apsim reading errno from a syscall it just made: every blocking call
+	 * does `r = read(...); se = errno; gil_block_leave(); errno = se;', and a
+	 * signal landing between the call and the save would hand the guest this
+	 * handler's errno instead of its own.  Found by ThreadSanitizer, which
+	 * calls it "signal handler spoils errno".
+	 */
+
+	if (!g) {
+		errno = saved_errno;
 		return;
+	}
 
 	memset(&gi, 0, sizeof gi);
 
@@ -446,6 +459,7 @@ on_host_signal(int hs, siginfo_t *hi, void *uc)
 
 	Pending[g] = 1;
 	SigRaised = 1;
+	errno = saved_errno;
 }
 
 /* SIG_DFL action for guest signal s: 0 = terminate, 1 = ignore, 2 = stop */

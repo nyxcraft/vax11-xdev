@@ -65,12 +65,7 @@ ever added, the tiers the review proposed are the right shape: per-change
 nightly (NetBSD integration, TSan, longer fuzzing), scheduled (multi-hour
 fuzzing, corpus minimisation).
 
-### 1.3 TSan for the LWP tests — `OPEN`
-
-Not yet run; the reviewer's container rejected the process memory layout. The
-LWP/GIL and signal paths are exactly where it would pay.
-
-### 1.4 Coverage is presence, not semantics — `PARTIAL`
+### 1.3 Coverage is presence, not semantics — `PARTIAL`
 
 `opcov.sh` measures one thing: was each opcode executed at least once. On that
 axis the ISA is **saturated** — 385 of 388, the three remainders being
@@ -85,11 +80,11 @@ syscall personality × error class. The dimensions where defects were actually
 found — condition codes, addressing modes, and the kind of exception a fault
 leaves behind — are pinned by hand-written probes, but that is depth at
 specific points, not breadth. Closing the rest wants generated tests or a
-differential oracle (§1.5); hand-written probes will not get there.
+differential oracle (§1.4); hand-written probes will not get there.
 
 **Effort** large · **Risk** low · **Impact** medium.
 
-### 1.5 Coupled oracle — `PARTIAL`, structural
+### 1.4 Coupled oracle — `PARTIAL`, structural
 
 Probes are assembled with **this project's own assembler**, which shares its ISA
 table with apsim, so a shared error (wrong opcode, operand width, access class)
@@ -104,7 +99,7 @@ implementation (SIMH) and diff register/CC/memory state per instruction. That
 is the single highest-value testing item left, and it is the only one that also
 closes the breadth problem in §1.4.
 
-### 1.6 The NetBSD tier is not hermetic — `OPEN`
+### 1.5 The NetBSD tier is not hermetic — `OPEN`
 
 `tests/netbsd/rescue.sh` depends on host `hostname`, `/etc/shells`, `/proc`,
 live PTYs, a fixed TCP port (18099) and mutable files inside `NBROOT`, so

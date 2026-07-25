@@ -195,7 +195,7 @@ struct glwp {
 	int waitlid;
 	uint32_t waitdep;		    /* _lwp_wait: target lid (0=any, -1=plain park), &departed */
 	int wake_err;			    /* park/wait result handed to the sleeping thread */
-	volatile sig_atomic_t tpending[32]; /* thread-directed pending signals (_lwp_kill) */
+	_Atomic sig_atomic_t tpending[32]; /* thread-directed pending signals (_lwp_kill) */
 	pthread_t th;			    /* the host thread running this LWP */
 	pthread_cond_t cond;		    /* signaled to wake this LWP (unpark / wait done) */
 	int cond_ready;			    /* 1 once `cond` is an initialized object (so a
@@ -341,8 +341,17 @@ extern uint64_t Vmr;
 extern uint64_t Vreg[16][64];
 extern unsigned char **L1[1u << L1BITS];
 extern unsigned long Gil_gen;
-extern volatile sig_atomic_t Pending[32];
-extern volatile sig_atomic_t SigRaised;
+/* Written by the async signal catcher and read by every LWP thread, so these
+ * cross a THREAD boundary as well as a handler boundary.  `volatile
+ * sig_atomic_t' answers only the second question -- it makes the access
+ * indivisible with respect to a handler on the same thread and says nothing
+ * about another thread.  C11 atomics answer both, and on this platform they
+ * remain safe to touch from a handler because they are lock-free.  Sequentially
+ * consistent by default: a plain LOAD compiles to an ordinary move on x86-64,
+ * which is what the interpreter loop does once per instruction, and only the
+ * far rarer stores pay for the ordering. */
+extern _Atomic sig_atomic_t Pending[32];
+extern _Atomic sig_atomic_t SigRaised;
 extern struct glwp Lwp[NLWP];
 extern struct gsiginfo GSI[32];
 extern struct shmatt Shmatt[SHMATT_MAX];

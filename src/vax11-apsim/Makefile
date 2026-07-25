@@ -50,6 +50,18 @@ CFLAGS += -fsanitize=address,undefined -fno-sanitize-recover=undefined \
           -fno-omit-frame-pointer -g
 endif
 
+# `make SAN=thread` instruments with ThreadSanitizer instead.  A separate mode
+# because TSan and ASan cannot coexist, and because it targets a different
+# claim: not "malformed input cannot corrupt memory" but "the GIL actually
+# serializes what it says it serializes".  That is the part of apsim with the
+# most room for a quiet bug -- one host thread per guest LWP, the lock dropped
+# around every blocking syscall, an async signal catcher, and per-LWP state
+# that has already been wrong once (see the memory-fault flags, and the tty
+# stop-signal mirror).
+ifeq ($(SAN),thread)
+CFLAGS += -fsanitize=thread -fno-omit-frame-pointer -g
+endif
+
 TARGET = $(BIN)/vax11-apsim
 
 # apsim is several separately-compiled units sharing apsim.h.  apsim_core.c is
@@ -92,6 +104,32 @@ check-san:
 	$(MAKE) fuzz-smoke
 	$(MAKE) clean all
 
+# The same suite under ThreadSanitizer.  Run through `setarch -R`: TSan needs a
+# predictable address space and refuses to start under this host's ASLR entropy
+# with "unexpected memory mapping".  Disabling randomization for the run is the
+# standard remedy and costs nothing here -- apsim's own behaviour does not
+# depend on layout.  The personality is inherited, so wrapping the harness once
+# covers every apsim it spawns.
+# Reports go to log_path rather than stderr because the harness discards stderr
+# for most probes -- a race would otherwise show only as an unexplained "FAIL
+# (rc=66)", 66 being TSan's own exit code.  One file per apsim process, and the
+# files exist only when there is something in them, so the summary below is
+# empty exactly when the run was clean.
+TSANLOG = tests/tsan.log
+check-tsan:
+	$(MAKE) SAN=thread clean all
+	$(MAKE) -C ../vax11-as
+	rm -f $(TSANLOG).*
+	-cd tests && setarch -R env \
+	    TSAN_OPTIONS=halt_on_error=0:second_deadlock_stack=1:log_path=tsan.log \
+	    ./run.sh
+	@if ls $(TSANLOG).* >/dev/null 2>&1; then \
+	    echo "--- ThreadSanitizer findings ---"; \
+	    grep -h '^SUMMARY: ThreadSanitizer' $(TSANLOG).* | sed 's/ (BuildId.*//' | sort -u; \
+	    echo "(full reports in $(TSANLOG).*)"; exit 1; \
+	else echo "ThreadSanitizer: clean"; fi
+	$(MAKE) clean all
+
 # ---- loader fuzzing (image parsers -- apsim's top hostile-input boundary) ----
 FUZZ         = tests/fuzz
 FUZZCC      ?= clang
@@ -120,4 +158,4 @@ fuzz-smoke: $(FUZZ)/fuzz_load.c apsim_loadparse.c apsim_loadparse.h $(FUZZ)/corp
 	    $(FUZZ)/fuzz_load.c apsim_loadparse.c -o $(FUZZ)/fuzz_smoke
 	$(FUZZ)/fuzz_smoke $(FUZZ)/corpus/*
 
-.PHONY: all clean check test check-san fuzz fuzz-smoke
+.PHONY: all clean check test check-san check-tsan fuzz fuzz-smoke

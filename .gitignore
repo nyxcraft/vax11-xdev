@@ -14,6 +14,9 @@ src/vax11-apsim/tests/fuzz/crash-*
 src/vax11-apsim/tests/fuzz/leak-*
 src/vax11-apsim/tests/fuzz/timeout-*
 src/vax11-apsim/tests/fuzz/oom-*
+# ThreadSanitizer reports (make check-tsan; one file per apsim process, present
+# only when there was something to report)
+src/vax11-apsim/tests/tsan.log.*
 # test-harness build products (tests/run.sh regenerates them)
 src/vax11-apsim/tests/jc
 src/vax11-apsim/tests/*.out
