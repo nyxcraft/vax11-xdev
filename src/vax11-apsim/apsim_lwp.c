@@ -96,20 +96,35 @@ gil_yield(void)
 
 /* Drop the GIL around a host call that may block indefinitely on the guest's
  * behalf, so siblings run meanwhile.  No-op when this is the only LWP.
+ *
+ * enter/leave must be symmetric even if Nlwp changes across the blocking call:
+ * if a sibling exits while we are blocked, Nlwp drops from 2 to 1, and a leave
+ * that re-tested `Nlwp > 1` would skip re-taking the GIL -- so we would return
+ * to interpreting guest code WITHOUT holding it, racing whoever holds it now.
+ * Record the enter-time decision per-LWP (the reviewer's "dropped" token, kept
+ * in thread-local storage) and let leave reacquire iff enter actually dropped.
+ * enter/leave are always a flat pair around one host call, never nested, so a
+ * single per-thread flag suffices.
  */
+
+static _Thread_local int GilDropped;
 
 void
 gil_block_enter(void)
 {
-	if (Nlwp > 1)
+	GilDropped = (Nlwp > 1);
+
+	if (GilDropped)
 		gil_drop();
 }
 
 void
 gil_block_leave(void)
 {
-	if (Nlwp > 1)
+	if (GilDropped) {
 		gil_take();
+		GilDropped = 0;
+	}
 }
 
 /* Blocking waitpid with the GIL dropped: a caught signal interrupts it (EINTR),
@@ -175,6 +190,7 @@ lwp_main_init(void)
 	Lwp[0].deadline = -1;
 	Lwp[0].waitlid = -1;
 	lwp_cond_init(&Lwp[0].cond);
+	Lwp[0].cond_ready = 1;
 	Lwp[0].th = pthread_self();
 	Cur = &Lwp[0];
 	Nlwp = 1;
@@ -189,11 +205,15 @@ lwp_alloc(void)
 	for (i = 0; i < NLWP; i++)
 
 		if (Lwp[i].state == LWP_FREE) {
+			if (Lwp[i].cond_ready)
+				pthread_cond_destroy(&Lwp[i].cond); /* release the recycled slot's condvar first */
+
 			memset(&Lwp[i], 0, sizeof Lwp[i]);
 			Lwp[i].lid = LidNext++;
 			Lwp[i].deadline = -1;
 			Lwp[i].waitlid = -1;
 			lwp_cond_init(&Lwp[i].cond);
+			Lwp[i].cond_ready = 1;
 			return &Lwp[i];
 		}
 
@@ -292,8 +312,14 @@ lwp_park_wait(void)
 
 void
 lwp_wake_waiters(int dead_lid)
-{ 
-	/* an LWP exited: wake _lwp_wait blockers */
+{
+	/* An LWP departed: rouse ONE _lwp_wait blocker so it re-scans and claims
+	 * the zombie itself, atomically under the GIL.  Reaping is deliberately NOT
+	 * done here: if the wake wrote *departed and left the slot a zombie, a
+	 * second _lwp_wait would reap the same departure again, and waking every
+	 * matching waiter would let them all claim one departure.  Waking exactly
+	 * one, which then claims, makes a departure reaped exactly once.
+	 */
 	int i;
 
 	pthread_mutex_lock(&Gil_mtx);
@@ -302,13 +328,11 @@ lwp_wake_waiters(int dead_lid)
 		struct glwp *l = &Lwp[i];
 
 		if (l->state == LWP_PARK && l->waitlid >= 0 && (l->waitlid == 0 || l->waitlid == dead_lid)) {
-			if (l->waitdep)
-				w32(l->waitdep, (uint32_t)dead_lid);
-
 			l->state = LWP_RUN;
 			l->wake_err = 0;
 			l->waitlid = -1;
 			pthread_cond_signal(&l->cond);
+			break; /* one waiter; it claims the zombie on wake */
 		}
 	}
 
@@ -402,28 +426,41 @@ void
 lwp_fork_child_reset(void)
 {
 	int i;
-	struct glwp keep = *Cur;
 
+	/* Construct the GIL from clean storage.  The inherited copies are unlocked
+	 * -- no sibling holds Gil_mtx during guest execution (they are all in a
+	 * kernel block or a condvar wait that released it, per the comment above)
+	 * -- but zero the bytes first so we never pthread_*_init over a live
+	 * object.  The child ends up holding the fresh GIL.
+	 */
+	memset(&Gil_mtx, 0, sizeof Gil_mtx);
+	memset(&Gil_cond, 0, sizeof Gil_cond);
 	pthread_mutex_init(&Gil_mtx, 0);
 	pthread_cond_init(&Gil_cond, 0);
 	Gil_held = 1;
 	Gil_want = 0;
 	Gil_gen = 0;
 
-	for (i = 0; i < NLWP; i++) {
+	/* Every other LWP is gone.  Mark its slot free WITHOUT touching the
+	 * inherited (copied) condvar object -- clearing cond_ready tells lwp_alloc
+	 * to construct a fresh one on reuse rather than destroy the copy. */
+	for (i = 1; i < NLWP; i++) {
 		Lwp[i].state = LWP_FREE;
+		Lwp[i].cond_ready = 0;
 	}
 
+	/* This thread becomes the sole LWP 1.  glwp holds only scheduling
+	 * bookkeeping (the live R[]/CC/Gsigmask/TLS context already belongs to
+	 * this thread), so rebuild it fresh -- copying no pthread objects -- with a
+	 * freshly constructed condvar. */
 	memset(&Lwp[0], 0, sizeof Lwp[0]);
-	Lwp[0] = keep;
 	Lwp[0].lid = 1;
 	Lwp[0].state = LWP_RUN;
 	Lwp[0].deadline = -1;
 	Lwp[0].waitlid = -1;
-	Lwp[0].unpark = 0;
-	Lwp[0].detached = 0;
 	Lwp[0].th = pthread_self();
 	lwp_cond_init(&Lwp[0].cond);
+	Lwp[0].cond_ready = 1;
 	Cur = &Lwp[0];
 	Nlwp = 1;
 	LidNext = 2;

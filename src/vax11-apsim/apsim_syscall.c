@@ -923,6 +923,22 @@ do_syscall(uint32_t code, uint32_t argbase)
 				trace_reopen(); /* child: own trace file */
 				sig_pipe_init(); /* child: own signal self-pipe, not the parent's */
 
+				{ /* POSIX: the child starts with NO pending signals -- the
+				   * parent's Pending[]/GSI[] and the surviving LWP's
+				   * tpending[] do not carry over (the signal MASK does).
+				   * Only the calling thread survives the fork, so its
+				   * tpending is the only per-LWP set to clear. */
+					int gs;
+
+					for (gs = 0; gs < 32; gs++) {
+						Pending[gs] = 0;
+						Cur->tpending[gs] = 0;
+						memset(&GSI[gs], 0, sizeof GSI[gs]);
+					}
+
+					SigRaised = 0;
+				}
+
 				if (Gptrace) {	/* a forked child is untraced and is nobody's tracer
 						* yet: drop inherited channels/table (real ptrace has
 						* no TRACEFORK here) so it starts clean
@@ -1647,11 +1663,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 					hb[i].sem_flg = (int16_t)r16(sp + i * 6 + 4);
 				}
 
+				gil_block_enter(); /* semop can block on the semaphore */
 				if (semop(sid, hb, n) < 0)
 					e = errno;
 				else
 					rv = 0;
 
+				gil_block_leave();
 				free(hb);
 				break;
 			}
@@ -2516,9 +2534,11 @@ do_syscall(uint32_t code, uint32_t argbase)
 		/* ---- more 4.2/4.3 user-mode syscalls ---- */
 
 		case 95: /* fsync(fd) */
-			if (fsync(sysarg(argbase, 0)) < 0)
+			gil_block_enter(); /* can block on disk/network fs */
+			if (fsync((int)sysarg(argbase, 0)) < 0)
 				e = errno;
 
+			gil_block_leave();
 			break;
 
 		case 123: /* fchown(fd, uid, gid) */
@@ -2740,12 +2760,16 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 				for (o = 0; o < len; o += (uint32_t)got) {
 					n = len - o > chunk ? (uint32_t)chunk : len - o;
+					gil_block_enter(); /* file read can block; guest_write below needs the GIL */
 					got = pread(fd, tmp, n, pos + o);
 
-					if (got < 0) {
+					if (got < 0)
 						e = errno;
+
+					gil_block_leave();
+
+					if (got < 0)
 						break;
-					}
 
 					if (got == 0) /* EOF: the rest stays cleared (zero) */
 						break;
@@ -3562,8 +3586,6 @@ do_syscall(uint32_t code, uint32_t argbase)
 		case 312: { /* _lwp_wait(lid, &departed) -- reap/await a departed LWP */
 			int wlid = (int)sysarg(argbase, 0);
 			uint32_t dep = sysarg(argbase, 1);
-			int i;
-			struct glwp *z = 0;
 
 			if (!Knetbsd) {
 				e = EINVAL;
@@ -3572,39 +3594,43 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			lwp_main_init();
 
-			for (i = 0; i < NLWP; i++)
+			for (;;) { /* claim a departed LWP, or block until one departs and retry */
+				struct glwp *z = 0;
+				int i, w;
 
-				if (Lwp[i].state == LWP_ZOMB && (wlid == 0 || Lwp[i].lid == wlid)) {
-					z = &Lwp[i];
+				for (i = 0; i < NLWP; i++) /* claim atomically under the GIL */
+
+					if (Lwp[i].state == LWP_ZOMB && (wlid == 0 || Lwp[i].lid == wlid)) {
+						z = &Lwp[i];
+						break;
+					}
+
+				if (z) {
+					if (dep)
+						w32(dep, (uint32_t)z->lid);
+
+					z->state = LWP_FREE; /* reaped exactly once */
+					rv = 0;
 					break;
 				}
 
-			if (z) {
-				if (dep)
-					w32(dep, (uint32_t)z->lid);
+				if (wlid && !lwp_by_lid(wlid)) { /* target gone (never existed / already reaped) */
+					e = ESRCH;
+					break;
+				}
 
-				z->state = LWP_FREE;
-				rv = 0;
-				break;
+				Cur->state = LWP_PARK; /* block until a departure rouses us, then retry the claim */
+				Cur->deadline = -1;
+				Cur->waitlid = wlid;
+				Cur->waitdep = 0; /* the claim above writes *departed, not the waker */
+				w = lwp_park_wait();
+
+				if (w) { /* interrupted by a signal */
+					e = w;
+					break;
+				}
 			}
 
-			if (wlid && !lwp_by_lid(wlid)) {
-				e = ESRCH;
-				break;
-			}
-
-			Cur->state = LWP_PARK;
-			Cur->deadline = -1; /* block until one exits */
-			Cur->waitlid = wlid;
-			Cur->waitdep = dep;
-			int w = lwp_park_wait();
-
-			if (w)
-				e = w;
-			else
-				rv = 0;
-
-			/* wake writes *departed */
 			break;
 		}
 
@@ -4222,8 +4248,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 			req.tv_sec = (int32_t)r32(rq + 0);
 			req.tv_nsec = (int32_t)r32(rq + 8);
 			memset(&rem, 0, sizeof rem);
+			gil_block_enter(); /* a sleep must not freeze sibling LWPs */
 			err = clock_nanosleep(clk == 3 ? CLOCK_MONOTONIC : CLOCK_REALTIME,
 						(fl & 1) ? TIMER_ABSTIME : 0, &req, &rem);
+			gil_block_leave();
 
 			if (err) {
 				e = err;
@@ -4946,11 +4974,15 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
+			gil_block_enter(); /* pread can block */
 			got = pread((int)sysarg(argbase, 0), t, n, off);
 
 			if (got < 0)
 				e = errno;
-			else {
+
+			gil_block_leave();
+
+			if (got >= 0) {
 				guest_write(gb, t, got);
 				rv = got;
 			}
@@ -4985,11 +5017,15 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			guest_read(gb, t, n);
+			gil_block_enter(); /* pwrite can block */
 			got = pwrite((int)sysarg(argbase, 0), t, n, off);
 
 			if (got < 0)
 				e = errno;
-			else
+
+			gil_block_leave();
+
+			if (got >= 0)
 				rv = got;
 
 			free(t);

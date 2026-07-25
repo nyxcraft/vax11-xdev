@@ -180,6 +180,9 @@ struct glwp {
 	volatile sig_atomic_t tpending[32]; /* thread-directed pending signals (_lwp_kill) */
 	pthread_t th;			    /* the host thread running this LWP */
 	pthread_cond_t cond;		    /* signaled to wake this LWP (unpark / wait done) */
+	int cond_ready;			    /* 1 once `cond` is an initialized object (so a
+					     * recycled slot destroys it before re-init, and
+					     * a fork child's inherited copies are not touched) */
 	uint32_t start_R[16];
 	int start_cc[4];
 	uint32_t start_priv, start_sigmask;

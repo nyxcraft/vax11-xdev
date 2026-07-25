@@ -138,6 +138,18 @@ if [ "$rc" = 137 ]; then
 	echo "ok    _lwp_kill(SIGKILL) interrupts a target blocked in a host read"
 else echo "FAIL  (rc=$rc; 124=timeout means the blocked read was not interrupted)"; fail=1; fi
 
+# Fork must not carry the parent's pending signals into the child (POSIX): the
+# parent blocks+raises SIGUSR1 then forks; the child unblocks it and must survive
+# (empty pending set) to print "ok".  A child that inherited the pending signal
+# is terminated by SIG_DFL before printing.
+"$AS" -o "$here/forkpend.out" "$here/forkpend.s"
+printf '%-8s ' forkpend
+if out=$(APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/forkpend.out" 2>&1) && [ "$out" = "ok" ]; then
+	echo "ok    fork child starts with an empty pending-signal set"
+else
+	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
+fi
+
 # ---- CPU instruction coverage: one self-checking probe per instruction group.
 # Each prints "ok"; on failure it exits with the failing test's id (r11), shown
 # here.  See tests/README.md for the convention and tests/opcov.sh for a report
