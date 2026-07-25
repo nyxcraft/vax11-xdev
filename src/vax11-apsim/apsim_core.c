@@ -556,24 +556,34 @@ storen(uint32_t a, int nb, uint32_t v)
 
 static _Thread_local int OpndFault;
 
-/* Set when an operand's VALUE (rather than its addressing mode) is
- * architecturally illegal -- a variable-bit-field size above 32, a POLY degree
- * above 31, a PSW mask with reserved bits set.  The VAX takes a reserved-operand
- * fault; apsim used to clamp or ignore, quietly computing a result the hardware
- * would never produce.  Instruction handlers set this and break; exec() rewinds
- * to the instruction and delivers SIGILL, so the instruction does not execute.
- * ResOpWhat names the offending operand for the diagnostic.
+/* Set when an instruction must take a mandatory FAULT: the instruction does not
+ * complete, its destination is left untouched, and exec() rewinds to it and
+ * delivers a signal.  ResOpFault holds that signal (0 = none) and ResOpWhat
+ * names the cause for the diagnostic.  Two kinds occur:
+ *
+ *   SIGILL  reserved OPERAND -- the value is architecturally illegal: a
+ *           variable-bit-field size above 32, a POLY degree above 31, a PSW
+ *           mask with reserved bits set, or a floating operand in the VAX
+ *           reserved encoding (sign=1, exponent=0).
+ *   SIGFPE  arithmetic fault -- floating overflow or floating divide-by-zero.
+ *           These are faults on the VAX, not traps: nothing is stored.
+ *
+ * apsim used to clamp, ignore, or saturate in every one of these cases, quietly
+ * producing a result the hardware would never have produced.
  */
 
 static _Thread_local int ResOpFault;
 static _Thread_local const char *ResOpWhat;
 
-#define RESERVED_OPERAND(what)      \
+#define RAISE_INSN_FAULT(sig, what) \
 	do {                        \
 		ResOpWhat = (what); \
-		ResOpFault = 1;     \
+		ResOpFault = (sig); \
 	}                           \
 	while (0)
+
+#define RESERVED_OPERAND(what) RAISE_INSN_FAULT(4, (what)) /* SIGILL */
+#define FP_FAULT(what) RAISE_INSN_FAULT(8, (what))	   /* SIGFPE */
 
 static void
 decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
@@ -2868,15 +2878,17 @@ exec(void)
 			die("unimplemented opcode 0x%02x %s (pc=0x%08x)", op, od->name, opc_pc);
 		}
 
-		if (ResOpFault) { /* reserved operand: the instruction does not execute */
+		if (ResOpFault) { /* mandatory fault: the instruction does not execute */
+			int fsig = ResOpFault;
+
 			ResOpFault = 0;
 			R[PC] = opc_pc;
 
-			if (raise_trap(4))
-				continue; /* -> SIGILL (default action terminates) */
+			if (raise_trap(fsig))
+				continue; /* SIGILL/SIGFPE (default action terminates) */
 
-			die("reserved operand (%s) in %s, and SIGILL is ignored/blocked (pc=0x%08x)",
-			    ResOpWhat, od->name, opc_pc);
+			die("%s in %s, and signal %d is ignored/blocked (pc=0x%08x)",
+			    ResOpWhat, od->name, fsig, opc_pc);
 		}
 
 		if (TraceStep) {
@@ -2913,7 +2925,12 @@ exec(void)
 static Vfp
 vfp_op(struct opnd *o, int isd)
 {
-	return isd ? vfp_unpack_d(o->val, o->val2) : vfp_unpack_f(o->val);
+	Vfp v = isd ? vfp_unpack_d(o->val, o->val2) : vfp_unpack_f(o->val);
+
+	if (v.cls == VFP_ROP) /* sign=1, exp=0: the VAX reserved encoding */
+		RESERVED_OPERAND("reserved floating operand");
+
+	return v;
 }
 
 static void
@@ -2928,14 +2945,32 @@ vfp_setcc(Vfp v)
 static int
 vfp_store(struct opnd *o, Vfp v, int isd)
 {
-	if (isd) {
-		uint32_t lo, hi;
+	uint32_t lo, hi, f;
+	int ovf;
 
-		vfp_pack_d(v, &lo, &hi);
+	if (ResOpFault) /* a fault is already pending: leave the destination alone */
+		return 1;
+
+	if (isd) {
+		vfp_pack_d_ovf(v, &lo, &hi, &ovf);
+
+		if (ovf) {
+			FP_FAULT("floating overflow");
+			return 1;
+		}
+
 		store_opnd_q(o, lo, hi);
 	}
-	else
-		store_opnd(o, TYPF, vfp_pack_f(v));
+	else {
+		f = vfp_pack_f_ovf(v, &ovf);
+
+		if (ovf) {
+			FP_FAULT("floating overflow");
+			return 1;
+		}
+
+		store_opnd(o, TYPF, f);
+	}
 
 	vfp_setcc(v);
 
@@ -2950,15 +2985,30 @@ vfp_store(struct opnd *o, Vfp v, int isd)
 static Vfp
 vfp_op_g(struct opnd *o)
 {
-	return vfp_unpack_g(o->val, o->val2);
+	Vfp v = vfp_unpack_g(o->val, o->val2);
+
+	if (v.cls == VFP_ROP)
+		RESERVED_OPERAND("reserved floating operand");
+
+	return v;
 }
 
 static int
 vfp_store_g(struct opnd *o, Vfp v)
 {
 	uint32_t lo, hi;
+	int ovf;
 
-	vfp_pack_g(v, &lo, &hi);
+	if (ResOpFault)
+		return 1;
+
+	vfp_pack_g_ovf(v, &lo, &hi, &ovf);
+
+	if (ovf) {
+		FP_FAULT("floating overflow");
+		return 1;
+	}
+
 	store_opnd_q(o, lo, hi);
 	vfp_setcc(v);
 	return 1;
@@ -2967,7 +3017,12 @@ vfp_store_g(struct opnd *o, Vfp v)
 static Hfp
 hfp_op(struct opnd *o)
 {
-	return hfp_unpack(o->val, o->val2, o->val3, o->val4);
+	Hfp v = hfp_unpack(o->val, o->val2, o->val3, o->val4);
+
+	if (v.cls == VFP_ROP)
+		RESERVED_OPERAND("reserved floating operand");
+
+	return v;
 }
 
 static void
@@ -2983,11 +3038,82 @@ static int
 hfp_store(struct opnd *o, Hfp v)
 {
 	uint32_t a, b, c, d;
+	int ovf;
 
-	hfp_pack(v, &a, &b, &c, &d);
+	if (ResOpFault)
+		return 1;
+
+	hfp_pack_ovf(v, &a, &b, &c, &d, &ovf);
+
+	if (ovf) {
+		FP_FAULT("floating overflow");
+		return 1;
+	}
+
 	store_opnd_o(o, a, b, c, d);
 	hfp_setcc(v);
 	return 1;
+}
+
+/* Floating divide with the VAX's divide-by-zero FAULT.  vaxfp's vfp_div/hfp_div
+ * return a reserved operand for a zero divisor because they have no channel to
+ * signal one; the architecture requires an ARITHMETIC fault here (SIGFPE), a
+ * different signal from the reserved-operand fault (SIGILL), so the distinction
+ * is drawn at this layer.  (The vector unit's divide is deliberately not routed
+ * through this: vector arithmetic exceptions are recorded in vector state rather
+ * than faulting the scalar instruction.)
+ */
+
+static Vfp
+fdiv(Vfp a, Vfp b, int fb)
+{
+	if (b.cls == VFP_ZERO) {
+		FP_FAULT("floating divide by zero");
+		return a;
+	}
+
+	return vfp_div(a, b, fb);
+}
+
+static Hfp
+hdiv(Hfp a, Hfp b)
+{
+	if (b.cls == VFP_ZERO) {
+		FP_FAULT("floating divide by zero");
+		return a;
+	}
+
+	return hfp_div(a, b);
+}
+
+/* EMOD's multiplier-extension operand.  mulrx supplies additional LOW-ORDER
+ * fraction bits that widen the multiplier before the product is formed: 8 bits
+ * for F and D, 11 for G, 15 for H.  apsim ignored the operand outright, so every
+ * EMOD produced a slightly wrong product -- and therefore a wrong integer/
+ * fraction split, which is the whole point of the instruction.
+ *
+ * The bits land immediately below the multiplier's existing significand, and the
+ * unpackers leave exactly that much room: vfp_unpack puts the significand's LSB
+ * at bit 40 (F, 24 bits), bit 8 (D, 56) and bit 11 (G, 53), and hfp_unpack at
+ * bit 15 (H, 113) -- so the extension occupies [lsb-bits, lsb-1].
+ */
+
+static Vfp
+vfp_extend(Vfp v, uint32_t ext, int bits, int lsb)
+{
+	if (v.cls == VFP_NORM)
+		v.sig |= (uint64_t)(ext & ((1u << bits) - 1)) << (lsb - bits);
+
+	return v;
+}
+
+static Hfp
+hfp_extend(Hfp v, uint32_t ext, int bits, int lsb)
+{
+	if (v.cls == VFP_NORM)
+		v.sig |= (__uint128_t)(ext & ((1u << bits) - 1)) << (lsb - bits);
+
+	return v;
 }
 
 static int
@@ -3014,10 +3140,10 @@ fp_dispatch_gh(int op, struct opnd *ops)
 			return vfp_store_g(&ops[2], vfp_mul(vfp_op_g(&ops[0]), vfp_op_g(&ops[1]), VAXFP_FBITS_G));
 		
 		case 0x146:
-			return vfp_store_g(&ops[1], vfp_div(vfp_op_g(&ops[1]), vfp_op_g(&ops[0]), VAXFP_FBITS_G));
+			return vfp_store_g(&ops[1], fdiv(vfp_op_g(&ops[1]), vfp_op_g(&ops[0]), VAXFP_FBITS_G));
 		
 		case 0x147:
-			return vfp_store_g(&ops[2], vfp_div(vfp_op_g(&ops[1]), vfp_op_g(&ops[0]), VAXFP_FBITS_G));
+			return vfp_store_g(&ops[2], fdiv(vfp_op_g(&ops[1]), vfp_op_g(&ops[0]), VAXFP_FBITS_G));
 		
 		case 0x150: { /* movg -- MOV preserves C */
 			int savec = CC_C, rc = vfp_store_g(&ops[1], vfp_op_g(&ops[0]));
@@ -3143,12 +3269,20 @@ fp_dispatch_gh(int op, struct opnd *ops)
 
 		case 0x154: { /* emodg mulr, mulrx.rw, muld, int.wl, fract.wg */
 			Vfp mulr = vfp_op_g(&ops[0]), muld = vfp_op_g(&ops[2]);
-			Vfp prod = vfp_mul(mulr, muld, VAXFP_FBITS_G); /* mulrx extension bits ignored */
-			int32_t ip = vfp_to_long(prod, 0);
-			Vfp fp = vfp_sub(prod, vfp_from_long(ip), VAXFP_FBITS_G);
+			Vfp prod, fp;
+			int32_t ip;
+			int iovf;
+
+			/* mulrx widens the multiplier by 11 low-order fraction bits;
+			 * the product is formed unrounded (see emodf/emodd above) */
+			mulr = vfp_extend(mulr, ops[1].val, 11, 11);
+			prod = vfp_mul(mulr, muld, 63);
+			ip = vfp_to_long_ovf(prod, 0, &iovf);
+			fp = vfp_sub(prod, vfp_from_long(ip), VAXFP_FBITS_G);
 
 			store_opnd(&ops[3], TYPL, (uint32_t)ip);
 			vfp_store_g(&ops[4], fp);
+			CC_V = iovf;
 			return 1;
 		}
 
@@ -3173,10 +3307,10 @@ fp_dispatch_gh(int op, struct opnd *ops)
 			return hfp_store(&ops[2], hfp_mul(hfp_op(&ops[0]), hfp_op(&ops[1]))); /* mulh3 */
 
 		case 0x166:
-			return hfp_store(&ops[1], hfp_div(hfp_op(&ops[1]), hfp_op(&ops[0]))); /* divh2 */
+			return hfp_store(&ops[1], hdiv(hfp_op(&ops[1]), hfp_op(&ops[0]))); /* divh2 */
 
 		case 0x167:
-			return hfp_store(&ops[2], hfp_div(hfp_op(&ops[1]), hfp_op(&ops[0]))); /* divh3 */
+			return hfp_store(&ops[2], hdiv(hfp_op(&ops[1]), hfp_op(&ops[0]))); /* divh3 */
 
 		case 0x170: { /* movh -- MOV preserves C */
 			int savec = CC_C, rc = hfp_store(&ops[1], hfp_op(&ops[0]));
@@ -3347,12 +3481,19 @@ fp_dispatch_gh(int op, struct opnd *ops)
 		}
 
 		case 0x174: { /* emodh mulr,mulrx.rw,muld,int.wl,fract.wh */
-			Hfp mulr = hfp_op(&ops[0]), muld = hfp_op(&ops[2]), prod = hfp_mul(mulr, muld);
-			int32_t ip = hfp_to_long(prod, 0);
-			Hfp fp = hfp_sub(prod, hfp_from_long(ip));
+			Hfp mulr = hfp_op(&ops[0]), muld = hfp_op(&ops[2]), prod, fp;
+			int32_t ip;
+			int iovf;
+
+			/* mulrx widens the multiplier by 15 low-order fraction bits */
+			mulr = hfp_extend(mulr, ops[1].val, 15, 15);
+			prod = hfp_mul(mulr, muld);
+			ip = hfp_to_long_ovf(prod, 0, &iovf);
+			fp = hfp_sub(prod, hfp_from_long(ip));
 
 			store_opnd(&ops[3], TYPL, (uint32_t)ip);
 			hfp_store(&ops[4], fp);
+			CC_V = iovf;
 			return 1;
 		}
 	}
@@ -3847,13 +3988,26 @@ fp_dispatch(int op, struct opnd *ops, int type)
 		case 0x54:
 		case 0x74: { /* emodf/emodd: extended multiply, split int/fract (soft) */
 			int isd = (op & 0x20) != 0, fb = isd ? VAXFP_FBITS_D : VAXFP_FBITS_F;
-			Vfp mulr = vfp_op(&ops[0], isd), muld = vfp_op(&ops[2], isd); /* mulrx (ops[1]) extension ignored */
-			Vfp prod = vfp_mul(mulr, muld, fb);
-			int32_t ip = vfp_to_long(prod, 0);
-			Vfp fp = vfp_sub(prod, vfp_from_long(ip), fb);
+			Vfp mulr = vfp_op(&ops[0], isd), muld = vfp_op(&ops[2], isd);
+			Vfp prod, fp;
+			int32_t ip;
+			int iovf;
+
+			/* mulrx widens the multiplier by 8 low-order fraction bits.
+			 * The product is formed at FULL internal precision (fbits 63 =
+			 * no rounding) rather than rounded to the destination format
+			 * first: EMOD exists to split an exact product into integer and
+			 * fraction, and rounding beforehand discards exactly the low
+			 * bits the extension contributes.  The fraction rounds to the
+			 * destination format when it is stored, as it should. */
+			mulr = vfp_extend(mulr, ops[1].val, 8, isd ? 8 : 40);
+			prod = vfp_mul(mulr, muld, 63);
+			ip = vfp_to_long_ovf(prod, 0, &iovf);
+			fp = vfp_sub(prod, vfp_from_long(ip), fb);
 
 			store_opnd(&ops[3], TYPL, (uint32_t)ip);
 			vfp_store(&ops[4], fp, isd);
+			CC_V = iovf; /* integer part did not fit a longword */
 			return 1;
 		}
 
@@ -3966,11 +4120,11 @@ fp_dispatch(int op, struct opnd *ops, int type)
 
 		case 0x46:
 		case 0x66:
-			return vfp_store(&ops[1], vfp_div(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
+			return vfp_store(&ops[1], fdiv(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
 
 		case 0x47:
 		case 0x67:
-			return vfp_store(&ops[2], vfp_div(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
+			return vfp_store(&ops[2], fdiv(vfp_op(&ops[1], isd), vfp_op(&ops[0], isd), fb), isd);
 	}
 
 	(void)type;

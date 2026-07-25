@@ -258,6 +258,19 @@ else
 	echo "FAIL (rc=$rc; 20+N = case N decoded instead of faulting)"; fail=1
 fi
 
+# Floating-point exceptional semantics: reserved operands, overflow and
+# divide-by-zero are FAULTS on the VAX (nothing is stored), and EMOD must honour
+# its multiplier-extension operand -- apsim used to propagate, saturate, and
+# ignore respectively, the last being silently wrong arithmetic.
+"$AS" -o "$here/fpexc.out" "$here/fpexc.s"
+printf '%-8s ' fpexc
+rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/fpexc.out" 2>/dev/null) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    FP reserved-operand/overflow/div0 fault; EMOD multiplier extension"
+else
+	echo "FAIL (rc=$rc; 20+N = fault case N did not fault)"; fail=1
+fi
+
 # Mandatory architectural trap: integer divide-by-zero with no handler must kill
 # the guest with SIGFPE (guest signal 8 -> apsim exit 128+8=136), not silently
 # set V and continue.

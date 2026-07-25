@@ -96,51 +96,64 @@ static void vfp_round_sig(uint64_t *sigp, int *expp, int fbits)
 }
 
 /* ---- pack (rounds to the given precision) ---------------------------- */
-static uint32_t vfp_pack_f(Vfp x)
+/* The *_ovf pack variants report through *ovf whether the rounded result was too
+ * large for the format.  A VAX floating overflow is a FAULT -- the destination is
+ * left untouched and the instruction traps -- so the caller needs to know before
+ * it stores anything; the saturated value returned here is what the old
+ * always-store path produced and is never used once the fault is raised.  The
+ * plain names remain as wrappers for callers that cannot fault (constant folding
+ * in the assembler, and the CC-only paths). */
+static uint32_t vfp_pack_f_ovf(Vfp x, int *ovf)
 {
 	uint64_t sig; int exp, e;
+	*ovf=0;
 	if(x.cls==VFP_ZERO) return x.sign?0x00008000u:0;   /* keep sign? VAX +0 only */
 	if(x.cls==VFP_ROP)  return 0x00008000u;		   /* reserved operand */
 	sig=x.sig; exp=x.exp;
 	vfp_round_sig(&sig,&exp,VAXFP_FBITS_F);
 	e = exp + 192;
-	if(e>255){ return x.sign?0xffff8000u:0xffff7f00u; } /* overflow: ~huge */
+	if(e>255){ *ovf=1; return x.sign?0xffff8000u:0xffff7f00u; } /* overflow: ~huge */
 	if(e<1)   return x.sign?0x00008000u:0;		   /* underflow -> 0 (or ROP) */
 	{ uint32_t frac=(uint32_t)((sig>>40)&0x7fffff);
 	  uint32_t bits=((uint32_t)x.sign<<15)|((uint32_t)e<<7)|((frac>>16)&0x7f);
 	  bits |= (frac&0xffff)<<16;
 	  return bits; }
 }
-static void vfp_pack_d(Vfp x, uint32_t *lo, uint32_t *hi)
+static uint32_t vfp_pack_f(Vfp x){ int o; return vfp_pack_f_ovf(x,&o); }
+static void vfp_pack_d_ovf(Vfp x, uint32_t *lo, uint32_t *hi, int *ovf)
 {
 	uint64_t sig; int exp, e;
+	*ovf=0;
 	if(x.cls==VFP_ZERO){ *lo=x.sign?0x8000u:0; *hi=0; return; }
 	if(x.cls==VFP_ROP){ *lo=0x8000u; *hi=0; return; }
 	sig=x.sig; exp=x.exp;
 	vfp_round_sig(&sig,&exp,VAXFP_FBITS_D);
 	e = exp + 192;
-	if(e>255){ *lo=x.sign?0xffff8000u:0xffff7f00u; *hi=0xffffffffu; return; }
+	if(e>255){ *ovf=1; *lo=x.sign?0xffff8000u:0xffff7f00u; *hi=0xffffffffu; return; }
 	if(e<1){ *lo=x.sign?0x8000u:0; *hi=0; return; }
 	{ uint64_t frac=(sig>>8)&(((uint64_t)1<<55)-1);
 	  *lo=((uint32_t)x.sign<<15)|((uint32_t)e<<7)|((uint32_t)(frac>>48)&0x7f);
 	  *lo|=((uint32_t)(frac>>32)&0xffff)<<16;
 	  *hi=((uint32_t)(frac>>16)&0xffff)|((uint32_t)(frac&0xffff)<<16); }
 }
-static void vfp_pack_g(Vfp x, uint32_t *lo, uint32_t *hi)
+static void vfp_pack_d(Vfp x, uint32_t *lo, uint32_t *hi){ int o; vfp_pack_d_ovf(x,lo,hi,&o); }
+static void vfp_pack_g_ovf(Vfp x, uint32_t *lo, uint32_t *hi, int *ovf)
 {
 	uint64_t sig; int exp, e;
+	*ovf=0;
 	if(x.cls==VFP_ZERO){ *lo=x.sign?0x8000u:0; *hi=0; return; }
 	if(x.cls==VFP_ROP){ *lo=0x8000u; *hi=0; return; }
 	sig=x.sig; exp=x.exp;
 	vfp_round_sig(&sig,&exp,VAXFP_FBITS_G);
 	e = exp + 1088;
-	if(e>2047){ *lo=x.sign?0xffff8000u:0xfff0u; *hi=0xffffffffu; return; }
+	if(e>2047){ *ovf=1; *lo=x.sign?0xffff8000u:0xfff0u; *hi=0xffffffffu; return; }
 	if(e<1){ *lo=x.sign?0x8000u:0; *hi=0; return; }
 	{ uint64_t frac=(sig>>11)&(((uint64_t)1<<52)-1);
 	  *lo=((uint32_t)x.sign<<15)|((uint32_t)e<<4)|((uint32_t)(frac>>48)&0xf);
 	  *lo|=((uint32_t)(frac>>32)&0xffff)<<16;
 	  *hi=((uint32_t)(frac>>16)&0xffff)|((uint32_t)(frac&0xffff)<<16); }
 }
+static void vfp_pack_g(Vfp x, uint32_t *lo, uint32_t *hi){ int o; vfp_pack_g_ovf(x,lo,hi,&o); }
 
 /* ---- constructors ---------------------------------------------------- */
 static Vfp vfp_zero(void){ Vfp x; x.cls=VFP_ZERO; x.sign=0; x.exp=0; x.sig=0; return x; }
@@ -259,8 +272,6 @@ static int32_t vfp_to_long_ovf(Vfp v, int roundf, int *ovf)
 	  return v.sign ? -(int32_t)ip : (int32_t)ip; }
 }
 
-static int32_t vfp_to_long(Vfp v, int roundf)
-{ int o; return vfp_to_long_ovf(v, roundf, &o); }
 
 /* ---- convert D<->F (re-round the same value to the other precision) --- */
 static Vfp vfp_round_to(Vfp x, int fbits)
@@ -303,12 +314,13 @@ static void hfp_round(__uint128_t *sigp, int *expp)
 	r &= ~(((__uint128_t)1<<15)-1);
 	*sigp=r;
 }
-static void hfp_pack(Hfp x, uint32_t *v0,uint32_t *v1,uint32_t *v2,uint32_t *v3)
+static void hfp_pack_ovf(Hfp x, uint32_t *v0,uint32_t *v1,uint32_t *v2,uint32_t *v3, int *ovf)
 {
 	__uint128_t sig; int exp,e;
+	*ovf=0;
 	if(x.cls!=VFP_NORM){ *v0=(x.cls==VFP_ROP||x.sign)?0x8000u:0; *v1=*v2=*v3=0; return; }
 	sig=x.sig; exp=x.exp; hfp_round(&sig,&exp); e=exp+16512;
-	if(e>0x7fff){ *v0=x.sign?0xffff8000u:0xfff8u; *v1=*v2=*v3=0xffffffffu; return; }
+	if(e>0x7fff){ *ovf=1; *v0=x.sign?0xffff8000u:0xfff8u; *v1=*v2=*v3=0xffffffffu; return; }
 	if(e<1){ *v0=x.sign?0x8000u:0; *v1=*v2=*v3=0; return; }
 	{ __uint128_t frac=(sig>>15)&((((__uint128_t)1)<<112)-1);
 	  uint32_t w1=(uint32_t)(frac>>96)&0xffff, w2=(uint32_t)(frac>>80)&0xffff, w3=(uint32_t)(frac>>64)&0xffff,
@@ -316,6 +328,8 @@ static void hfp_pack(Hfp x, uint32_t *v0,uint32_t *v1,uint32_t *v2,uint32_t *v3)
 	  *v0 = ((uint32_t)x.sign<<15)|((uint32_t)e) | (w1<<16);
 	  *v1 = w2 | (w3<<16); *v2 = w4 | (w5<<16); *v3 = w6 | (w7<<16); }
 }
+static void hfp_pack(Hfp x, uint32_t *v0,uint32_t *v1,uint32_t *v2,uint32_t *v3)
+{ int o; hfp_pack_ovf(x,v0,v1,v2,v3,&o); }
 static Hfp hfp_from_long(int32_t v)
 { Hfp x; uint64_t m; int sh;
   if(v==0) return hfp_zero();
@@ -396,8 +410,6 @@ static int32_t hfp_to_long_ovf(Hfp v, int roundf, int *ovf)
     return v.sign?-(int32_t)(uint32_t)ip:(int32_t)(uint32_t)ip; }
 }
 
-static int32_t hfp_to_long(Hfp v, int roundf)
-{ int o; return hfp_to_long_ovf(v, roundf, &o); }
 /* H <-> F/D/G: move the value between the 128-bit and 64-bit significand forms
  * (caller rounds to the target precision via vfp_round_to / hfp_round). */
 static Vfp hfp_to_vfp(Hfp h)

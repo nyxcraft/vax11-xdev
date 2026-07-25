@@ -3301,6 +3301,78 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
+			/* CTL_HW.HW_PHYSMEM/USERMEM (5/6, int) and their 64-bit forms
+			 * (13/14, quad).  apsim has no memory of its own to report, so it
+			 * states a plausible fixed size for a large VAX; the value is
+			 * cosmetic (ps computes %MEM from it).  It matters that SOMETHING
+			 * is reported: unknown sysctl nodes below succeed with an empty
+			 * result, so ps read total memory as 0 and divided by it -- which
+			 * silently produced nonsense until the floating divide-by-zero
+			 * became the fault the architecture requires. */
+			if (top == 6 && (sub == 5 || sub == 6)) {
+				if (oldp && want >= 4)
+					w32(oldp, 64u * 1024 * 1024);
+
+				if (oldlenp)
+					w32(oldlenp, 4);
+
+				rv = 0;
+				break;
+			}
+
+			if (top == 6 && (sub == 13 || sub == 14)) { /* ..._PHYSMEM64/USERMEM64 */
+				if (oldp && want >= 8) {
+					w32(oldp, 64u * 1024 * 1024);
+					w32(oldp + 4, 0);
+				}
+
+				if (oldlenp)
+					w32(oldlenp, 8);
+
+				rv = 0;
+				break;
+			}
+
+			if (top == 6 && sub == 4) { /* CTL_HW.HW_BYTEORDER -- VAX is little-endian */
+				if (oldp && want >= 4)
+					w32(oldp, 1234);
+
+				if (oldlenp)
+					w32(oldlenp, 4);
+
+				rv = 0;
+				break;
+			}
+
+			if (top == 6 && sub == 11) { /* CTL_HW.HW_ALIGNBYTES (VAX: longword) */
+				if (oldp && want >= 4)
+					w32(oldp, 3);
+
+				if (oldlenp)
+					w32(oldlenp, 4);
+
+				rv = 0;
+				break;
+			}
+
+			/* CTL_KERN.KERN_FSCALE (49) and KERN_CCPU (50): the fixed-point
+			 * scale and load-decay constants.  ps divides p_pctcpu by fscale
+			 * to get a percentage -- with the node unimplemented it read zero
+			 * and divided by it, which produced silent nonsense until the
+			 * floating divide-by-zero became the fault the VAX requires.
+			 * NetBSD's values: FSCALE = 1<<FSHIFT = 2048, and ccpu is
+			 * exp(-1/20) in that scale = 0.95122942 * 2048 = 1948. */
+			if (top == 1 && (sub == 49 || sub == 50)) {
+				if (oldp && want >= 4)
+					w32(oldp, sub == 49 ? 2048 : 1948);
+
+				if (oldlenp)
+					w32(oldlenp, 4);
+
+				rv = 0;
+				break;
+			}
+
 			if (top == 6 && sub == 7) { /* CTL_HW.HW_PAGESIZE */
 				if (oldp && want >= 4)
 					w32(oldp, PGSZ);
