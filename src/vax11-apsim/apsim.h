@@ -309,6 +309,7 @@ extern uint32_t Gsig_flags[32];
 extern uint32_t Gsig_mask[32];
 extern uint32_t NB_interp_base;
 extern uint32_t NB_lwpctl;
+#define GMMAP_BASE 0x40000000u /* base of the anonymous-mmap bump arena */
 extern uint32_t NB_mmap_next;
 extern uint32_t NB_phdr_va, NB_phent, NB_phnum, NB_entry;
 extern uint32_t NB_ps_strings;
@@ -348,6 +349,10 @@ int pt_is_internal(int fd);
 int pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long int *prv);
 int pt_wait(int wpid, int *hst, int opts, int *rpid);
 int put_guest_statvfs(uint32_t g, const char *hpath, int fd);
+void mem_region_add(uint32_t lo, uint32_t hi); /* guest ranges touchable before first fault */
+void mem_region_reset(void);
+extern int InSyscall; /* suppress memory faults while marshalling syscall args */
+extern int MemChk;    /* enable guest memory-fault checking (set once loaded) */
 int raise_fault(int s);
 int raise_trap(int s);
 int semcmd_g2h(int c);

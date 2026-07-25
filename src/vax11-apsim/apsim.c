@@ -163,6 +163,8 @@ main(int argc, char **argv)
 
 	(void)i;
 	gil_take(); /* the initial thread (LWP 1) holds the GIL to run */
+	MemChk = 1; /* the address space is built; from here an unaccounted first
+		     * touch is the guest's own wild pointer, not apsim loading */
 	exec();
 	return 0;
 }

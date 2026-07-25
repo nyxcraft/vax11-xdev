@@ -184,19 +184,23 @@ is a belt-and-braces item: mapping the unmappable onto `EIO` would close it.
 
 **Effort** trivial · **Risk** low · **Impact** low (unreachable in practice).
 
-### 3.4 Other ABI shortfalls — `OPEN`
+### 3.4 Other ABI shortfalls — `PARTIAL`
 
-- **`stat` time fields** — 64-bit `time_t` layout nuances across the NetBSD
-  `compat_50` boundary are not exhaustively verified.
+- **A bad pointer in a SYSCALL argument should be `EFAULT`.** Guest memory now
+  faults for the guest's own accesses, but the check is suppressed while a
+  syscall marshals its arguments: apsim reads on the guest's behalf there, and a
+  kernel reports a bad address as `EFAULT` rather than a signal. Wiring that
+  through means every marshalling helper (`gstr`, `guest_read`, `sysarg`) needs
+  a failure path back to the case, which is a wide change.
 - **`*at` resolution** — the dirfd is honoured, but resolution is not modelled
-  as strictly parent-relative in all cases; absolute paths take the guest-root
-  mapping and the host call ignores its dirfd, which composes correctly but has
-  not been audited case by case.
-- **Argument validation is best-effort.** Invalid pointers/lengths generally
-  produce a host error rather than a deliberate `EFAULT`/`EINVAL` decided by
-  apsim.
+  as strictly parent-relative in every case; it composes correctly and has not
+  been audited case by case.
 - **`sigaltstack` state** is tracked (`Gonstack`, `AltSp`) but the full
-  save/restore semantics across nested handlers are not verified.
+  save/restore semantics across nested handlers are unverified.
+
+Checked and found sound, so no longer listed: `stat`'s 64-bit time fields
+(verified against known mtimes either side of the 2038 boundary — `ls -l` shows
+1999, 2026 and 2040 correctly).
 
 ### 3.5 Personality dispatch shape — `OPEN`, architectural
 

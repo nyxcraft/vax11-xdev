@@ -16,12 +16,107 @@
 
 unsigned char **L1[1u << L1BITS];     /* [1024] -> [1024] -> page */
 
+/* ---- which guest addresses exist ---------------------------------------- *
+ * A real kernel faults an access outside the process's mappings.  apsim used to
+ * read ANY address as zero and allocate on ANY write, so a guest's wild pointer
+ * silently "worked".  That hid the SIGSEGV a real VAX delivers -- precisely the
+ * crash you run apsim (and its gdb channel) to reproduce -- and let a runaway
+ * loop turn the 4 GB address space into host memory a page at a time.
+ *
+ * The regions below are the ones a guest may touch BEFORE the page exists:
+ * demand-zero bss, fresh stack, and freshly mmap'd anonymous memory.  They are
+ * registered by the loader, the stack setup and mmap.  Anything already mapped
+ * stays valid whatever its origin, so this only ever rejects the FIRST touch of
+ * a page nothing accounts for.
+ */
+
+int shm_att_of(uint32_t va);
+
+#define NVREG 32
+static struct {
+	uint32_t lo, hi;
+} MemReg[NVREG];
+static int Nmemreg;
+
+void
+mem_region_add(uint32_t lo, uint32_t hi)
+{
+	if (hi <= lo)
+		return;
+
+	if (Nmemreg < NVREG) {
+		MemReg[Nmemreg].lo = lo;
+		MemReg[Nmemreg].hi = hi;
+		Nmemreg++;
+	}
+	else
+		fprintf(stderr, "apsim: guest memory-region table full, [%08x,%08x) not tracked\n", lo, hi);
+}
+
+void
+mem_region_reset(void)
+{
+	Nmemreg = 0;
+}
+
+static int
+va_valid(uint32_t va)
+{
+	int k;
+
+	if (va < Brk) /* the image and everything sbrk has handed out */
+		return 1;
+
+	/* The anonymous-mmap arena is a BUMP allocator, so everything handed out
+	 * is one contiguous span -- one rule, rather than an entry per mmap.  The
+	 * dynamic linker maps a shared library per DT_NEEDED, which would have
+	 * overrun any fixed table (and did: entries were dropped silently, so
+	 * ld.elf_so's own mappings then looked like wild pointers). */
+	if (va >= GMMAP_BASE && va < NB_mmap_next)
+		return 1;
+
+	for (k = 0; k < Nmemreg; k++)
+		if (va >= MemReg[k].lo && va < MemReg[k].hi)
+			return 1;
+
+	return shm_att_of(va) >= 0; /* SysV shared segments */
+}
+
+/* Set when a guest access names an address that does not exist.  Reported as
+ * SIGSEGV by exec() once the current instruction is abandoned; see MemFaultVa.
+ * Suppressed while a syscall marshals its arguments -- a bad pointer there
+ * should become EFAULT rather than a signal, which is tracked separately in
+ * docs/deferred-work.md.
+ */
+
+int MemFault;
+uint32_t MemFaultVa;
+int InSyscall;
+int MemChk; /* 0 while apsim itself is populating the address space (image load,
+	     * stack setup); 1 once the guest is executing and a first touch of
+	     * an unaccounted page really is the guest's own wild pointer */
+
 static unsigned char *
 pageptr(uint32_t va, int alloc)
 {
 	uint32_t i1 = va >> (PGBITS + L2BITS);
 	uint32_t i2 = (va >> PGBITS) & ((1u << L2BITS) - 1);
 	unsigned char **l2 = L1[i1];
+
+	if (l2 && l2[i2])
+		return l2[i2]; /* already mapped: the common path, unchanged */
+
+	if (MemChk && !InSyscall && !va_valid(va)) {
+		if (!MemFault) {
+			MemFault = 1;
+			MemFaultVa = va;
+		}
+
+		if (!alloc)
+			return 0;
+		/* fall through and allocate: the instruction is abandoned anyway,
+		 * and this keeps the accessors total (no NULL deref below) */
+	}
 
 	if (!l2) {
 		if (!alloc)
@@ -666,7 +761,15 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 			return;
 		}
 
-		decode_opnd(pc, access, type, &base); /* base operand */
+		/* Decode the base for its ADDRESS ONLY (ACCA), never its value: the
+		 * effective address is base + index*size, and only that final address
+		 * is read.  Passing the real access class here made the recursive call
+		 * load from the UN-indexed base as well -- a memory reference the
+		 * instruction never makes.  It was invisible while every address read
+		 * as zero, but it is a read of whatever the base alone points at, and
+		 * `(rN)[rM]` with a negative base and the pointer in the index is
+		 * exactly how a compiler emits a displaced array reference. */
+		decode_opnd(pc, ACCA, type, &base);
 		/* index scales by operand size; only meaningful for memory bases */
 		base.addr += R[ireg] * nb;
 		*o = base;
@@ -977,6 +1080,12 @@ exec(void)
 
 		if (SigRaised)
 			deliver_signals(); /* sendsig() between instructions */
+
+		/* Clear here rather than at do_syscall's tail: that function has a
+		 * dozen early returns (exec into a new image, the fork child, the
+		 * restart paths), and leaving the flag set would silently disable
+		 * memory checking for the rest of the process's life. */
+		InSyscall = 0;
 
 		uint32_t opc_pc = R[PC];
 		g_pcring[g_pcri] = opc_pc;
@@ -2951,6 +3060,17 @@ exec(void)
 			} /* -> SIGILL (else gap stays visible) */
 
 			die("unimplemented opcode 0x%02x %s (pc=0x%08x)", op, od->name, opc_pc);
+		}
+
+		if (MemFault) { /* the guest named an address that does not exist */
+			MemFault = 0;
+			R[PC] = opc_pc;
+
+			if (raise_trap(11))
+				continue; /* -> SIGSEGV (default action terminates) */
+
+			die("memory fault at 0x%08x in %s, and SIGSEGV is ignored/blocked (pc=0x%08x)",
+			    MemFaultVa, od->name, opc_pc);
 		}
 
 		if (ResOpFault) { /* mandatory fault: the instruction does not execute */

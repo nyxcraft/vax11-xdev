@@ -298,6 +298,20 @@ else
 	echo "FAIL (rc=$rc)"; fail=1
 fi
 
+# A guest access to an address that does not exist must fault.  apsim used to
+# read ANY address as zero and allocate on ANY write, so a wild pointer silently
+# "worked": the SIGSEGV a real VAX delivers never happened, and a runaway loop
+# could turn the 4 GB space into host memory.  Also checks that legitimate
+# demand-zero memory (bss, deep stack) still does NOT fault.
+"$AS" -o "$here/memfault.out" "$here/memfault.s"
+printf '%-8s ' memfault
+rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/memfault.out" 2>/dev/null) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    wild guest address -> SIGSEGV; bss and stack still demand-zero"
+else
+	echo "FAIL (rc=$rc; 20+N = fault case N did not fault)"; fail=1
+fi
+
 # Interlocked self-relative queues: the header (and an inserted entry) must be
 # quadword aligned and an entry may not alias the header, and bit 0 of the
 # header's forward link is the secondary interlock -- a busy queue means "do

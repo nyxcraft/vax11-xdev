@@ -51,7 +51,7 @@ int Knetbsd; /* NetBSD ELF personality (set when an ELF loads) */
 /* ELF facts stashed for the NetBSD process-start stack (auxv) */
 
 uint32_t NB_phdr_va, NB_phent, NB_phnum, NB_entry;
-uint32_t NB_mmap_next = 0x40000000; /* bump allocator for anonymous mmap */
+uint32_t NB_mmap_next = GMMAP_BASE; /* bump allocator for anonymous mmap */
 
 /* NB_lwp_private is declared _Thread_local near the LWP scheduler (per-LWP TLS). */
 
@@ -126,9 +126,15 @@ load_elf_obj(const char *path, uint32_t base, char *interp,
 		die("%s: %s", path, load_strerror(e));
 	}
 
-	for (s = 0; s < im.nseg; s++)
+	for (s = 0; s < im.nseg; s++) {
 		if (im.seg[s].filesz) /* bss tail past filesz reads as 0 (calloc'd pages) */
 			guest_write(im.seg[s].vaddr, b + im.seg[s].off, im.seg[s].filesz);
+
+		/* the WHOLE memsz range is legitimately touchable, including the
+		 * demand-zero bss beyond filesz -- register it so a first touch
+		 * there is not mistaken for a wild pointer */
+		mem_region_add(im.seg[s].vaddr, im.seg[s].vaddr + im.seg[s].memsz);
+	}
 
 	if (interp && im.has_interp)
 		memcpy(interp, im.interp, sizeof im.interp);
@@ -273,10 +279,15 @@ load_aout(const char *path)
 /* ---- stack / argv-envp setup (mirrors kernel exec) --------------------- */
 
 #define USRSTACK (0x80000000u - 8u * 512u) /* 0x7ffff000 */
+#define STACKMAX (8u * 1024 * 1024)	   /* how far below USRSTACK the guest
+					    * may grow the stack on demand,
+					    * matching a typical RLIMIT_STACK */
 
 uint32_t
 setup_stack(int argc, char **argv, char **envp)
 {
+	mem_region_add(USRSTACK - STACKMAX, 0x80000000u); /* demand-grown stack */
+
 	uint32_t sp, ucp, ap;
 	int nc = 0, na = 0, ne = 0, i;
 	int envc = 0;
@@ -346,6 +357,8 @@ uint32_t NB_ps_strings; /* r9 for the started image */
 uint32_t
 setup_stack_nb(int argc, char **argv, char **envp)
 {
+	mem_region_add(USRSTACK - STACKMAX, 0x80000000u); /* demand-grown stack */
+
 	uint32_t aux[32];
 
 	unsigned na = 0;

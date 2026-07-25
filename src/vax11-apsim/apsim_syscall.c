@@ -571,6 +571,9 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 	ocode = code;
 	syscall_trace_enter(code);
+	InSyscall = 1; /* argument marshalling reads guest memory on the guest's
+			* behalf; a bad pointer there is the kernel's problem to
+			* report as EFAULT, not a signal (see deferred-work.md) */
 
 	if (Knetbsd) {
 		/* NetBSD reassigned several low syscall numbers that the BSD lineage
@@ -6164,5 +6167,6 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 	}
 
+	InSyscall = 0;
 	syscall_finish(code, rv, rv2, e);
 }
