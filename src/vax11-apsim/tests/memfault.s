@@ -23,6 +23,13 @@
  *   4  a wild pointer in a SYSCALL argument is EFAULT, not a signal and not a
  *      silent transfer of whatever happened to be there
  *   5  a valid buffer in the same call still works (no false positive)
+ *   6  the faulting instruction did NOT execute, and IS restartable.  A VAX
+ *      memory-management fault is a fault, which is defined by leaving the
+ *      machine as if the instruction had not begun.  apsim used to notice the
+ *      bad address only AFTER running the instruction body, so `movl (r6)+,dst'
+ *      with a wild r6 stored a garbage value through a perfectly valid dst and
+ *      left r6 bumped -- the signal was right, everything around it was not.
+ *      Checked with a handler, since it needs to survive the fault.
  *
  * apsim reports an unhandled fatal guest signal s as exit 128+s, so SIGSEGV(11)
  * is 139.  r11 holds the case id; on failure it becomes the exit code (offset by
@@ -110,6 +117,36 @@ loop:	movl	r6,r11
 	cmpl	r0,$3			/* all three bytes accepted */
 	jneq	fail
 
+	/* --- 6: a faulting instruction leaves nothing behind --- */
+	movl	$6,r11
+	movab	segv,sa			/* sigaction(SIGSEGV, &sa, 0, 0, 0) */
+	movl	$0,sa+4
+	movl	$0,sa+8
+	movl	$0,sa+12
+	movl	$0,sa+16
+	movl	$0,sa+20
+	pushl	$0			/* vers != 3 -> synthetic 4.2 delivery */
+	pushl	$0
+	pushl	$0
+	pushab	sa
+	pushl	$11
+	pushl	$5
+	movl	sp,ap
+	chmk	$340
+	jcs	fail
+
+	movl	$0x5a5a5a5a,dst		/* a sentinel the instruction must not touch */
+	movl	$0x20000000,r6		/* the hole again */
+	movl	r6,r7			/* ...and what r6 must still be after */
+	movab	1f,resume
+	jsb	wild			/* movl (r6)+,dst -- source is unmapped */
+1:	tstl	caught
+	jeql	fail			/* it must have faulted at all */
+	cmpl	dst,$0x5a5a5a5a
+	jneq	fail			/* nothing stored through the valid dest */
+	cmpl	r6,r7
+	jneq	fail			/* and the autoincrement was rolled back */
+
 	pushl	$3			/* write(1,"ok\n",3) */
 	pushab	okmsg
 	pushl	$1
@@ -121,6 +158,21 @@ loop:	movl	r6,r11
 	movl	sp,ap
 	chmk	$1
 	halt
+
+	/* `movl (r6)+,dst', hand-encoded so the source stays autoincrement and
+	 * the destination stays absolute -- exactly the shape that used to store
+	 * a garbage longword through a valid address.  d0 86 <abs> */
+wild:	.byte	0xd0, 0x86, 0x9f
+	.long	dst
+	rsb
+
+	/* handler(signo, code, scp): a FAULT, so the saved PC (scp+20) is still
+	 * on the instruction; move it past. */
+segv:	.word	0
+	movl	$1,caught
+	movl	12(ap),r0
+	movl	resume,20(r0)
+	ret
 
 	/* child: touch a wild address; it must not return */
 child:	movl	$0x20000000,r8		/* the hole: above the break, below the
@@ -141,7 +193,11 @@ fail:	pushl	r11
 	halt
 
 	.data
-al:	.long	0,0,0,0,0
+al:	.long	0,0,0,0,0,0
+sa:	.long	0,0,0,0,0,0
+caught:	.long	0
+resume:	.long	0
+dst:	.long	0
 st:	.long	0
 okmsg:	.byte	111,107,10
 	.byte	0

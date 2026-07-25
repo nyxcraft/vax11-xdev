@@ -710,6 +710,7 @@ static _Thread_local const char *ResOpWhat;
 #define G_FPE_FLTUND 5
 #define G_FPE_FLTSUB 8 /* INDEX subscript range */
 #define G_TRAP_TRACE 2 /* SIGTRAP: single-step, not a breakpoint */
+#define G_SEGV_MAPERR 1 /* SIGSEGV: address not mapped */
 
 #define RAISE_INSN_FAULT(sig, code, what) \
 	do {                              \
@@ -1348,6 +1349,29 @@ exec(void)
 
 			die("reserved addressing mode in %s, and SIGILL is ignored/blocked (pc=0x%08x)",
 			    od->name, opc_pc);
+		}
+
+		if (MemFault) { /* a SPECIFIER named an address that does not exist.
+				 * Taken here, before the instruction body runs: a
+				 * memory-management fault is a fault, so the
+				 * instruction must not execute at all and must be
+				 * restartable.  Letting it run first -- which is
+				 * what apsim used to do, checking only after the
+				 * body -- meant it computed on a garbage operand
+				 * and could store a result through a destination
+				 * that WAS valid, before the signal was reported.
+				 * The same check after the body catches a faulting
+				 * STORE, where the instruction really did run.
+				 */
+			MemFault = 0;
+			sfx_undo();
+			R[PC] = opc_pc;
+
+			if (raise_trap_code(11, G_SEGV_MAPERR))
+				continue; /* -> SIGSEGV (default action terminates) */
+
+			die("memory fault at 0x%08x reading an operand of %s, and SIGSEGV is ignored/blocked (pc=0x%08x)",
+			    MemFaultVa, od->name, opc_pc);
 		}
 
 		switch (op) {
@@ -3303,11 +3327,14 @@ exec(void)
 			die("unimplemented opcode 0x%02x %s (pc=0x%08x)", op, od->name, opc_pc);
 		}
 
-		if (MemFault) { /* the guest named an address that does not exist */
+		if (MemFault) { /* a STORE named an address that does not exist.  The
+				 * instruction body has run, so its side effects
+				 * stand; only the specifiers' are rolled back. */
 			MemFault = 0;
+			sfx_undo();
 			R[PC] = opc_pc;
 
-			if (raise_trap(11))
+			if (raise_trap_code(11, G_SEGV_MAPERR))
 				continue; /* -> SIGSEGV (default action terminates) */
 
 			die("memory fault at 0x%08x in %s, and SIGSEGV is ignored/blocked (pc=0x%08x)",
@@ -4177,10 +4204,61 @@ vec_dispatch(int op, struct opnd *ops)
 		return 1;
 	}
 
-	if (byte == 0xec)
-		return 1; /* vvcvt: convert-function codes are in a manual
-			   * figure (not in the text); recognized, deferred.
-			   */
+	if (byte == 0xec) { /* vvcvt cw -- Vc[i] = convert(Vb[i]), element-wise
+			     *
+			     * A unary operation, so the control word's Va nibble
+			     * carries the CONVERT FUNCTION instead of a source
+			     * register.  The real function codes live in a manual
+			     * figure rather than the architecture text, so these
+			     * are an apsim convention -- the same footing as the
+			     * MTVP/MFVP register numbers and the VCMP relation
+			     * codes above, and for the same reason: both ends of
+			     * the encoding are ours, and only a genuine VMS vector
+			     * binary would care, which is out of scope.
+			     *
+			     *   1 F>D   2 F>G   3 D>F   4 G>F
+			     *   5 F>L   6 D>L   7 G>L      (truncating)
+			     *   8 L>F   9 L>D  10 L>G
+			     *  11 F>L  12 D>L  13 G>L      (rounding)
+			     *
+			     * dt 0 means longword here, matching the arithmetic
+			     * decode's (byte>>1)&3.  An unrecognized code writes
+			     * nothing, which is the same choice the rest of the
+			     * vector unit makes where the architecture would
+			     * instead record an exception -- see the vector
+			     * exception note in docs/deferred-work.md.
+			     */
+		static const struct {
+			signed char sdt, ddt, round;
+		} cvt[] = {
+			{0, 0, 0},  {2, 3, 0}, {2, 1, 0}, {3, 2, 0}, {1, 2, 0},
+			{2, 0, 0},  {3, 0, 0}, {1, 0, 0}, {0, 2, 0}, {0, 3, 0},
+			{0, 1, 0},  {2, 0, 1}, {3, 0, 1}, {1, 0, 1},
+		};
+		int fn = Va;
+
+		if (fn < 1 || fn >= (int)(sizeof cvt / sizeof cvt[0]))
+			return 1;
+
+		for (i = 0; i < Vlr; i++) {
+			if (!VECON(i))
+				continue;
+
+			uint64_t b = Vreg[Vb][i];
+			int sdt = cvt[fn].sdt, ddt = cvt[fn].ddt, ovf;
+
+			if (sdt == 0) /* longword -> floating */
+				Vreg[Vc][i] = vec_pack(vfp_from_long((int32_t)b), ddt);
+			else if (ddt == 0) /* floating -> longword */
+				Vreg[Vc][i] = (uint32_t)vfp_to_long_ovf(vec_unpack(b, sdt),
+									cvt[fn].round, &ovf);
+			else /* floating -> floating: vec_pack re-rounds to the
+			      * destination format's fraction width */
+				Vreg[Vc][i] = vec_pack(vec_unpack(b, sdt), ddt);
+		}
+
+		return 1;
+	}
 
 	int vs = byte & 1;	  /* odd opcode = vector-scalar */
 	int dt = (byte >> 1) & 3; /* 0=L,1=G,2=F,3=D */
@@ -4612,4 +4690,26 @@ void
 core_init(void)
 {
 	initoptab();
+
+	/* XFC takes no operand specifier.
+	 *
+	 * as/instrs declares one (ACCI+TYPB), and vaxisa.h leaves it there
+	 * because as and das are byte-faithful to the 1981 table and neither is
+	 * harmed by it.  A SIMULATOR is: the specifier is decoded before the
+	 * instruction body runs, so apsim read whatever byte followed the 0xfc
+	 * as an addressing mode.  On real hardware XFC is an opcode the
+	 * processor does not implement -- it faults immediately and consumes
+	 * nothing after itself.
+	 *
+	 * Not cosmetic.  A guest reaches this byte by executing data (a jump
+	 * through a corrupted pointer, a return into a table), and then the
+	 * bytes after it are data too.  Decoding them as an operand can name a
+	 * wild address, and the guest gets SIGSEGV at some unrelated location
+	 * instead of the SIGILL that says "you are executing data".  Fixed here
+	 * rather than in the shared table because, unlike the mnegw/cvtbf/divd3
+	 * corrections above it, this one is NOT das-output-neutral: das would
+	 * stop printing the phantom operand.  True, but a separate change with
+	 * its own baseline to re-verify.
+	 */
+	Optab[0xfc].nargs = 0;
 }

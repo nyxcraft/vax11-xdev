@@ -15,6 +15,14 @@
  *    6 chme      7 chms      8 chmu      9 mtpr     10 mfpr
  *   11 xfc      12 bugw     13 bugl
  *
+ * Check 11 is placed with DATA after the 0xfc byte on purpose.  XFC consumes no
+ * operand specifier on real hardware -- it is an opcode the processor does not
+ * implement, so it faults and looks at nothing after itself.  as/instrs
+ * declares one operand for it, which costs as and das nothing but made apsim
+ * read the following byte as an addressing mode.  That is the difference
+ * between reporting "you are executing data" and reporting a segmentation
+ * fault at an address the program never mentioned.
+ *
  *   14 rei is the exception: apsim implements it, so it is checked by running.
  *      A PSL and a PC are pushed and REI must land on that PC with exactly the
  *      condition codes from that PSL.
@@ -136,16 +144,12 @@ _main:
 	movl	$11,r11
 	clrl	caught
 	movab	1f,resume
-	.byte	0xfc, 0x50		/* xfc r0.  The shared ISA table declares one
-					 * operand for XFC, so apsim consumes a
-					 * specifier byte before reaching the fault;
-					 * give it a well-formed one (register mode)
-					 * rather than letting it read whatever
-					 * instruction follows as an addressing mode.
-					 * Harmless either way on real hardware --
-					 * XFC always faults and never resumes, so
-					 * how many bytes it would have skipped is
-					 * not observable. */
+	/* 0x9f 0x20000000 read as an addressing mode is absolute-deferred
+	 * through an unmapped address; read as what it is -- data after an
+	 * unimplemented opcode -- it is never looked at. */
+	.byte	0xfc
+	.byte	0x9f
+	.long	0x20000000
 1:	tstl	caught
 	jeql	fail
 

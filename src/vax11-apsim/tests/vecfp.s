@@ -14,7 +14,7 @@
  *   F:  1 vvaddf/vvsubf   2 vvmulf/vvdivf   3 the vs* forms   4 vvcmpf/vscmpf
  *   G:  5 vvaddg/vvsubg   6 vvmulg/vvdivg   7 the vs* forms   8 vvcmpg/vscmpg
  *   D:  9 vvaddd/vvsubd  10 vvmuld/vvdivd  11 the vs* forms  12 vvcmpd/vscmpd
- *  13 vgathq/vscatq      14 vsync          15 vvcvt
+ *  13 vgathq/vscatq      14 vsync          15 vvcvt   16 divide by zero
  *
  * How each result is established, without ever trusting what apsim printed:
  *
@@ -346,22 +346,83 @@ _main:
 	cmpl	ds,$24
 	jneq	fail
 
-	/* --- 15: vvcvt is RECOGNIZED and does nothing.  Its convert-function
-	 * codes live in a manual figure rather than the architecture text, so
-	 * apsim decodes the opcode and defers; what must not happen is a fault
-	 * or a write.  This check pins that deliberate no-op, so implementing it
-	 * later has to come here and say so. --- */
+	/* --- 15: vvcvt converts element-wise.  A unary operation, so the
+	 * control word's Va nibble carries the convert FUNCTION rather than a
+	 * source register (an apsim convention -- see apsim_core.c).
+	 *
+	 * Verified by round trip and by an independently-built reference, never
+	 * against what apsim produced: F->D->F must return the original F
+	 * vector, and L->F of {1,2,3,4} must equal the F vector already in
+	 * memory, which was built with movf from short literals. --- */
 	movl	$15,r11
-	vvcvt	$0x123
-	vstq	$0x3,dr,$8		/* V3 unchanged since check 13 */
-	movab	dr,r6
-	movab	da+24,r7
-	movl	$4,r9
-2:	cmpl	(r6),(r7)
+	vldl	$0x1,fa,$4		/* V1 = {1.0,2.0,3.0,4.0} in F */
+	vvcvt	$0x112			/* fn 1: F->D, V2 = (D)V1 */
+	vvcvt	$0x323			/* fn 3: D->F, V3 = (F)V2 */
+	vstl	$0x3,fr,$4
+	movab	fr,r6
+	movab	fa,r7
+	movl	$4,r8
+1:	cmpl	(r6)+,(r7)+
 	jneq	fail
-	addl2	$8,r6
-	subl2	$8,r7
-	sobgtr	r9,2b
+	sobgtr	r8,1b
+
+	movl	$1,ia			/* the same values as longwords */
+	movl	$2,ia+4
+	movl	$3,ia+8
+	movl	$4,ia+12
+	vldl	$0x4,ia,$4		/* V4 = {1,2,3,4} */
+	vvcvt	$0x845			/* fn 8: L->F, V5 = (F)V4 */
+	vstl	$0x5,fr,$4
+	movab	fr,r6
+	movab	fa,r7
+	movl	$4,r8
+1:	cmpl	(r6)+,(r7)+
+	jneq	fail
+	sobgtr	r8,1b
+
+	vvcvt	$0x556			/* fn 5: F->L truncating, V6 = (L)V5 */
+	vstl	$0x6,fr,$4
+	movab	fr,r6
+	movab	ia,r7
+	movl	$4,r8
+1:	cmpl	(r6)+,(r7)+
+	jneq	fail
+	sobgtr	r8,1b
+
+	/* an unrecognized function code writes nothing: V6 survives it */
+	vvcvt	$0xf56
+	vstl	$0x6,fr,$4
+	movab	fr,r6
+	movab	ia,r7
+	movl	$4,r8
+1:	cmpl	(r6)+,(r7)+
+	jneq	fail
+	sobgtr	r8,1b
+
+	/* --- 16: a vector divide by zero POISONS the element rather than
+	 * faulting.  VAX vector exceptions are recorded in vector state and
+	 * delivered asynchronously, not as a fault on the scalar instruction
+	 * that issued the operation, and apsim does not model that state (see
+	 * docs/deferred-work.md 2.1) -- so what matters is that the element is
+	 * not left holding a plausible NUMBER.  It holds sign=1,exp=0, the VAX
+	 * reserved-operand encoding, which is the one bit pattern every scalar
+	 * floating instruction refuses: the moment ordinary code reads this
+	 * element it takes a reserved-operand fault (tests/fpexc.s covers that
+	 * half).  The failure is loud at the point of use rather than silent. */
+	movl	$16,r11
+	clrl	fz
+	clrl	fz+4
+	clrl	fz+8
+	clrl	fz+12
+	vldl	$0x1,fa,$4		/* V1 = {1.0,2.0,3.0,4.0} */
+	vldl	$0x2,fz,$4		/* V2 = all +0.0 */
+	vvdivf	$0x123			/* V3 = V1 / 0 */
+	vstl	$0x3,fr,$4
+	movab	fr,r6
+	movl	$4,r8
+1:	cmpl	(r6)+,$0x00008000	/* every element, not just the first */
+	jneq	fail
+	sobgtr	r8,1b
 
 	pushl	$3			/* write(1,"ok\n",3) */
 	pushab	okmsg
@@ -417,5 +478,7 @@ db:	.long	0,0,0,0,0,0,0,0
 dr:	.long	0,0,0,0,0,0,0,0
 ds:	.long	0,0,0,0,0,0,0,0
 idx:	.long	0,0,0,0,0,0,0,0
+ia:	.long	0,0,0,0
+fz:	.long	0,0,0,0
 okmsg:	.byte	111,107,10
 	.byte	0
