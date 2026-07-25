@@ -258,6 +258,19 @@ else
 	echo "FAIL (rc=$rc; 20+N = case N decoded instead of faulting)"; fail=1
 fi
 
+# Kernel sysctl values guests use as DIVISORS.  An unimplemented node succeeds
+# with an empty result, so the caller reads zero and divides by it: ps did that
+# with KERN_FSCALE, and w/uptime printed load averages of ~28847 from a zero
+# fscale in VM_LOADAVG.  Pin the values so a regression fails here.
+"$AS" -o "$here/sysctlv.out" "$here/sysctlv.s"
+printf '%-8s ' sysctlv
+rc=0; out=$(APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/sysctlv.out" 2>/dev/null) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    sysctl divisors non-zero (FSCALE/CCPU/CLOCKRATE/LOADAVG/UVMEXP2)"
+else
+	echo "FAIL (rc=$rc)"; fail=1
+fi
+
 # Interlocked self-relative queues: the header (and an inserted entry) must be
 # quadword aligned and an entry may not alias the header, and bit 0 of the
 # header's forward link is the secondary interlock -- a busy queue means "do

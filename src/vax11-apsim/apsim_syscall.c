@@ -3355,6 +3355,152 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
+			/* CTL_KERN.KERN_CLOCKRATE (12) -- struct clockinfo {hz, tick,
+			 * tickadj, stathz, profhz}.  Programs DIVIDE by hz (and by tick)
+			 * to turn ticks into time, so an unimplemented node handed them a
+			 * zero divisor: the same shape as the KERN_FSCALE bug in ps.  100
+			 * Hz is what NetBSD/vax runs at. */
+			if (top == 1 && sub == 12) {
+				if (oldp && want >= 20) {
+					w32(oldp + 0, 100);   /* hz      */
+					w32(oldp + 4, 10000); /* tick = 1e6/hz */
+					w32(oldp + 8, 40);    /* tickadj */
+					w32(oldp + 12, 100);  /* stathz  */
+					w32(oldp + 16, 100);  /* profhz  */
+				}
+
+				if (oldlenp)
+					w32(oldlenp, 20);
+
+				rv = 0;
+				break;
+			}
+
+			if (top == 1 && sub == 18) { /* KERN_NGROUPS */
+				if (oldp && want >= 4)
+					w32(oldp, 16);
+
+				if (oldlenp)
+					w32(oldlenp, 4);
+
+				rv = 0;
+				break;
+			}
+
+			if (top == 1 && sub == 22) { /* KERN_DOMAINNAME (unset) */
+				if (oldp && want >= 1)
+					wb(oldp, 0);
+
+				if (oldlenp)
+					w32(oldlenp, 1);
+
+				rv = 0;
+				break;
+			}
+
+			/* CTL_KERN.KERN_CP_TIME (51) -- five uint64 tick counters
+			 * (user, nice, sys, intr, idle).  Consumers sample twice and
+			 * divide by the DELTA, so a constant (or zero) reply is a
+			 * divide-by-zero waiting to happen; derive it from the monotonic
+			 * clock and this process's own CPU time so it always advances. */
+			if (top == 1 && sub == 51) {
+				struct timespec mts;
+				struct rusage ru;
+				uint64_t total, user = 0, sys2 = 0, idle;
+
+				clock_gettime(CLOCK_MONOTONIC, &mts);
+				total = (uint64_t)mts.tv_sec * 100 + (uint64_t)mts.tv_nsec / 10000000;
+
+				if (getrusage(RUSAGE_SELF, &ru) == 0) {
+					user = (uint64_t)ru.ru_utime.tv_sec * 100 + (uint64_t)ru.ru_utime.tv_usec / 10000;
+					sys2 = (uint64_t)ru.ru_stime.tv_sec * 100 + (uint64_t)ru.ru_stime.tv_usec / 10000;
+				}
+
+				idle = total > user + sys2 ? total - (user + sys2) : 0;
+
+				if (oldp && want >= 40) {
+					int k;
+					uint64_t cp[5];
+
+					cp[0] = user;
+					cp[1] = 0;
+					cp[2] = sys2;
+					cp[3] = 0;
+					cp[4] = idle;
+
+					for (k = 0; k < 5; k++) {
+						w32(oldp + k * 8, (uint32_t)cp[k]);
+						w32(oldp + k * 8 + 4, (uint32_t)(cp[k] >> 32));
+					}
+				}
+
+				if (oldlenp)
+					w32(oldlenp, 40);
+
+				rv = 0;
+				break;
+			}
+
+			/* CTL_VM.VM_LOADAVG (2.2) -- struct loadavg {fixpt_t ldavg[3];
+			 * long fscale}.  The struct carries its OWN divisor, so an empty
+			 * reply gives fscale 0 and every consumer (w, uptime, top) divides
+			 * by it.  Report the host's real load in NetBSD's FSCALE units. */
+			if (top == 2 && sub == 2) {
+				double lav[3] = {0, 0, 0};
+				int k;
+
+				(void)getloadavg(lav, 3);
+
+				if (oldp && want >= 16) {
+					for (k = 0; k < 3; k++)
+						w32(oldp + k * 4, (uint32_t)(lav[k] * 2048.0));
+
+					w32(oldp + 12, 2048); /* fscale */
+				}
+
+				if (oldlenp)
+					w32(oldlenp, 16);
+
+				rv = 0;
+				break;
+			}
+
+			/* CTL_VM.VM_UVMEXP2 (2.5) -- struct uvmexp_sysctl, 89 int64
+			 * fields.  ps and top take page counts from here; npages of zero
+			 * is another silent divisor. */
+			if (top == 2 && sub == 5) {
+				uint32_t need = 89 * 8, k;
+				uint64_t npages = (64u * 1024 * 1024) / PGSZ;
+
+				if (oldp && want >= need) {
+					for (k = 0; k < need; k += 4)
+						w32(oldp + k, 0);
+
+					w32(oldp + 0, PGSZ);	   /* pagesize  */
+					w32(oldp + 8, PGSZ - 1);   /* pagemask  */
+					w32(oldp + 16, PGBITS);	   /* pageshift */
+					w32(oldp + 24, (uint32_t)npages);     /* npages */
+					w32(oldp + 32, (uint32_t)(npages / 2)); /* free */
+				}
+
+				if (oldlenp)
+					w32(oldlenp, need);
+
+				rv = 0;
+				break;
+			}
+
+			if (top == 2 && (sub == 9 || sub == 10)) { /* VM_MAXSLP / VM_USPACE */
+				if (oldp && want >= 4)
+					w32(oldp, sub == 9 ? 20 : 8192);
+
+				if (oldlenp)
+					w32(oldlenp, 4);
+
+				rv = 0;
+				break;
+			}
+
 			/* CTL_KERN.KERN_FSCALE (49) and KERN_CCPU (50): the fixed-point
 			 * scale and load-decay constants.  ps divides p_pctcpu by fscale
 			 * to get a percentage -- with the node unimplemented it read zero
@@ -3674,12 +3820,29 @@ do_syscall(uint32_t code, uint32_t argbase)
 				}
 			}
 
+			/* Unknown node: succeed with an empty result.  That is right for
+			 * the nodes apsim genuinely has no data for -- HW_IOSTATS (no
+			 * disks), KERN_TKSTAT (no tty counters), VM_METER -- where a real
+			 * kernel also reports nothing, and returning ENOENT instead would
+			 * make callers fail rather than print "no drives attached".
+			 *
+			 * But it is silent, and that silence is a bug CONCEALER: a caller
+			 * cannot tell "nothing to report" from "apsim does not implement
+			 * this", so it reads an untouched buffer and uses it.  That is how
+			 * ps came to divide by a zero KERN_FSCALE and w/uptime to print
+			 * load averages in the tens of thousands from a zero fscale.  Log
+			 * the miss under the debug/trace flags so the next such gap is
+			 * findable instead of silently wrong. */
+			if (Dbg || TraceSys)
+				fprintf(stderr, "apsim: sysctl node %u.%u unimplemented -> empty result\n",
+					(unsigned)top, (unsigned)sub);
+
 			if (oldlenp)
 				w32(oldlenp, 0);
 
 			rv = 0;
 			break;
-		} /* unknown: empty result, succeed */
+		}
 
 		case 26: { /* ptrace(request, pid, addr, data) -- opt-in APSIM_PTRACE.
 				* syscall 26 = ptrace in both the BSD a.out lineage and NetBSD,
