@@ -85,8 +85,8 @@ va_valid(uint32_t va)
 /* Set when a guest access names an address that does not exist.  Reported as
  * SIGSEGV by exec() once the current instruction is abandoned; see MemFaultVa.
  * Suppressed while a syscall marshals its arguments -- a bad pointer there
- * should become EFAULT rather than a signal, which is tracked separately in
- * docs/deferred-work.md.
+ * becomes EFAULT rather than a signal, which is the kernel's job and not the
+ * fault machinery's.
  */
 
 /* Per-LWP, like the condition codes, SigDepth and PreemptCtr beside them: apsim

@@ -56,11 +56,14 @@ documents give the structure those comments assume. Read the overview first.
   probe suite, opcode-coverage tooling, and build-flag tripwires.
 - [11 — Threat model](11-threat-model.md) — what apsim is and is not from a
   security standpoint.
+- [12 — Permanent boundaries and non-goals](12-boundaries.md) — by-design
+  limits, environment caveats, and out-of-scope ideas that keep coming up.
 
-These describe what apsim *does*. For what it deliberately does **not** do —
-deferred work, approximations, permanent boundaries, and known environment
-caveats — see [../deferred-work.md](../deferred-work.md), which is the single
-place open work is tracked (the sources carry no `TODO`/`FIXME` markers).
+These describe what apsim *does*. What it deliberately does **not** do is split
+in two, so that neither list dilutes the other:
+[12 — Permanent boundaries and non-goals](12-boundaries.md) for the things that
+are settled, and [../deferred-work.md](../deferred-work.md) for work that is
+actually still open (the sources carry no `TODO`/`FIXME` markers).
 
 ## Conventions used throughout
 

@@ -82,8 +82,11 @@ Supporting all of that:
 For the architecture behind these, see the
 **[design documentation](docs/design/00-overview.md)** (a 12-part set). For the
 development history and the bug hunts along the way, see
-**[docs/history.md](docs/history.md)**. For what is deliberately *not* done —
-deferred work, approximations, permanent boundaries and known caveats — see
+**[docs/history.md](docs/history.md)**, which also carries the table of closed
+work by commit. For the limits that are settled — by-design boundaries,
+environment caveats, out-of-scope ideas — see
+**[docs/design/12-boundaries.md](docs/design/12-boundaries.md)**; for work that
+is still open, and only that, see
 **[docs/deferred-work.md](docs/deferred-work.md)**.
 
 ## Platform contract

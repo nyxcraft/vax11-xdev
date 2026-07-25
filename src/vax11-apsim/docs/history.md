@@ -621,3 +621,38 @@ with no signal, so `sync_sigign` now mirrors the block too, and it re-runs
 after every `sigprocmask`/`sigblock`.  Socket options
 beyond `SOL_SOCKET`/TCP/IP are best-effort; `SO_ERROR` returns the host errno
 value.
+
+---
+
+## Closed work, by commit
+
+Lifted out of the deferred-work tracker so that document holds only work that
+is still open. Kept because the useful question is not "what changed" -- git
+answers that -- but "has this ground already been covered", and a reviewer
+asking it wants one table rather than a log.
+
+| Area | Closed by |
+|---|---|
+| **Syscalls and ABI — section closed and removed**: `*at` audited (12 members, no defect), `sigaltstack` query/restore + SS_ONSTACK + validation fixed, `accept`(30) remap pinned | this commit |
+| Vector arithmetic exceptions: VAER, the disabled fault, ETYPE results; VCMP and VVCVT encodings corrected against the manual | `0df9406` + this commit |
+| **Instruction set — section closed and removed**; coverage 385/388 (the three are prefix bytes, not instructions) | `d008534` |
+| ISA section closed: memory-fault restartability, `VVCVT`, `XFC` operand | `d008534` |
+| Vector F/G/D arithmetic, quadword load/store/gather/scatter — coverage 385/388 | `faa830d` |
+| PSW trap enables `IV`/`FU`/`DV`/`T`; fault restartability; field-base access class; corrupt queue links; arithmetic `si_code`s | `7b045d9` |
+| errno translation complete (131/131); every sysctl node a shipped binary asks for | `52a9b81` |
+| socket/socketpair creation-flag translation; unmappable families refused | `2974de9` |
+| EFAULT for bad syscall-argument pointers | `0746d52` |
+| Guest memory faults (wild pointer -> SIGSEGV); index-mode spurious base load | `638343d` |
+| AF_UNIX socket addresses returned; in/out addrlen honoured | `4e77b96` |
+| sysctl CTL_QUERY enumeration -- sysctlbyname / sysctl(8) work | `49df5b5` |
+| sysctl divisor nodes (CLOCKRATE/LOADAVG/UVMEXP2/CP_TIME/...); silent fallback made visible | `db67808` |
+| Interlocked queue alignment/alias/interlock checks; misc.s queue test made layout-independent | `fa2bb0c` |
+| FP reserved-operand/overflow/div-zero faults; EMOD multiplier extension; KERN_FSCALE + HW sysctls | `3500579` |
+| open(2)/openat(2) flag translation unified; System V open flag values; open-time file locks | `707cc02` |
+| Reserved addressing modes/operands, INDEX trap, MOVTUC state, CVT overflow V | `6331028` |
+| NetBSD `__getlogin`/`__setlogin`, compat-stub collisions, `__syscall`, `getrandom`, 64-bit `truncate`/`ftruncate` | `3f3a1d5` |
+| Loader split into a pure parser + libFuzzer target | `a066129` |
+| Harness exit-status checks, `set -e` failure handling, sanitizer targets, pinned set checksums | `798d611` |
+| Platform-contract static asserts, cmsg alignment, `strdup` OOM, signal-pipe race, `EDIV`/`ASHQ` shift UB | `edf89ca` |
+| NZVC conformance, RET frame PSW, divide-by-zero SIGFPE, `cvtbf`/`divd3` signatures | `3951d36` |
+| NetBSD socket low cluster (27–32) + msghdr/MSG translation | `2e36ed0` |

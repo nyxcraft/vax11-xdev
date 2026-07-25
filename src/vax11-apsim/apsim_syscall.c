@@ -595,7 +595,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 	SyscallFault = 0;
 	InSyscall = 1; /* argument marshalling reads guest memory on the guest's
 			* behalf; a bad pointer there is the kernel's problem to
-			* report as EFAULT, not a signal (see deferred-work.md) */
+			* report as EFAULT, not a signal */
 
 	if (Knetbsd) {
 		/* NetBSD reassigned several low syscall numbers that the BSD lineage
