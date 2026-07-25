@@ -202,9 +202,22 @@ fi
 "$AS" -o "$here/cctest.out" "$here/cctest.s"
 printf '%-8s ' cctest
 if out=$(timeout 15 "$APSIM" "$here/cctest.out" 2>&1) && [ "$out" = "ok" ]; then
-	echo "ok    NZVC + operand-signature conformance (17 checks vs the VAX ARM)"
+	echo "ok    NZVC + operand-signature + CVT-overflow conformance (20 checks vs the VAX ARM)"
 else
 	echo "FAIL (test id $out)"; fail=1
+fi
+
+# Reserved addressing modes must fault (SIGILL), not decode into something.  The
+# four cases are hand-encoded .byte sequences -- this project's assembler will not
+# emit a reserved mode, so the probe is also independent of the shared ISA table.
+# Each runs in a forked child that must die from the fault.
+"$AS" -o "$here/resmode.out" "$here/resmode.s"
+printf '%-8s ' resmode
+rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/resmode.out" 2>/dev/null) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    reserved addressing modes/operands fault; INDEX range traps (7 cases)"
+else
+	echo "FAIL (rc=$rc; 20+N = case N decoded instead of faulting)"; fail=1
 fi
 
 # Mandatory architectural trap: integer divide-by-zero with no handler must kill

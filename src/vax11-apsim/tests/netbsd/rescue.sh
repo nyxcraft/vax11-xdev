@@ -78,8 +78,13 @@ if cmp -s "$atd/f" "$atd/g" && [ "$(stat -c %h "$atd/f")" = 2 ]
 then echo "ok    ln hard link (linkat)"
 else echo "FAIL  ln hard link"; fail=1; fi
 rm -rf "$atd"
-t0=$(date +%s)
-if timeout 15 "$APSIM" "$R/sleep" 1 && [ $(( $(date +%s) - t0 )) -ge 1 ]
+# Time this with a MONOTONIC clock, not `date` (CLOCK_REALTIME): a host whose
+# wall clock is stepped by NTP -- or by a hypervisor resyncing a suspended VM,
+# which WSL2 does routinely, jumping tens of seconds in both directions -- made
+# this assertion fail even though the guest slept correctly.
+mono() { awk '{print int($1)}' /proc/uptime 2>/dev/null || date +%s; }
+t0=$(mono)
+if timeout 15 "$APSIM" "$R/sleep" 1 && [ $(( $(mono) - t0 )) -ge 1 ]
 then echo "ok    sleep 1 (clock_nanosleep)"
 else echo "FAIL  sleep 1"; fail=1; fi
 

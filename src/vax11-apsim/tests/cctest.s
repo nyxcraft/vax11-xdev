@@ -159,6 +159,37 @@ _main:
 	cmpl	r0,$3
 	jneq	fail
 
+	/* 18: float->integer convert sets V when the value does not fit.
+	 * CVTFB of 128.0 stores the low byte (0x80) and MUST set V -- 128 is out
+	 * of range for a signed byte.  apsim used to clear V unconditionally, so
+	 * an overflowing conversion was indistinguishable from an exact one. */
+	movl	$18,r11
+	cvtlf	$128,r0			/* r0 = 128.0 (F) */
+	bicpsw	$0xf			/* clear CC */
+	cvtfb	r0,r1
+	jvc	fail			/* V must be 1 */
+	cmpb	r1,$0x80		/* low-order bits stored */
+	jneq	fail
+
+	/* 19: an IN-RANGE convert still clears V (the flag is not sticky) */
+	movl	$19,r11
+	cvtlf	$5,r0			/* r0 = 5.0 (F) */
+	bispsw	$2			/* dirty: set V */
+	cvtfb	r0,r1
+	jvs	fail			/* V must be cleared */
+	cmpb	r1,$5
+	jneq	fail
+
+	/* 20: CVTFL overflow -- 2^32 exceeds a signed longword, so V is set.
+	 * The value is built by squaring 65536.0 rather than hand-encoding F bits,
+	 * so the check does not depend on the float layout. */
+	movl	$20,r11
+	cvtlf	$65536,r0		/* 65536.0 */
+	mulf3	r0,r0,r1		/* r1 = 2^32, past the longword range */
+	bicpsw	$0xf			/* clear CC */
+	cvtfl	r1,r2
+	jvc	fail			/* V must be 1 (magnitude exceeds a longword) */
+
 	/* write(1,"ok\n",3), exit(0) */
 	movl	$3,al
 	movl	$1,al+4

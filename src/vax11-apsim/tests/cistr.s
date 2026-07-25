@@ -323,6 +323,64 @@ _main:
 	cmpl	r0,$0x2a
 	jneq	fail
 
+	/* ====== test 20: movtuc stops on the DESTINATION running out ========= *
+	 * "ABCD" (srclen 4) through the table into a 2-byte destination.  Two
+	 * bytes translate ("ab"), then the destination is full.  Per the VAX:
+	 *   R0 = untranslated source remaining = 2      R1 = src + 2
+	 *   R4 = unfilled destination remaining = 0     R5 = dst + 2
+	 *   N/Z/C are a CMPW of the ORIGINAL srclen vs dstlen (4 vs 2):
+	 *     N=0 (not 4 LSS 2), Z=0 (not equal), C=0 (not 4 LSSU 2)
+	 *   V = 0 (stopped by length, not by the escape byte)
+	 * apsim used to force R4=0 and report Z from R0 and N/C as 0.
+	 */
+	movl	$20,r11
+	movtuc	$4,mtsrc,$0x2a,mttbl,$2,mtudst
+	jvs	fail			/* V clear: no escape match */
+	jlss	fail			/* N clear: 4 not LSS 2 */
+	jeql	fail			/* Z clear: 4 != 2 */
+	jcs	fail			/* C clear: 4 not LSSU 2 */
+	cmpl	r0,$2
+	jneq	fail			/* source remaining */
+	tstl	r4
+	jneq	fail			/* destination remaining = 0 */
+	cmpb	mtudst,$0x61		/* 'a' */
+	jneq	fail
+	cmpb	mtudst+1,$0x62		/* 'b' */
+	jneq	fail
+	cmpb	mtudst+2,$0xee		/* untouched sentinel */
+	jneq	fail
+
+	/* ====== test 21: movtuc with dstlen > srclen leaves R4 nonzero ======= *
+	 * srclen 2, dstlen 4: the SOURCE runs out first, so R0=0 and R4=2 --
+	 * the case that exposed the hard-wired R4.  N/Z/C compare 2 vs 4:
+	 * N=1 (2 LSS 4), Z=0, C=1 (2 LSSU 4).
+	 */
+	movl	$21,r11
+	movtuc	$2,mtsrc,$0x2a,mttbl,$4,mtudst2
+	jvs	fail			/* V clear */
+	jgeq	fail			/* N SET: 2 LSS 4 */
+	jeql	fail			/* Z clear */
+	jcc	fail			/* C SET: 2 LSSU 4 */
+	tstl	r0
+	jneq	fail			/* source exhausted */
+	cmpl	r4,$2
+	jneq	fail			/* destination remaining = 2 */
+
+	/* ====== test 22: movtuc stops on the ESCAPE byte, setting V ========== *
+	 * Translate "ABCD" with the escape set to 'c' (the translation of 'C').
+	 * Two bytes are stored, then the translated 'c' matches the escape: it is
+	 * NOT stored, R1 points AT the offending source byte, and V is set.
+	 */
+	movl	$22,r11
+	movtuc	$4,mtsrc,$0x63,mttbl,$4,mtudst3
+	jvc	fail			/* V SET: terminated by the escape */
+	cmpl	r0,$2			/* 'C','D' left untranslated */
+	jneq	fail
+	cmpl	r4,$2			/* two destination bytes unfilled */
+	jneq	fail
+	cmpb	mtudst3+2,$0xee		/* the escaping byte was not stored */
+	jneq	fail
+
 	/* ------------- all checks passed: write(1,"ok\n",3), exit(0) ---------- */
 	movl	$3,al
 	movl	$1,al+4
@@ -388,4 +446,10 @@ matchobj2:	.byte	0x58,0x59,0x5a			/* XYZ */
 mtsrc:	.byte	0x41,0x42,0x43,0x44		/* ABCD */
 mtdst:	.byte	0xee,0xee,0xee,0xee,0xee,0xee
 mtdst2:	.byte	0xee,0xee,0xee,0xee,0xee,0xee
+
+	/* movtuc (sentinel-filled so an over-copy shows up as a wrong byte) */
+mtudst:	.byte	0xee,0xee,0xee,0xee,0xee,0xee
+mtudst2: .byte	0xee,0xee,0xee,0xee,0xee,0xee
+mtudst3: .byte	0xee,0xee,0xee,0xee,0xee,0xee
+
 mttbl:	.space	256

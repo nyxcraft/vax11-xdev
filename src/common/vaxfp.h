@@ -241,17 +241,26 @@ static Vfp vfp_sub(Vfp a, Vfp b, int fbits){ return vfp_add(a, vfp_neg(b), fbits
 
 /* ---- convert to a 32-bit integer (cvtgl/cvtrgl etc.): roundf=0 truncates
  * toward zero, roundf=1 rounds to nearest (VAX round-half-away). --------- */
-static int32_t vfp_to_long(Vfp v, int roundf)
+/* Convert to a 32-bit integer, reporting through *ovf whether the value was
+ * outside the destination's range.  A VAX float->integer convert must set V on
+ * such a conversion (and store the low-order bits); without the flag the caller
+ * could not tell a saturated result from a real one. */
+static int32_t vfp_to_long_ovf(Vfp v, int roundf, int *ovf)
 {
 	uint64_t sig; int sh;
+	*ovf = 0;
 	if(v.cls!=VFP_NORM) return 0;
 	sig=v.sig; sh = -v.exp;			/* |v| = sig * 2^(-sh), sig in [2^63,2^64) */
-	if(sh<=0) return v.sign ? (int32_t)0x80000000 : (int32_t)0x7fffffff;	/* overflow */
+	if(sh<=0){ *ovf=1; return v.sign ? (int32_t)0x80000000 : (int32_t)0x7fffffff; }
 	if(sh>=64){ int r = (roundf && sh==64 && (sig>>63)) ? 1 : 0; return v.sign?-r:r; }
 	{ uint64_t ip = sig>>sh;
 	  if(roundf && ((sig>>(sh-1))&1)) ip++;
+	  if(ip > (v.sign ? 0x80000000ULL : 0x7fffffffULL)) *ovf = 1;
 	  return v.sign ? -(int32_t)ip : (int32_t)ip; }
 }
+
+static int32_t vfp_to_long(Vfp v, int roundf)
+{ int o; return vfp_to_long_ovf(v, roundf, &o); }
 
 /* ---- convert D<->F (re-round the same value to the other precision) --- */
 static Vfp vfp_round_to(Vfp x, int fbits)
@@ -375,15 +384,20 @@ static Hfp hfp_div(Hfp a, Hfp b)
     hfp_round(&q,&exp); r.sig=q; r.exp=exp; }
   return r; }
 
-static int32_t hfp_to_long(Hfp v, int roundf)
+static int32_t hfp_to_long_ovf(Hfp v, int roundf, int *ovf)
 { __uint128_t sig; int sh;
+  *ovf = 0;
   if(v.cls!=VFP_NORM) return 0;
   sig=v.sig; sh=-v.exp;   /* |v| = sig*2^(-sh), sig in [2^127,2^128) */
-  if(sh<=0) return v.sign?(int32_t)0x80000000:(int32_t)0x7fffffff;
+  if(sh<=0){ *ovf=1; return v.sign?(int32_t)0x80000000:(int32_t)0x7fffffff; }
   if(sh>=128){ int rr=(roundf&&sh==128&&(sig>>127))?1:0; return v.sign?-rr:rr; }
   { __uint128_t ip=sig>>sh; if(roundf && ((sig>>(sh-1))&1)) ip++;
+    if(ip > (__uint128_t)(v.sign ? 0x80000000ULL : 0x7fffffffULL)) *ovf = 1;
     return v.sign?-(int32_t)(uint32_t)ip:(int32_t)(uint32_t)ip; }
 }
+
+static int32_t hfp_to_long(Hfp v, int roundf)
+{ int o; return hfp_to_long_ovf(v, roundf, &o); }
 /* H <-> F/D/G: move the value between the 128-bit and 64-bit significand forms
  * (caller rounds to the target precision via vfp_round_to / hfp_round). */
 static Vfp hfp_to_vfp(Hfp h)

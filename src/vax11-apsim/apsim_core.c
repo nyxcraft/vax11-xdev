@@ -542,6 +542,39 @@ storen(uint32_t a, int nb, uint32_t v)
 
 /* decode one operand specifier at *pc, advancing *pc; access=ACCx, type=TYPx */
 
+/* Set when an operand specifier names a RESERVED addressing mode.  The VAX
+ * requires a reserved-addressing-mode fault (SIGILL in Unix) rather than
+ * inventing a result; exec() checks this after decoding and aborts the
+ * instruction.  Per-thread because each guest LWP decodes on its own host
+ * thread.
+ *
+ * (The fault is raised after the operand walk rather than before any
+ * autoincrement/autodecrement side effect: a real VAX would not have applied
+ * those.  It only matters to a program that catches SIGILL and resumes, which a
+ * reserved mode -- something no assembler emits -- makes vanishingly unlikely.)
+ */
+
+static _Thread_local int OpndFault;
+
+/* Set when an operand's VALUE (rather than its addressing mode) is
+ * architecturally illegal -- a variable-bit-field size above 32, a POLY degree
+ * above 31, a PSW mask with reserved bits set.  The VAX takes a reserved-operand
+ * fault; apsim used to clamp or ignore, quietly computing a result the hardware
+ * would never produce.  Instruction handlers set this and break; exec() rewinds
+ * to the instruction and delivers SIGILL, so the instruction does not execute.
+ * ResOpWhat names the offending operand for the diagnostic.
+ */
+
+static _Thread_local int ResOpFault;
+static _Thread_local const char *ResOpWhat;
+
+#define RESERVED_OPERAND(what)      \
+	do {                        \
+		ResOpWhat = (what); \
+		ResOpFault = 1;     \
+	}                           \
+	while (0)
+
 static void
 decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 {
@@ -574,6 +607,13 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 	reg = spec & 0xf;
 
 	if (mode < 4) { /* short literal 0..63 */
+		/* A short literal is read-only: there is nothing to write into and no
+		 * address to take, so write, modify and address access are reserved. */
+		if ((access & ACCW) || access == ACCA) {
+			OpndFault = 1;
+			return;
+		}
+
 		o->lit = 1;
 		o->val = spec;
 		o->val2 = 0;
@@ -607,6 +647,14 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 	if (mode == 4) { /* indexed: [Rx] then base specifier follows */
 		int ireg = reg;
 		struct opnd base;
+		int bmode = (rb(*pc) >> 4) & 0xf; /* peek at the base specifier */
+
+		/* PC may not be the index register, and the base may not itself be
+		 * literal, index, or register mode (there is no address to index). */
+		if (ireg == PC || bmode <= 5) {
+			OpndFault = 1;
+			return;
+		}
 
 		decode_opnd(pc, access, type, &base); /* base operand */
 		/* index scales by operand size; only meaningful for memory bases */
@@ -633,6 +681,11 @@ decode_opnd(uint32_t *pc, int access, int type, struct opnd *o)
 	switch (mode) {
 
 	case 5: /* Rn */
+		if (access == ACCA) { /* a register has no memory address */
+			OpndFault = 1;
+			return;
+		}
+
 		o->isreg = 1;
 		o->reg = reg;
 
@@ -975,6 +1028,18 @@ exec(void)
 				type = t; /* the dominant data type of the op */
 		}
 
+		if (OpndFault) { /* reserved addressing mode: the instruction does not
+				  * execute -- rewind to it and take the fault */
+			OpndFault = 0;
+			R[PC] = opc_pc;
+
+			if (raise_trap(4))
+				continue; /* -> SIGILL (default action terminates) */
+
+			die("reserved addressing mode in %s, and SIGILL is ignored/blocked (pc=0x%08x)",
+			    od->name, opc_pc);
+		}
+
 		switch (op) {
 
 		/* ---- no-ops / control ---- */
@@ -1251,10 +1316,19 @@ exec(void)
 			int32_t sz = (int32_t)ops[3].val, in = (int32_t)ops[4].val, out = (in + sub) * sz;
 
 			store_opnd(&ops[5], TYPL, (uint32_t)out);
-			/* subscript-range trap not delivered in user emulation; flag in C */
 			setNZ(out);
 			CC_V = 0;
-			CC_C = (sub < lo || sub > hi);
+			CC_C = 0; /* INDEX always clears C -- it is not a range flag */
+
+			/* Out of range raises the subscript-range TRAP (SIGFPE, 4.3BSD's
+			 * FPE_SUBRNG_TRAP).  A trap, not a fault: the instruction has
+			 * already completed and the result above is stored, so the PC is
+			 * NOT rewound.  apsim used to report the range failure by setting
+			 * C, which no VAX does -- code that branched on C saw nothing and
+			 * an out-of-bounds subscript sailed through. */
+			if (sub < lo || sub > hi)
+				raise_trap(8);
+
 			break;
 		}
 
@@ -2199,16 +2273,22 @@ exec(void)
 				jj++;
 			}
 
+			/* Completion state: R0/R1 the untranslated source remainder, R4/R5
+			 * the unfilled destination remainder (R4 was hard-wired 0, so a
+			 * caller could not tell how much of the destination was used), R3
+			 * the table.  The codes compare the ORIGINAL lengths -- N/Z/C are
+			 * a CMPW of srclen against dstlen, not a report on the escape --
+			 * and V alone flags escape termination. */
 			R[0] = slen - ii;
 			R[1] = src + ii;
 			R[2] = 0;
 			R[3] = tbl;
-			R[4] = 0;
+			R[4] = dlen - jj;
 			R[5] = dst + jj;
-			CC_N = 0;
-			CC_Z = (R[0] == 0);
+			CC_N = (slen < dlen);
+			CC_Z = (slen == dlen);
 			CC_V = escaped;
-			CC_C = 0;
+			CC_C = (slen < dlen); /* lengths are 0..65535, so LSS == LSSU */
 			break;
 		}
 
@@ -2349,8 +2429,10 @@ exec(void)
 			int32_t pos = (int32_t)ops[0].val;
 			int size = ops[1].val & 0xff;
 
-			if (size > 32)
-				size = 32;
+			if (size > 32) { /* a field wider than a longword is a reserved operand */
+				RESERVED_OPERAND("variable-bit-field size > 32");
+				break;
+			}
 
 			uint32_t v = size ? field_extract(&ops[2], pos, size) : 0;
 
@@ -2382,8 +2464,10 @@ exec(void)
 			int32_t pos = (int32_t)ops[1].val;
 			int size = ops[2].val & 0xff;
 
-			if (size > 32)
-				size = 32;
+			if (size > 32) { /* a field wider than a longword is a reserved operand */
+				RESERVED_OPERAND("variable-bit-field size > 32");
+				break;
+			}
 
 			uint32_t src = ops[0].val;
 			int k;
@@ -2399,8 +2483,10 @@ exec(void)
 			int32_t pos = (int32_t)ops[0].val;
 			int size = ops[1].val & 0xff;
 
-			if (size > 32)
-				size = 32;
+			if (size > 32) { /* a field wider than a longword is a reserved operand */
+				RESERVED_OPERAND("variable-bit-field size > 32");
+				break;
+			}
 
 			uint32_t f = size ? field_extract(&ops[2], pos, size) : 0;
 
@@ -2430,8 +2516,10 @@ exec(void)
 			int32_t pos = (int32_t)ops[0].val;
 			int size = ops[1].val & 0xff;
 
-			if (size > 32)
-				size = 32;
+			if (size > 32) { /* a field wider than a longword is a reserved operand */
+				RESERVED_OPERAND("variable-bit-field size > 32");
+				break;
+			}
 
 			int k, found = -1, want = (op == 0xea) ? 1 : 0;
 
@@ -2717,6 +2805,11 @@ exec(void)
 			      */
 			int v = ops[0].val & 0xffff;
 
+			if (v & 0xff00) { /* PSW<15:8> is MBZ */
+				RESERVED_OPERAND("BISPSW mask sets PSW<15:8>");
+				break;
+			}
+
 			if (v & 1)
 				CC_C = 1;
 
@@ -2734,6 +2827,11 @@ exec(void)
 
 		case 0xb9: { /* bicpsw src.rw -- clear PSW bits (AND ~) */
 			int v = ops[0].val & 0xffff;
+
+			if (v & 0xff00) { /* PSW<15:8> is MBZ */
+				RESERVED_OPERAND("BICPSW mask sets PSW<15:8>");
+				break;
+			}
 
 			if (v & 1)
 				CC_C = 0;
@@ -2768,6 +2866,17 @@ exec(void)
 			} /* -> SIGILL (else gap stays visible) */
 
 			die("unimplemented opcode 0x%02x %s (pc=0x%08x)", op, od->name, opc_pc);
+		}
+
+		if (ResOpFault) { /* reserved operand: the instruction does not execute */
+			ResOpFault = 0;
+			R[PC] = opc_pc;
+
+			if (raise_trap(4))
+				continue; /* -> SIGILL (default action terminates) */
+
+			die("reserved operand (%s) in %s, and SIGILL is ignored/blocked (pc=0x%08x)",
+			    ResOpWhat, od->name, opc_pc);
 		}
 
 		if (TraceStep) {
@@ -2952,41 +3061,45 @@ fp_dispatch_gh(int op, struct opnd *ops)
 			return vfp_store_g(&ops[1], vfp_from_long((int32_t)ops[0].val)); /* cvtlg */
 		
 		case 0x148: {
-			int32_t r = vfp_to_long(vfp_op_g(&ops[0]), 0);
+			int ovf;
+			int32_t r = vfp_to_long_ovf(vfp_op_g(&ops[0]), 0, &ovf);
 
 			store_opnd(&ops[1], TYPB, r & 0xff);
 			setNZ((int8_t)r);
-			CC_V = 0;
+			CC_V = (ovf || r != (int8_t)r); /* value did not fit the destination */
 			CC_C = 0;
 			return 1;
 		} /* cvtgb */
 
 		case 0x149: {
-			int32_t r = vfp_to_long(vfp_op_g(&ops[0]), 0);
+			int ovf;
+			int32_t r = vfp_to_long_ovf(vfp_op_g(&ops[0]), 0, &ovf);
 
 			store_opnd(&ops[1], TYPW, r & 0xffff);
 			setNZ((int16_t)r);
-			CC_V = 0;
+			CC_V = (ovf || r != (int16_t)r); /* value did not fit the destination */
 			CC_C = 0;
 			return 1;
 		} /* cvtgw */
 
 		case 0x14a: {
-			int32_t r = vfp_to_long(vfp_op_g(&ops[0]), 0);
+			int ovf;
+			int32_t r = vfp_to_long_ovf(vfp_op_g(&ops[0]), 0, &ovf);
 
 			store_opnd(&ops[1], TYPL, r);
 			setNZ(r);
-			CC_V = 0;
+			CC_V = ovf; /* value did not fit a longword */
 			CC_C = 0;
 			return 1;
 		} /* cvtgl  */
 
 		case 0x14b: {
-			int32_t r = vfp_to_long(vfp_op_g(&ops[0]), 1);
+			int ovf;
+			int32_t r = vfp_to_long_ovf(vfp_op_g(&ops[0]), 1, &ovf);
 
 			store_opnd(&ops[1], TYPL, r);
 			setNZ(r);
-			CC_V = 0;
+			CC_V = ovf; /* value did not fit a longword */
 			CC_C = 0;
 			return 1;
 		}	      /* cvtrgl */
@@ -3006,6 +3119,11 @@ fp_dispatch_gh(int op, struct opnd *ops)
 		case 0x155: { /* polyg x, degree, tbl -> r0:r1 (Horner, like polyd) */
 			Vfp x = vfp_op_g(&ops[0]), acc = vfp_zero();
 			int deg = ops[1].val & 0xffff, k;
+
+			if (deg > 31) { /* POLY degree is limited to 31 */
+				RESERVED_OPERAND("POLY degree > 31");
+				return 1;
+			}
 			uint32_t tbl = ops[2].addr, lo, hi;
 
 			for (k = 0; k <= deg; k++) {
@@ -3128,41 +3246,45 @@ fp_dispatch_gh(int op, struct opnd *ops)
 			return hfp_store(&ops[1], hfp_from_long((int32_t)ops[0].val)); /* cvtlh */
 
 		case 0x168: {
-			int32_t r = hfp_to_long(hfp_op(&ops[0]), 0);
+			int ovf;
+			int32_t r = hfp_to_long_ovf(hfp_op(&ops[0]), 0, &ovf);
 
 			store_opnd(&ops[1], TYPB, r & 0xff);
 			setNZ((int8_t)r);
-			CC_V = 0;
+			CC_V = (ovf || r != (int8_t)r); /* value did not fit the destination */
 			CC_C = 0;
 			return 1;
 		} /* cvthb */
 
 		case 0x169: {
-			int32_t r = hfp_to_long(hfp_op(&ops[0]), 0);
+			int ovf;
+			int32_t r = hfp_to_long_ovf(hfp_op(&ops[0]), 0, &ovf);
 
 			store_opnd(&ops[1], TYPW, r & 0xffff);
 			setNZ((int16_t)r);
-			CC_V = 0;
+			CC_V = (ovf || r != (int16_t)r); /* value did not fit the destination */
 			CC_C = 0;
 			return 1;
 		} /* cvthw */
 
 		case 0x16a: {
-			int32_t r = hfp_to_long(hfp_op(&ops[0]), 0);
+			int ovf;
+			int32_t r = hfp_to_long_ovf(hfp_op(&ops[0]), 0, &ovf);
 
 			store_opnd(&ops[1], TYPL, r);
 			setNZ(r);
-			CC_V = 0;
+			CC_V = ovf; /* value did not fit a longword */
 			CC_C = 0;
 			return 1;
 		} /* cvthl  */
 
 		case 0x16b: {
-			int32_t r = hfp_to_long(hfp_op(&ops[0]), 1);
+			int ovf;
+			int32_t r = hfp_to_long_ovf(hfp_op(&ops[0]), 1, &ovf);
 
 			store_opnd(&ops[1], TYPL, r);
 			setNZ(r);
-			CC_V = 0;
+			CC_V = ovf; /* value did not fit a longword */
 			CC_C = 0;
 			return 1;
 		} /* cvtrhl */
@@ -3200,6 +3322,11 @@ fp_dispatch_gh(int op, struct opnd *ops)
 		case 0x175: { /* polyh x, degree, tbl -> r0:r3 */
 			Hfp x = hfp_op(&ops[0]), acc = hfp_zero();
 			int deg = ops[1].val & 0xffff, k;
+
+			if (deg > 31) { /* POLY degree is limited to 31 */
+				RESERVED_OPERAND("POLY degree > 31");
+				return 1;
+			}
 			uint32_t tbl = ops[2].addr, a, b, c, d;
 
 			for (k = 0; k <= deg; k++) {
@@ -3628,11 +3755,12 @@ fp_dispatch(int op, struct opnd *ops, int type)
 		case 0x4a:
 		case 0x4b: /* cvtfl/cvtrfl: F -> long (soft) */
 		{
-			int32_t r = vfp_to_long(vfp_unpack_f(ops[0].val), op == 0x4b);
+			int ovf;
+			int32_t r = vfp_to_long_ovf(vfp_unpack_f(ops[0].val), op == 0x4b, &ovf);
 
 			store_opnd(&ops[1], TYPL, (uint32_t)r);
 			setNZ(r);
-			CC_V = 0;
+			CC_V = ovf; /* value did not fit a longword */
 			CC_C = 0;
 			return 1;
 		}
@@ -3640,11 +3768,12 @@ fp_dispatch(int op, struct opnd *ops, int type)
 		case 0x6a:
 		case 0x6b: /* cvtdl/cvtrdl: D -> long (soft) */
 		{
-			int32_t r = vfp_to_long(vfp_unpack_d(ops[0].val, ops[0].val2), op == 0x6b);
+			int ovf;
+			int32_t r = vfp_to_long_ovf(vfp_unpack_d(ops[0].val, ops[0].val2), op == 0x6b, &ovf);
 
 			store_opnd(&ops[1], TYPL, (uint32_t)r);
 			setNZ(r);
-			CC_V = 0;
+			CC_V = ovf; /* value did not fit a longword */
 			CC_C = 0;
 			return 1;
 		}
@@ -3669,44 +3798,48 @@ fp_dispatch(int op, struct opnd *ops, int type)
 
 		case 0x48: /* cvtfb: F -> byte (soft) */
 		{
-			int32_t r = vfp_to_long(vfp_unpack_f(ops[0].val), 0);
+			int ovf;
+			int32_t r = vfp_to_long_ovf(vfp_unpack_f(ops[0].val), 0, &ovf);
 
 			store_opnd(&ops[1], TYPB, r & 0xff);
 			setNZ((int8_t)r);
-			CC_V = 0;
+			CC_V = (ovf || r != (int8_t)r); /* value did not fit the destination */
 			CC_C = 0;
 			return 1;
 		}
 
 		case 0x49: /* cvtfw: F -> word (soft) */
 		{
-			int32_t r = vfp_to_long(vfp_unpack_f(ops[0].val), 0);
+			int ovf;
+			int32_t r = vfp_to_long_ovf(vfp_unpack_f(ops[0].val), 0, &ovf);
 
 			store_opnd(&ops[1], TYPW, r & 0xffff);
 			setNZ((int16_t)r);
-			CC_V = 0;
+			CC_V = (ovf || r != (int16_t)r); /* value did not fit the destination */
 			CC_C = 0;
 			return 1;
 		}
 
 		case 0x68: /* cvtdb: D -> byte (soft) */
 		{
-			int32_t r = vfp_to_long(vfp_unpack_d(ops[0].val, ops[0].val2), 0);
+			int ovf;
+			int32_t r = vfp_to_long_ovf(vfp_unpack_d(ops[0].val, ops[0].val2), 0, &ovf);
 
 			store_opnd(&ops[1], TYPB, r & 0xff);
 			setNZ((int8_t)r);
-			CC_V = 0;
+			CC_V = (ovf || r != (int8_t)r); /* value did not fit the destination */
 			CC_C = 0;
 			return 1;
 		}
 
 		case 0x69: /* cvtdw: D -> word (soft) */
 		{
-			int32_t r = vfp_to_long(vfp_unpack_d(ops[0].val, ops[0].val2), 0);
+			int ovf;
+			int32_t r = vfp_to_long_ovf(vfp_unpack_d(ops[0].val, ops[0].val2), 0, &ovf);
 
 			store_opnd(&ops[1], TYPW, r & 0xffff);
 			setNZ((int16_t)r);
-			CC_V = 0;
+			CC_V = (ovf || r != (int16_t)r); /* value did not fit the destination */
 			CC_C = 0;
 			return 1;
 		}
@@ -3728,6 +3861,11 @@ fp_dispatch(int op, struct opnd *ops, int type)
 		case 0x75: { /* polyf/polyd: Horner, result -> r0(:r1) (soft) */
 			int isd = (op & 0x20) != 0, step = isd ? 8 : 4, fb = isd ? VAXFP_FBITS_D : VAXFP_FBITS_F, k;
 			int degree = ops[1].val & 0xffff;
+
+			if (degree > 31) { /* POLY degree is limited to 31 */
+				RESERVED_OPERAND("POLY degree > 31");
+				return 1;
+			}
 			uint32_t tbl = ops[2].addr;
 			Vfp x = vfp_op(&ops[0], isd), acc = vfp_zero();
 
