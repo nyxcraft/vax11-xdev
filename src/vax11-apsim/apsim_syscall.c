@@ -765,49 +765,23 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break; /* accepted (no-op in the sandbox) */
 
 		case 121: {    /* writev(fd, iov, iovcnt) -- 4.2 perror() uses this */
-			uint32_t fd = sysarg(argbase, 0), iovp = sysarg(argbase, 1), n = sysarg(argbase, 2), i;
-			long tot = 0;
+			uint32_t fd = sysarg(argbase, 0), iovp = sysarg(argbase, 1), n = sysarg(argbase, 2);
+			long total = 0;
+			char *buf = iov_gather(iovp, n, &total); /* one GIOMAX-bounded buffer */
 
-			if (n > 1024)
-				n = 1024;
-
-			for (i = 0; i < n; i++) {
-				uint32_t base = r32(iovp + i * 8), len = r32(iovp + i * 8 + 4);
-
-				if (len) {
-					char *tmp;
-
-					if (len > GIOMAX)
-						len = GIOMAX;
-
-					tmp = malloc(len);
-
-					if (!tmp) {
-						if (tot == 0)
-							e = ENOMEM;
-
-						break;
-					}
-
-					guest_read(base, tmp, len);
-					long w = write(fd, tmp, len);
-					free(tmp);
-
-					if (w < 0) {
-						if (tot == 0)
-							e = errno;
-
-						break;
-					}
-
-					tot += w;
-
-					if (w < (long)len)
-						break;
-				}
+			if (!buf) {
+				e = ENOMEM;
+				break;
 			}
 
-			rv = tot;
+			gil_block_enter(); /* one host write, GIL dropped once */
+			rv = write((int)fd, buf, (size_t)total);
+
+			if (rv < 0)
+				e = errno;
+
+			gil_block_leave();
+			free(buf);
 			break;
 		}
 
@@ -1919,11 +1893,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			guest_read(b, t, n);
+			gil_block_enter(); /* a full socket/pipe blocks -> drop the GIL */
 			rv = send(fd, t, n, fl);
 
 			if (rv < 0)
 				e = errno;
 
+			gil_block_leave();
 			free(t);
 			break;
 		}
@@ -1974,10 +1950,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			guest_read(b, t, n);
+			gil_block_enter(); /* a full socket blocks -> drop the GIL */
 			rv = sendto(fd, t, n, fl, (to && hl >= 0) ? (struct sockaddr *)&ss : 0, hl > 0 ? hl : 0);
 
 			if (rv < 0)
 				e = errno;
+
+			gil_block_leave();
 
 			free(t);
 			break;
@@ -2154,10 +2133,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 					fds[k] = (int)r32(arp + k * 4);
 			} /* guest fd == host fd */
 
+			gil_block_enter(); /* a full socket blocks -> drop the GIL */
 			rv = sendmsg(fd, &mh, fl);
 
 			if (rv < 0)
 				e = errno;
+
+			gil_block_leave();
 
 			free(gb);
 			break;
@@ -2406,57 +2388,47 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			break;
 
-		case 120: { /* readv(fd, iov, iovcnt) -- mirror of writev */
+		case 120: { /* readv(fd, iov, iovcnt) -- one host read, then scatter */
 			uint32_t fd = sysarg(argbase, 0), iovp = sysarg(argbase, 1), n = sysarg(argbase, 2), i;
-			long tot = 0;
+			size_t total = 0;
+			char *buf;
 
 			if (n > 1024)
 				n = 1024;
 
-			for (i = 0; i < n; i++) {
-				uint32_t base = r32(iovp + i * 8), len = r32(iovp + i * 8 + 4);
+			for (i = 0; i < n; i++) { /* GIOMAX-bounded total capacity */
+				int32_t len = (int32_t)r32(iovp + i * 8 + 4);
 
-				if (len) {
-					char *t;
-					long rd;
-					int se;
+				if (len <= 0)
+					continue;
 
-					if (len > GIOMAX)
-						len = GIOMAX;
-
-					t = malloc(len);
-
-					if (!t) {
-						if (tot == 0)
-							e = ENOMEM;
-
-						break;
-					}
-
-					gil_block_enter();
-					rd = read(fd, t, len);
-					se = errno;
-					gil_block_leave();
-
-					if (rd < 0) {
-						free(t);
-
-						if (tot == 0)
-							e = se;
-
-						break;
-					}
-
-					guest_write(base, t, rd);
-					free(t);
-					tot += rd;
-
-					if (rd < (long)len)
-						break;
+				if ((size_t)len > GIOMAX - total) {
+					total = GIOMAX;
+					break;
 				}
+
+				total += (size_t)len;
 			}
 
-			rv = tot;
+			buf = malloc(total ? total : 1);
+
+			if (!buf) {
+				e = ENOMEM;
+				break;
+			}
+
+			gil_block_enter(); /* one host read, GIL dropped once */
+			rv = read((int)fd, buf, total);
+
+			if (rv < 0)
+				e = errno;
+
+			gil_block_leave();
+
+			if (rv >= 0)
+				iov_scatter(iovp, n, buf, rv);
+
+			free(buf);
 			break;
 		}
 
