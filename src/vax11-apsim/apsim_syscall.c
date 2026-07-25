@@ -857,8 +857,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINTR;
 			break;
 
-		case 39: /* setpgrp (old 4.1, no-op) */
-			rv = 0;
+		case 39: /* NetBSD getppid(39) vs old-4.1 setpgrp(39) -- the number was reused */
+			if (Knetbsd) {
+				rv = getppid(); /* guest pids are host pids (real fork) */
+				break;
+			}
+
+			rv = 0; /* old 4.1 setpgrp: no-op */
 			break;
 
 		case 81: /* getpgrp(pid) [BSD] / getpgrp(void) [NetBSD] -> own pgrp.
@@ -5210,9 +5215,17 @@ do_syscall(uint32_t code, uint32_t argbase)
 		}
 		
 		default:
-			fprintf(stderr, "apsim: syscall %u unimplemented -> EINVAL (pc=0x%08x)\n", code, R[PC]);
-			e = EINVAL;
-			break; /* real kernel fails unused/unknown numbers */
+			/* An unimplemented/unknown syscall number: return ENOSYS, which is
+			 * what a real kernel returns and what programs test for feature
+			 * detection (fall back to an older interface).  EINVAL, the old
+			 * reply, is indistinguishable from a valid syscall rejecting a bad
+			 * argument, so a probe for a newer call misread it as "call exists,
+			 * bad args".  (Under the BSD lineage the guest still sees errno 78,
+			 * which errno_h2g passes through as ENOSYS.)
+			 */
+			fprintf(stderr, "apsim: syscall %u unimplemented -> ENOSYS (pc=0x%08x)\n", code, R[PC]);
+			e = ENOSYS;
+			break;
 	}
 
 	syscall_finish(code, rv, rv2, e);

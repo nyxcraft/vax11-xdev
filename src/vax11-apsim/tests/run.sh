@@ -150,6 +150,19 @@ else
 	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
 fi
 
+# NetBSD syscall-ABI: getppid is number 39 (the BSD lineage used 39 for old
+# setpgrp), and an unimplemented number must return ENOSYS(78), not EINVAL, for
+# feature detection.  The child compares getppid(39) to the parent's stored pid
+# and probes syscall 511.  stderr is discarded (the ENOSYS probe logs a
+# diagnostic).
+"$AS" -o "$here/nbabi.out" "$here/nbabi.s"
+printf '%-8s ' nbabi
+if [ "$(APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/nbabi.out" 2>/dev/null)" = ok ]; then
+	echo "ok    NetBSD getppid(39) and unimplemented-syscall ENOSYS"
+else
+	echo "FAIL"; fail=1
+fi
+
 # ---- CPU instruction coverage: one self-checking probe per instruction group.
 # Each prints "ok"; on failure it exits with the failing test's id (r11), shown
 # here.  See tests/README.md for the convention and tests/opcov.sh for a report
