@@ -83,7 +83,8 @@ $(TARGET): $(OBJS)
 
 clean:
 	rm -f $(TARGET) $(OBJS)
-	rm -rf $(FUZZ)/corpus $(FUZZ)/mkseeds $(FUZZ)/fuzz_load $(FUZZ)/fuzz_smoke
+	rm -rf $(FUZZ)/corpus $(FUZZ)/mkseeds $(FUZZ)/fuzz_load $(FUZZ)/fuzz_smoke \
+	       $(FUZZ)/fuzz_vaxfp $(FUZZ)/fuzz_vaxfp_smoke
 
 # Build the simulator (and the assembler the probes are assembled with), then
 # run the deterministic a.out regression suite.
@@ -102,6 +103,7 @@ check-san:
 	cd tests && ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 \
 	            UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ./run.sh
 	$(MAKE) fuzz-smoke
+	$(MAKE) fuzz-fp-smoke
 	$(MAKE) clean all
 
 # The same suite under ThreadSanitizer.  Run through `setarch -R`: TSan needs a
@@ -158,4 +160,24 @@ fuzz-smoke: $(FUZZ)/fuzz_load.c apsim_loadparse.c apsim_loadparse.h $(FUZZ)/corp
 	    $(FUZZ)/fuzz_load.c apsim_loadparse.c -o $(FUZZ)/fuzz_smoke
 	$(FUZZ)/fuzz_smoke $(FUZZ)/corpus/*
 
-.PHONY: all clean check test check-san check-tsan fuzz fuzz-smoke
+# ---- softfloat fuzzing (the other dependency-free unit) ----
+# common/vaxfp.h is pure functions over integers with no state, so the fuzzer
+# drives exactly the code the simulator runs.  There is no reference to diff
+# against -- writing the softfloat is what removed the reference -- so the
+# target asserts PROPERTIES: round trips, commutativity, identities, compare
+# antisymmetry, and that ordinary arithmetic never invents a reserved operand.
+fuzz-fp: $(FUZZ)/fuzz_vaxfp.c $(COMMON)/vaxfp.h
+	$(FUZZCC) -g -O1 -I. -I$(COMMON) -fsanitize=fuzzer,address,undefined \
+	    -fno-sanitize-recover=undefined $(FUZZ)/fuzz_vaxfp.c -o $(FUZZ)/fuzz_vaxfp
+	cd $(FUZZ) && ./fuzz_vaxfp -max_total_time=$(FUZZ_SECONDS) -print_final_stats=1
+
+# No corpus: with no arguments the target sweeps a deterministic lattice of
+# exponents against a set of fractions, which covers the F format's interesting
+# encodings more evenly than a saved corpus would and needs nothing on disk.
+fuzz-fp-smoke: $(FUZZ)/fuzz_vaxfp.c $(COMMON)/vaxfp.h
+	$(CC) -g -O1 -I. -I$(COMMON) -fsanitize=address,undefined \
+	    -fno-sanitize-recover=undefined -DSTANDALONE \
+	    $(FUZZ)/fuzz_vaxfp.c -o $(FUZZ)/fuzz_vaxfp_smoke
+	$(FUZZ)/fuzz_vaxfp_smoke
+
+.PHONY: all clean check test check-san check-tsan fuzz fuzz-smoke fuzz-fp fuzz-fp-smoke

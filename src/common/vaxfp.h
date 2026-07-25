@@ -281,7 +281,15 @@ static int32_t vfp_to_long_ovf(Vfp v, int roundf, int *ovf)
 	{ uint64_t ip = sig>>sh;
 	  if(roundf && ((sig>>(sh-1))&1)) ip++;
 	  if(ip > (v.sign ? 0x80000000ULL : 0x7fffffffULL)) *ovf = 1;
-	  return v.sign ? -(int32_t)ip : (int32_t)ip; }
+	  /* Negate in UNSIGNED and convert once.  The old `-(int32_t)ip' is
+	   * undefined at exactly the value it most needs to get right: the most
+	   * negative longword, ip = 2^31, where the conversion yields INT32_MIN
+	   * and negating that overflows int.  That is not an edge the guest has
+	   * to contrive -- it is cvtfl of -2147483648.0, an in-range result.
+	   * Unsigned negation is defined modular arithmetic and the two's
+	   * complement bit pattern is the answer wanted.  (Found by
+	   * tests/fuzz/fuzz_vaxfp.c under UBSan on its first run.) */
+	  return (int32_t)(v.sign ? (uint32_t)0 - (uint32_t)ip : (uint32_t)ip); }
 }
 
 
@@ -419,7 +427,8 @@ static int32_t hfp_to_long_ovf(Hfp v, int roundf, int *ovf)
   if(sh>=128){ int rr=(roundf&&sh==128&&(sig>>127))?1:0; return v.sign?-rr:rr; }
   { __uint128_t ip=sig>>sh; if(roundf && ((sig>>(sh-1))&1)) ip++;
     if(ip > (__uint128_t)(v.sign ? 0x80000000ULL : 0x7fffffffULL)) *ovf = 1;
-    return v.sign?-(int32_t)(uint32_t)ip:(int32_t)(uint32_t)ip; }
+    /* same as vfp_to_long_ovf above: negate unsigned, convert once */
+    return (int32_t)(v.sign ? (uint32_t)0 - (uint32_t)ip : (uint32_t)ip); }
 }
 
 /* H <-> F/D/G: move the value between the 128-bit and 64-bit significand forms

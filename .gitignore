@@ -10,6 +10,8 @@ src/vax11-apsim/tests/fuzz/corpus/
 src/vax11-apsim/tests/fuzz/mkseeds
 src/vax11-apsim/tests/fuzz/fuzz_load
 src/vax11-apsim/tests/fuzz/fuzz_smoke
+src/vax11-apsim/tests/fuzz/fuzz_vaxfp
+src/vax11-apsim/tests/fuzz/fuzz_vaxfp_smoke
 src/vax11-apsim/tests/fuzz/crash-*
 src/vax11-apsim/tests/fuzz/leak-*
 src/vax11-apsim/tests/fuzz/timeout-*

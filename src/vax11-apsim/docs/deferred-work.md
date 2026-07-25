@@ -37,24 +37,24 @@ Silently-wrong results outrank missing diagnostics.
 
 ### 1.1 Fuzzing beyond the loader — `PARTIAL`
 
-The image-parser fuzzer is done (`make fuzz` / `fuzz-smoke`, see
-[tests/fuzz/README.md](../tests/fuzz/README.md)): `apsim_loadparse.c` is a
-dependency-free unit, so the fuzzer drives exactly the code the real loader
-runs. The remaining targets from the testing review, in value order:
+Two of the four targets from the testing review are done, and they are the two
+that were dependency-free units: the image parsers (`make fuzz`) and the
+softfloat (`make fuzz-fp`).  Both pattern the same way — extract a unit with no
+state, give it a contract, assert the contract — and both found real defects on
+their first run.  What is left needs work before a fuzzer can be pointed at it:
 
 1. **Instruction decoder + one-step executor** — random bytes, registers and
    condition codes over bounded guest memory; execute exactly one instruction or
-   until a fault. Seed with every opcode and addressing-mode encoding.
-2. **Floating-point helpers** — fuzz F/D/G/H unpack/arith/convert/repack with
-   known-answer vectors plus properties (pack∘unpack stable, convert
-   consistency).
-3. **Syscall marshalling** — guest pointers, lengths, flags, iovecs, msghdrs
-   against a **fake host backend**; must not perform real host syscalls.
-4. **Stateful short instruction sequences** — only inside an outer OS sandbox
+   until a fault.  The obstacle is that `exec()` is not a unit: it reads and
+   writes globals, guest memory, signal state.  Either `decode_opnd` gets
+   extracted the way `apsim_loadparse.c` was, or the target drives a whole
+   simulator with a fixed memory image and compares nothing but "did not crash",
+   which is much weaker.
+2. **Syscall marshalling** — guest pointers, lengths, flags, iovecs, msghdrs.
+   Needs a **fake host backend** first, or the fuzzer performs real syscalls.
+   That backend is most of the work.
+3. **Stateful short instruction sequences** — only inside an outer OS sandbox
    with a temp filesystem, no network, and resource limits.
-
-The pattern is established: extract a dependency-free unit, give it a
-contract, assert the contract in the target.
 
 ### 1.2 No CI — `OPEN` (blocked)
 
