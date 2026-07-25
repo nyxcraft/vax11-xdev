@@ -43,6 +43,165 @@ fl_h2g(int hf)
 	return gf;
 }
 
+/* Translate a guest open(2)/openat(2) flag word to host flags.
+ *
+ * ONE table for every caller.  open(2) and openat(2) used to carry separate
+ * hand-maintained copies, and they drifted: openat translated NetBSD's
+ * O_CLOEXEC/O_NOFOLLOW/O_DIRECTORY while open silently dropped them, so the same
+ * guest request behaved differently depending on which entry point libc chose --
+ * a descriptor opened O_CLOEXEC through open(2) survived exec.
+ *
+ * Only the access mode and NONBLOCK 0x04 / APPEND 0x08 are common ground.
+ * Above those the three lineages DIVERGE, so the rest is personality-gated:
+ *
+ *   System III/V put O_CREAT/O_TRUNC/O_EXCL at 0400/01000/02000 -- one bit
+ *     below their BSD namesakes.  The old shared table used the BSD values for
+ *     every non-NetBSD guest, so a SysV O_CREAT was dropped and creating a file
+ *     through open(2) failed with ENOENT.
+ *   4.2/4.3BSD put FSHLOCK/FEXLOCK at 0x080/0x100, exactly where NetBSD puts
+ *     O_SYNC/O_NOFOLLOW.
+ *   NetBSD adds O_NOCTTY/O_DIRECTORY/O_CLOEXEC far above anything the a.out
+ *     lineage defines.
+ *
+ * Bits with no Linux equivalent are dropped rather than mis-mapped: O_ALT_IO,
+ * O_REGULAR, O_NOSIGPIPE, O_EXEC, O_SEARCH, and NetBSD's O_DIRECT (a hint there,
+ * but a hard alignment contract on Linux -- honouring it would break ordinary
+ * unaligned guest I/O).
+ *
+ * *lockmode receives LOCK_SH/LOCK_EX for an open-time file lock, which Linux
+ * cannot express as an open flag; the caller applies it with open_apply_lock().
+ */
+
+static int
+open_flags_g2h(uint32_t gf, int *lockmode)
+{
+	int hf = (gf & 3) == 0 ? O_RDONLY : (gf & 3) == 1 ? O_WRONLY
+							  : O_RDWR;
+
+	*lockmode = 0;
+
+	/* -- the access mode and the low two bits are identical everywhere -- */
+
+	if (gf & 0x0004)
+		hf |= O_NONBLOCK; /* FNDELAY / O_NDELAY / O_NONBLOCK */
+
+	if (gf & 0x0008)
+		hf |= O_APPEND;
+
+	if (Ksvr2) { /* System III / System V R2 <fcntl.h> -- these sit one bit
+		      * BELOW their BSD namesakes (O_CREAT 0400 vs FCREAT 01000),
+		      * so the BSD table silently dropped a SysV O_CREAT and every
+		      * "create this file" open failed with ENOENT. */
+		if (gf & 0020)
+			hf |= O_SYNC;
+
+		if (gf & 0400)
+			hf |= O_CREAT;
+
+		if (gf & 01000)
+			hf |= O_TRUNC;
+
+		if (gf & 02000)
+			hf |= O_EXCL;
+
+		return hf; /* System V has no open-time lock flags */
+	}
+
+	/* -- BSD lineage and NetBSD agree on these three -- */
+
+	if (gf & 0x0200)
+		hf |= O_CREAT;
+
+	if (gf & 0x0400)
+		hf |= O_TRUNC;
+
+	if (gf & 0x0800)
+		hf |= O_EXCL;
+
+	if (Knetbsd) { /* NetBSD sys/fcntl.h */
+		if (gf & 0x00000010)
+			*lockmode = LOCK_SH; /* O_SHLOCK */
+
+		if (gf & 0x00000020)
+			*lockmode = LOCK_EX; /* O_EXLOCK */
+
+		if (gf & 0x00000040)
+			hf |= O_ASYNC; /* O_ASYNC */
+
+		if (gf & 0x00000080)
+			hf |= O_SYNC; /* O_SYNC */
+
+		if (gf & 0x00000100)
+			hf |= O_NOFOLLOW; /* O_NOFOLLOW */
+
+		if (gf & 0x00008000)
+			hf |= O_NOCTTY; /* O_NOCTTY */
+
+#ifdef O_DSYNC
+
+		if (gf & 0x00010000)
+			hf |= O_DSYNC; /* O_DSYNC */
+
+#endif
+#ifdef O_RSYNC
+
+		if (gf & 0x00020000)
+			hf |= O_RSYNC; /* O_RSYNC */
+
+#endif
+
+		if (gf & 0x00200000)
+			hf |= O_DIRECTORY; /* O_DIRECTORY */
+
+		if (gf & 0x00400000)
+			hf |= O_CLOEXEC; /* O_CLOEXEC */
+	}
+	else { /* 4.2/4.3BSD sys/file.h; FMARK/FDEFER (0x10/0x20) were kernel-
+		* internal and never reached open(2) from user code */
+		if (gf & 0x0040)
+			hf |= O_ASYNC; /* FASYNC  */
+
+		if (gf & 0x0080)
+			*lockmode = LOCK_SH; /* FSHLOCK */
+
+		if (gf & 0x0100)
+			*lockmode = LOCK_EX; /* FEXLOCK */
+	}
+
+	return hf;
+}
+
+/* Apply an open-time file lock (O_SHLOCK/O_EXLOCK, FSHLOCK/FEXLOCK) that Linux
+ * has no open flag for.  A blocking lock drops the GIL so a sibling LWP keeps
+ * running.  On failure the descriptor is closed and -1 returned with errno set,
+ * which is what the guest's open(2) reports.
+ */
+
+static int
+open_apply_lock(int fd, int lockmode, int hf)
+{
+	int r, se;
+
+	if (!lockmode)
+		return 0;
+
+	if (hf & O_NONBLOCK)
+		r = flock(fd, lockmode | LOCK_NB);
+	else {
+		gil_block_enter(); /* may wait on another holder */
+		r = flock(fd, lockmode);
+		gil_block_leave();
+	}
+
+	if (r == 0)
+		return 0;
+
+	se = errno;
+	close(fd);
+	errno = se;
+	return -1;
+}
+
 /* ---- syscall coordinator ------------------------------------------------- *
  * do_syscall() below is one large switch, one case per syscall number.  A case
  * decodes its arguments and sets the locals rv/rv2 (the values returned in
@@ -412,29 +571,16 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		case 5: { /* open(path,flags[,mode]) -- v7/4.1 use flags 0/1/2 with a
 			* separate creat(2); 4.2+ fold O_CREAT/O_TRUNC/... into
-			* open via the high bits below, which we translate.
+			* open.  open_flags_g2h translates the whole word for the
+			* running personality (shared with openat, case 468).
 			*/
 			char *p = hostpath(sysarg(argbase, 0));
-			int fl = sysarg(argbase, 1);
-			int hf = (fl & 3) == 0 ? O_RDONLY : (fl & 3) == 1 ? O_WRONLY
-									: O_RDWR;
+			int lockmode, hf = open_flags_g2h(sysarg(argbase, 1), &lockmode);
 
-			if (fl & 0004)
-				hf |= O_NONBLOCK; /* FNDELAY */
+			rv = open(p, hf, sysarg(argbase, 2) & 07777);
 
-			if (fl & 0010)
-				hf |= O_APPEND; /* FAPPEND */
-
-			if (fl & 01000)
-				hf |= O_CREAT; /* FCREAT  */
-
-			if (fl & 02000)
-				hf |= O_TRUNC; /* FTRUNC  */
-
-			if (fl & 04000)
-				hf |= O_EXCL; /* FEXCL   */
-
-			rv = open(p, hf, sysarg(argbase, 2) & 0777);
+			if (rv >= 0 && open_apply_lock((int)rv, lockmode, hf) < 0)
+				rv = -1; /* O_SHLOCK/O_EXLOCK denied: fd already closed */
 
 			if (rv < 0)
 				e = errno;
@@ -468,7 +614,9 @@ do_syscall(uint32_t code, uint32_t argbase)
 		case 8: { /* creat(path,mode) */
 			char *p = hostpath(sysarg(argbase, 0));
 
-			rv = open(p, O_WRONLY | O_CREAT | O_TRUNC, sysarg(argbase, 1) & 0777);
+			/* 07777, not 0777, so setuid/setgid/sticky survive -- matching
+			 * open/openat/mkdir, which all pass the full permission word. */
+			rv = open(p, O_WRONLY | O_CREAT | O_TRUNC, sysarg(argbase, 1) & 07777);
 
 			if (rv < 0)
 				e = errno;
@@ -4370,11 +4518,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
-		case 468: { /* openat(fd, path, flags, mode) -- same flag bits as the open handler (case 5) above */
-			int fd = (int32_t)sysarg(argbase, 0), fl = sysarg(argbase, 2);
-
-			int hf = (fl & 3) == 0 ? O_RDONLY : (fl & 3) == 1 ? O_WRONLY
-									: O_RDWR;
+		case 468: { /* openat(fd, path, flags, mode) -- flags translated by the
+			     * same open_flags_g2h() the open handler (case 5) uses */
+			int fd = (int32_t)sysarg(argbase, 0);
+			int lockmode, hf;
 			char *p;
 
 			if (!Knetbsd) {
@@ -4382,33 +4529,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 				break;
 			}
 
+			hf = open_flags_g2h(sysarg(argbase, 2), &lockmode);
 			p = hostpath(sysarg(argbase, 1));
-
-			if (fl & 0x000004)
-				hf |= O_NONBLOCK;
-
-			if (fl & 0x000008)
-				hf |= O_APPEND;
-
-			if (fl & 0x000200)
-				hf |= O_CREAT;
-
-			if (fl & 0x000400)
-				hf |= O_TRUNC;
-
-			if (fl & 0x000800)
-				hf |= O_EXCL;
-
-			if (fl & 0x000100)
-				hf |= O_NOFOLLOW;
-
-			if (fl & 0x200000)
-				hf |= O_DIRECTORY;
-
-			if (fl & 0x400000)
-				hf |= O_CLOEXEC;
-
 			rv = openat(fd == -100 ? AT_FDCWD : fd, p, hf, sysarg(argbase, 3) & 07777);
+
+			if (rv >= 0 && open_apply_lock((int)rv, lockmode, hf) < 0)
+				rv = -1; /* O_SHLOCK/O_EXLOCK denied: fd already closed */
 
 			if (rv < 0)
 				e = errno;

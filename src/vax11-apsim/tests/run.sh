@@ -180,6 +180,31 @@ else
 	echo "FAIL (rc=$rc)"; fail=1
 fi
 
+# open(2) flag translation: open and openat carried separate hand-maintained
+# flag tables that drifted, so O_CLOEXEC/O_NOFOLLOW/O_DIRECTORY worked through
+# openat but were silently dropped by open -- a descriptor opened O_CLOEXEC
+# survived exec.  Both now share one personality-aware translator.
+"$AS" -o "$here/openflag.out" "$here/openflag.s"
+printf '%-8s ' openflag
+rc=0; out=$(cd "$here" && APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/openflag.out" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    open/openat agree on O_CLOEXEC, O_DIRECTORY, O_NOFOLLOW"
+else
+	echo "FAIL (rc=$rc)"; fail=1
+fi
+
+# The same translator under the System V personality: SysV puts O_CREAT/O_TRUNC/
+# O_EXCL one bit BELOW their BSD namesakes, so the old BSD-valued table dropped a
+# SysV O_CREAT outright and creating a file through open(2) failed with ENOENT.
+"$AS" -o "$here/openflagv.out" "$here/openflagv.s"
+printf '%-8s ' openflgv
+rc=0; out=$(cd "$here" && APSIM_KERNEL=svr2 timeout 15 "$APSIM" "$here/openflagv.out" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    System V open flag values (O_CREAT/O_TRUNC/O_EXCL at 0400/01000/02000)"
+else
+	echo "FAIL (rc=$rc)"; fail=1
+fi
+
 # NetBSD low-number collisions, round 2: numbers NetBSD assigns to __getlogin,
 # the compat_* stubs, __syscall, getrandom and 64-bit truncate/ftruncate, which
 # the shared switch answered with unrelated BSD/SysV handlers (49 ran msgsys, so

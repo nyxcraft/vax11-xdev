@@ -126,21 +126,20 @@ Number collisions are closed for the ranges that matter (commits `2e36ed0`,
 `compat_*` stubs now report ENOSYS instead of running an unrelated BSD/SysV
 handler. What remains:
 
-### 3.1 Open-flag translation gaps — `OPEN`, concrete and cheap
+### 3.1 Socket type-flag translation — `OPEN`, concrete and cheap
 
-Verified in the current source:
-
-- **`open`(5) does not translate `O_CLOEXEC` (0x400000), `O_NOFOLLOW`
-  (0x000100) or `O_DIRECTORY` (0x200000)** — it handles only the classic
-  `FNDELAY`/`FAPPEND`/`FCREAT`/`FTRUNC`/`FEXCL` bits. `openat`(468) *does*
-  translate all of them, so the two paths disagree. A NetBSD binary opening
-  with `O_CLOEXEC` silently gets a descriptor that survives `exec`.
-- **`socket`(394)/`socketpair`(135) pass `type` through raw**, so NetBSD's
-  `SOCK_CLOEXEC`/`SOCK_NONBLOCK` (high bits of `type`) are neither honoured nor
-  stripped — they reach the host as unknown type bits.
+**`socket`(394)/`socketpair`(135) pass `type` through raw**, so NetBSD's
+`SOCK_CLOEXEC`/`SOCK_NONBLOCK` (high bits of `type`) are neither honoured nor
+stripped — they reach the host as unknown type bits. The `open(2)` fix below
+established the pattern (one personality-aware translator shared by every entry
+point); this is the same shape.
 
 **Effort** small · **Risk** low · **Impact** medium (fd leaks across `exec`).
 This is the best next syscall item.
+
+*(The open(2)/openat(2) half of this item was closed by `6ff90b1` — one shared
+translator now serves both, and the System V flag values it uncovered are fixed
+too.)*
 
 ### 3.2 `errno_h2g` is a partial table — `PARTIAL`
 
@@ -307,6 +306,7 @@ So the same ground is not re-covered. See the commit for each.
 
 | Area | Closed by |
 |---|---|
+| open(2)/openat(2) flag translation unified; System V open flag values; open-time file locks | `6ff90b1` |
 | Reserved addressing modes/operands, INDEX trap, MOVTUC state, CVT overflow V | `6331028` |
 | NetBSD `__getlogin`/`__setlogin`, compat-stub collisions, `__syscall`, `getrandom`, 64-bit `truncate`/`ftruncate` | `3f3a1d5` |
 | Loader split into a pure parser + libFuzzer target | `a066129` |
