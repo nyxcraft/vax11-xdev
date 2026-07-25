@@ -131,28 +131,22 @@ Number collisions are closed for the ranges that matter (commits `2e36ed0`,
 `compat_*` stubs now report ENOSYS instead of running an unrelated BSD/SysV
 handler. What remains:
 
-### 3.1 Socket address-family and accept coverage — `OPEN`
+### 3.1 Socket address families and accept coverage — `PARTIAL`
 
-Creation-flag translation is done (`socket`/`__socket30`/`socketpair` share one
-translator, `2974de9`). What is left in the socket layer:
+Creation-flag translation and address return are done. What is left:
 
 - **Only `AF_UNIX` and `AF_INET` are supported.** `sockaddr_g2h` can express no
   other family, so `AF_INET6` is refused with `EAFNOSUPPORT` at socket creation
   — deliberate and well-defined (a guest's `getaddrinfo` falls back to IPv4),
-  but it does mean no IPv6. Supporting it means teaching the sockaddr layer
-  `sockaddr_in6` *and* translating the family number (NetBSD `AF_INET6` is 24,
-  Linux's is 10).
-- **`sockaddr_h2g` always writes a fixed 16-byte address and reports
-  `addrlen`=16.** For `AF_INET` that is exact; for an `AF_UNIX` socket whose
-  path exceeds 14 bytes, `getsockname`/`getpeername`/`accept` hand the guest a
-  truncated path. Needs variable-length address return.
+  but it does mean no IPv6. Supporting it means teaching both sockaddr
+  converters `sockaddr_in6` *and* translating the family number (NetBSD's
+  `AF_INET6` is 24, Linux's is 10).
 - **`paccept`(456) is unimplemented** (clean ENOSYS). It is NetBSD's
-  accept-with-flags-and-sigmask; the flags half now has a translator, but the
-  `sigmask` argument needs care in apsim's synchronous signal model.
+  accept-with-flags-and-sigmask; the flags half already has a translator, but
+  the `sigmask` argument needs care in apsim's synchronous signal model.
 
-**Effort** medium (each) · **Risk** low · **Impact** medium — the AF_UNIX
-truncation in particular is a latent wrong-answer bug for any guest that names a
-socket with a path longer than 14 bytes.
+**Effort** medium (each) · **Risk** low · **Impact** low-medium — IPv6 is the
+larger of the two, and it fails cleanly rather than wrongly.
 
 ### 3.2 `sysctl` coverage — `PARTIAL`
 

@@ -524,37 +524,71 @@ sockaddr_g2h(uint32_t gaddr, struct sockaddr_storage *ss)
 	return -1;
 }
 
-/* host sockaddr -> guest (family LE, INET port/addr verbatim); writes the
- * 16-byte generic form and, if glenp, the length.
+/* host sockaddr -> guest.  Fills the guest's buffer with the address and reports
+ * its TRUE length through *glenp (which the caller supplies as the buffer's
+ * capacity on the way in, POSIX in/out style).
+ *
+ * This used to write a fixed 16 bytes and always report 16, which threw away an
+ * AF_UNIX address entirely: getsockname/getpeername/accept on a bound Unix
+ * socket handed the guest a well-formed sockaddr_un whose sun_path was all
+ * zeroes, so a program could not learn the name it had just bound.  AF_INET was
+ * unaffected -- its address really is 16 bytes -- which is why it went unnoticed.
  */
 
 void
 sockaddr_h2g(struct sockaddr *sa, uint32_t gaddr, uint32_t glenp)
 {
-	unsigned char b[16];
+	unsigned char b[2 + 104]; /* NetBSD sockaddr_un: sun_len, sun_family, sun_path[104] */
+	size_t alen = 16;
+	uint32_t cap;
+
+	memset(b, 0, sizeof b);
+
+	if (sa->sa_family == AF_UNIX) {
+		struct sockaddr_un *su = (struct sockaddr_un *)sa;
+		const char *p = su->sun_path;
+		size_t rl = Root ? strlen(Root) : 0, n;
+
+		/* undo the guest-root mapping, so the guest is told the path it
+		 * bound rather than where that landed on the host */
+		if (rl && !strncmp(p, Root, rl) && p[rl] == '/')
+			p += rl;
+
+		n = strnlen(p, sizeof b - 3);
+		memcpy(b + 2, p, n);
+		/* an unnamed socket (socketpair, or not yet bound) has no path at
+		 * all and its address is just the header */
+		alen = n ? 2 + n + 1 : 2;
+	}
+	else if (sa->sa_family == AF_INET) {
+		struct sockaddr_in *si = (struct sockaddr_in *)sa;
+
+		memcpy(b + 2, &si->sin_port, 2); /* network order, verbatim */
+		memcpy(b + 4, &si->sin_addr, 4);
+		alen = 16;
+	}
+
+	if (Knetbsd) {
+		b[0] = (unsigned char)alen;
+		b[1] = sa->sa_family & 0xff;
+	} /* sa_len, sa_family */
+	else
+		b[0] = sa->sa_family & 0xff; /* u_short family, little-endian */
 
 	if (gaddr) {
-		memset(b, 0, sizeof b);
+		cap = glenp ? r32(glenp) : (uint32_t)alen; /* caller's buffer size */
 
-		if (Knetbsd) {
-			b[0] = 16;
-			b[1] = sa->sa_family & 0xff;
-		} /* sa_len, sa_family */
-		else
-			b[0] = sa->sa_family & 0xff; /* u_short family, little-endian */
+		if (cap > alen)
+			cap = (uint32_t)alen;
 
-		if (sa->sa_family == AF_INET) {
-			struct sockaddr_in *si = (struct sockaddr_in *)sa;
+		if (cap > sizeof b)
+			cap = sizeof b;
 
-			memcpy(b + 2, &si->sin_port, 2);
-			memcpy(b + 4, &si->sin_addr, 4);
-		}
-
-		guest_write(gaddr, b, sizeof b);
+		guest_write(gaddr, b, cap);
 	}
 
 	if (glenp)
-		w32(glenp, 16);
+		w32(glenp, (uint32_t)alen); /* the FULL length, even if truncated */
 }
 
 /* translate a guest (level, optname) to host; -1 if unmapped.  Only SOL_SOCKET

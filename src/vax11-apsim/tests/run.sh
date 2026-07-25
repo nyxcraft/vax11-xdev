@@ -205,6 +205,20 @@ else
 	echo "FAIL (rc=$rc)"; fail=1
 fi
 
+# Returning a socket address: sockaddr_h2g wrote a fixed 16 bytes and always
+# reported 16, which is exactly right for AF_INET (hence unnoticed) but threw an
+# AF_UNIX address away entirely -- getsockname on a bound Unix socket returned a
+# sockaddr_un whose sun_path was all zeroes.  Also checks the POSIX in/out
+# addrlen contract on a short buffer.
+"$AS" -o "$here/sockaddr.out" "$here/sockaddr.s"
+printf '%-8s ' sockaddr
+rc=0; out=$(cd "$here" && APSIM_NET=1 APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/sockaddr.out" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    AF_UNIX getsockname path + in/out addrlen; AF_INET unchanged"
+else
+	echo "FAIL (rc=$rc)"; fail=1
+fi
+
 # NetBSD socket creation flags: SOCK_CLOEXEC/SOCK_NONBLOCK live in the high bits
 # of `type` with values Linux does not share, and Linux rejects unrecognised type
 # bits -- so passing the word through gave EINVAL and no socket.  The domain went
