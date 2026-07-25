@@ -168,7 +168,7 @@ static Vfp vfp_neg(Vfp a){ if(a.cls!=VFP_ZERO) a.sign^=1; return a; }
 /* ---- compare: -1 if a<b, 0 if a==b, +1 if a>b (VAX cmpd/cmpf) -------- */
 static int vfp_cmp(Vfp a, Vfp b)
 {
-	double za=(a.cls==VFP_ZERO), zb=(b.cls==VFP_ZERO);
+	int za=(a.cls==VFP_ZERO), zb=(b.cls==VFP_ZERO); /* booleans; int, not double (all-integer softfloat) */
 	if(za&&zb) return 0;
 	if(za) return b.sign?1:-1;
 	if(zb) return a.sign?-1:1;

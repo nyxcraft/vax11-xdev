@@ -305,6 +305,15 @@ void
 sig_pipe_init(void)
 {
 	int p[2], i;
+	sigset_t all, old;
+
+	/* Block every signal while the descriptors are torn down and rebuilt, so an
+	 * async catcher (on_host_signal) can never observe a half-updated SigPipe[]
+	 * -- e.g. write to the old, now-closed (possibly reused) write fd during the
+	 * fork child's rebuild.  A catcher only ever runs with signals unblocked,
+	 * i.e. when SigPipe[] is consistent: both -1, or both the live pipe. */
+	sigfillset(&all);
+	pthread_sigmask(SIG_SETMASK, &all, &old);
 
 	if (SigPipe[0] >= 0)
 		close(SigPipe[0]);
@@ -314,8 +323,10 @@ sig_pipe_init(void)
 
 	SigPipe[0] = SigPipe[1] = -1;
 
-	if (pipe(p) < 0)
+	if (pipe(p) < 0) {
+		pthread_sigmask(SIG_SETMASK, &old, 0);
 		return; /* degrade: on_host_signal skips the body write (below) */
+	}
 
 	for (i = 0; i < 2; i++) {
 		int h = fcntl(p[i], F_DUPFD_CLOEXEC, 300);
@@ -329,7 +340,8 @@ sig_pipe_init(void)
 	}
 
 	SigPipe[0] = p[0];
-	SigPipe[1] = p[1];
+	SigPipe[1] = p[1]; /* write end published last, immutable until the next rebuild */
+	pthread_sigmask(SIG_SETMASK, &old, 0);
 }
 
 /* Drain queued siginfo into GSI[], synchronously, under the GIL.  Every write

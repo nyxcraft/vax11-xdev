@@ -84,6 +84,30 @@ For the architecture behind these, see the
 development history and the bug hunts along the way, see
 **[docs/history.md](docs/history.md)**.
 
+## Platform contract
+
+apsim targets a **little-endian, LP64 Linux host with glibc**, built by GCC or
+Clang; it is not portable ISO C or broadly portable POSIX. The mechanical half
+of that contract is enforced at compile time by `_Static_assert`s in `apsim.h`
+(8-bit bytes, exact-width 32/64-bit integers, LP64 pointers/longs, 64-bit
+`off_t`, two's-complement, little-endian), so an unsupported build fails with a
+clear message instead of miscompiling. The interpreter additionally **requires**
+`-fwrapv` and `-fno-strict-aliasing` (see the Makefile's `APSIM_SEMANTIC`).
+
+Two behaviors depend specifically on the Linux/glibc target:
+
+- **Guest `fork` from a multithreaded guest** calls host `fork()` while sibling
+  LWP threads may exist and the child keeps running the interpreter — calling
+  `malloc`, stdio, and pthread routines that are not async-signal-safe in the
+  window before a guest `exec`. The fork child reinitializes the pthread objects
+  it inherited. This is safe under glibc's `fork`/pthread implementation but is
+  not portable POSIX; another libc would need `pthread_atfork` handling or a
+  serialize-and-reconstruct process model.
+- **Host integration** uses Linux facilities directly — `/proc`, `prctl`,
+  `getdents64`, abstract `AF_UNIX` sockets, `SO_PEERCRED`, `getrandom`, `pipe2`,
+  `SIGSTKFLT`, and monotonic-clock condition variables. Porting to another OS
+  would mean isolating these behind a host interface, not scattering `#ifdef`s.
+
 ## Security — not a sandbox
 
 apsim runs the guest **with the full privileges of the host process/user**.

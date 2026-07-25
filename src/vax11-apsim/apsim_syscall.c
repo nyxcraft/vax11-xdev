@@ -548,7 +548,6 @@ do_syscall(uint32_t code, uint32_t argbase)
 		case 116: { /* gettimeofday(tvp, tzp) */
 			uint32_t tvp = sysarg(argbase, 0), tzp = sysarg(argbase, 1);
 			struct timeval htv;
-			unsigned char b[8];
 			uint32_t sec, usec;
 
 			char *ep = getenv("APSIM_EPOCH");
@@ -563,15 +562,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 				usec = (uint32_t)htv.tv_usec;
 			}
 
-			if (tvp) {
-				memcpy(b, &sec, 4);
-				memcpy(b + 4, &usec, 4);
-				guest_write(tvp, (char *)b, 8);
+			if (tvp) { /* w32 writes guest little-endian regardless of host byte order */
+				w32(tvp, sec);
+				w32(tvp + 4, usec);
 			}
 
 			if (tzp) {
-				memset(b, 0, 8);
-				guest_write(tzp, (char *)b, 8);
+				w32(tzp, 0);
+				w32(tzp + 4, 0);
 			}
 
 			rv = 0;
@@ -2185,7 +2183,9 @@ do_syscall(uint32_t code, uint32_t argbase)
 			long total;
 			int hl;
 
-			char cbuf[CMSG_SPACE(16 * sizeof(int))];
+			/* _Alignas: a bare char[] is not guaranteed to satisfy struct cmsghdr /
+			 * int alignment (UB / a fault on strict-alignment hosts). */
+			_Alignas(struct cmsghdr) char cbuf[CMSG_SPACE(16 * sizeof(int))];
 			memset(&mh, 0, sizeof mh);
 			gb = iov_gather(iovp, iovc, &total);
 			iv.iov_base = gb;
@@ -2279,7 +2279,9 @@ do_syscall(uint32_t code, uint32_t argbase)
 			size_t total = 0;
 			uint32_t i;
 
-			char cbuf[CMSG_SPACE(16 * sizeof(int))];
+			/* _Alignas: a bare char[] is not guaranteed to satisfy struct cmsghdr /
+			 * int alignment (UB / a fault on strict-alignment hosts). */
+			_Alignas(struct cmsghdr) char cbuf[CMSG_SPACE(16 * sizeof(int))];
 			memset(&mh, 0, sizeof mh);
 
 			if (iovc > 1024)
@@ -4105,6 +4107,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			n1 = strdup(hostpath(sysarg(argbase, 1)));
 			n2 = strdup(hostpath(sysarg(argbase, 3)));
+
+			if (!n1 || !n2) { /* OOM: never pass a NULL path to linkat */
+				free(n1);
+				free(n2);
+				e = ENOMEM;
+				break;
+			}
+
 			rv = linkat(f1 == -100 ? AT_FDCWD : f1, n1, f2 == -100 ? AT_FDCWD : f2, n2,
 					AT_G2H(sysarg(argbase, 4)) & AT_SYMLINK_FOLLOW);
 
@@ -4127,6 +4137,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			n1 = strdup(hostpath_nf(sysarg(argbase, 1)));
 			n2 = strdup(hostpath_nf(sysarg(argbase, 3)));
+
+			if (!n1 || !n2) { /* OOM: never pass a NULL path to renameat */
+				free(n1);
+				free(n2);
+				e = ENOMEM;
+				break;
+			}
+
 			rv = renameat(f1 == -100 ? AT_FDCWD : f1, n1, f2 == -100 ? AT_FDCWD : f2, n2);
 
 			if (rv < 0)
@@ -4345,6 +4363,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			t = strdup(gstr(sysarg(argbase, 0))); /* target is NOT root-mapped */
 			l = strdup(hostpath_nf(sysarg(argbase, 2)));
+
+			if (!t || !l) { /* OOM: never pass a NULL path to symlinkat */
+				free(t);
+				free(l);
+				e = ENOMEM;
+				break;
+			}
+
 			rv = symlinkat(t, fd == -100 ? AT_FDCWD : fd, l);
 
 			if (rv < 0)

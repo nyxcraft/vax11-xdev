@@ -806,6 +806,18 @@ sext(uint32_t v, int type)
 	return (int32_t)v;
 }
 
+/* Assemble a signed 64-bit quadword from its two guest longwords.  Done in
+ * UNSIGNED then bit-pattern-converted to signed: a signed left shift into the
+ * sign bit (`(int64_t)hi << 32` when hi's top bit is set) is undefined even
+ * under -fwrapv, whereas the unsigned shift is defined and the uint64->int64
+ * conversion is the two's-complement value the VAX quadword denotes. */
+
+static int64_t
+sq64(uint32_t hi, uint32_t lo)
+{
+	return (int64_t)(((uint64_t)hi << 32) | lo);
+}
+
 /* clang-format off -- hand-laid instruction/FP/vector dispatch; keep clang-format from rewrapping it. */
 /*
  * The instruction execution core.
@@ -1669,7 +1681,7 @@ exec(void)
 		}
 
 		case 0x7b: { /* ediv  divr.rl, divd.rq, quo.wl, rem.wl */
-			int64_t dvd = ((int64_t)ops[1].val2 << 32) | ops[1].val;
+			int64_t dvd = sq64(ops[1].val2, ops[1].val);
 			int32_t dvr = (int32_t)ops[0].val;
 
 			if (dvr == 0) {
@@ -1737,7 +1749,7 @@ exec(void)
 
 		case 0x79: { /* ashq  count.rb, src.rq, dst.wq */
 			int cnt = (int8_t)ops[0].val;
-			int64_t s = ((int64_t)ops[1].val2 << 32) | ops[1].val;
+			int64_t s = sq64(ops[1].val2, ops[1].val);
 			int64_t r;
 
 			if (cnt >= 0)

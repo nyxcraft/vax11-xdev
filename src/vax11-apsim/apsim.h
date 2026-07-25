@@ -75,6 +75,24 @@
 #include <sys/statvfs.h> /* NetBSD personality: statvfs/getvfsstat */
 #include <sys/random.h>	 /* getrandom: seed the ptrace channel nonce */
 #include <pthread.h>	 /* one host thread per guest LWP + the GIL */
+#include <limits.h>
+
+/* Enforce the documented platform contract (README: a little-endian LP64 Linux
+ * host) at COMPILE time, so an unsupported build fails clearly here instead of
+ * miscompiling silently.  The guest-memory model, the ISA cores, and the syscall
+ * ABI all assume 8-bit bytes, exact-width 32/64-bit integers, LP64
+ * pointers/longs, 64-bit file offsets, two's-complement signedness, and a
+ * little-endian host. */
+_Static_assert(CHAR_BIT == 8, "apsim requires 8-bit bytes");
+_Static_assert(sizeof(uint32_t) == 4 && sizeof(uint64_t) == 8,
+	       "apsim requires exact-width 32- and 64-bit integers");
+_Static_assert(sizeof(void *) == 8 && sizeof(long) == 8, "apsim requires an LP64 host");
+_Static_assert(sizeof(off_t) >= 8,
+	       "apsim requires 64-bit off_t (build 32-bit Linux with -D_FILE_OFFSET_BITS=64)");
+_Static_assert((-1 & 3) == 3, "apsim requires two's-complement signed integers");
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__)
+_Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "apsim requires a little-endian host");
+#endif
 
 /* glibc no longer defines union semun; declare it for semctl(). */
 union semun_h {
