@@ -16,6 +16,12 @@ a deliberate boundary, not a bug · `WON'T FIX` considered and declined.
 against the pre-fix binary (see [tests/README.md](../tests/README.md)). An item
 below is not "done" until that exists.
 
+**How impact is judged.** The goal is that everything *practical* works, so the
+yardstick is the architecture and the ABI — not whether the current test corpus
+happens to exercise something. "No binary we run today needs it" is a reason to
+schedule an item later, never a reason to call it unimportant or to close it.
+Silently-wrong results outrank missing diagnostics.
+
 ---
 
 ## 1. Permanent boundaries (BY DESIGN — do not re-litigate)
@@ -60,9 +66,10 @@ is already done that way (`vfp_to_long_ovf` / `hfp_to_long_ovf` report range
 loss, with the old entry points kept as thin wrappers); extending the same
 pattern to add/sub/mul/div is the remaining work.
 
-**Effort** medium-large · **Risk** medium (touches every FP op) · **Impact** low
-for real binaries (compilers do not emit reserved operands), high for
-conformance.
+**Effort** medium-large · **Risk** medium (touches every FP op) · **Impact**
+high — this is silently-wrong arithmetic, not a missing diagnostic: a program
+that overflows gets a saturated number where the hardware would have faulted,
+and EMOD returns wrong values outright.
 
 ### 2.2 Interlocked queue validation — `OPEN`
 
@@ -72,7 +79,10 @@ bit, and the reserved-operand faults. Assuming the interlock is always free is
 fine on a uniprocessor user-mode simulator, but the alignment faults and the
 interlock bit are architecturally visible to guest code.
 
-**Effort** small · **Risk** low · **Impact** low (no known consumer).
+**Effort** small · **Risk** low · **Impact** medium — the alignment fault and
+the interlock bit are architecturally visible, so a guest that relies on either
+(a queue built on a misaligned header, or code that tests the interlock) sees
+behaviour no VAX would produce.
 
 ### 2.3 Field-base access class — `OPEN`, minor
 
@@ -145,8 +155,9 @@ translator, `2974de9`). What is left in the socket layer:
   accept-with-flags-and-sigmask; the flags half now has a translator, but the
   `sigmask` argument needs care in apsim's synchronous signal model.
 
-**Effort** medium (each) · **Risk** low · **Impact** low — no binary in the
-corpus needs any of them.
+**Effort** medium (each) · **Risk** low · **Impact** medium — the AF_UNIX
+truncation in particular is a latent wrong-answer bug for any guest that names a
+socket with a path longer than 14 bytes.
 
 ### 3.2 `errno_h2g` is a partial table — `PARTIAL`
 
@@ -303,7 +314,9 @@ Not planned; recorded because they keep coming up.
 - **JIT / threaded dispatch** for interpreter speed. The `-O2` switch dispatch
   is fast enough that nothing in the suites is interpreter-bound.
 - **Vector unit completion.** Implemented but almost entirely unexercised
-  (§2.5); no real VAX Unix binary in the corpus uses it.
+  (§2.5). Kept here only because VAX vector hardware was rare and the Unix
+  userlands apsim targets predate it — not because the corpus happens to skip
+  it. If a vector-using binary turns up, this moves to §2.
 
 ---
 
