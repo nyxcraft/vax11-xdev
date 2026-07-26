@@ -17,12 +17,72 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "vaxar.h"
 #include "vaxobj.h"
 
 static const char *Prog = "vax11-objdump";
-static int Aflag, Fflag, Hflag, Tflag, Rflag;
+static int Aflag, Fflag, Hflag, Tflag, Rflag, Dflag;
+static char Daspath[1200];
+
+/* Find vax11-das.  It sits beside this binary in a build tree, which is the
+ * case that matters; $VAX11_DAS overrides for anyone who has moved it, and the
+ * PATH is the last resort.  Located rather than assumed, because a disassembly
+ * silently missing is worse than one that fails loudly. */
+static void
+find_das(const char *argv0)
+{
+	const char *env = getenv("VAX11_DAS");
+	const char *slash;
+
+	if (env && *env) {
+		snprintf(Daspath, sizeof Daspath, "%s", env);
+		return;
+	}
+
+	slash = strrchr(argv0, '/');
+
+	if (slash) {
+		snprintf(Daspath, sizeof Daspath, "%.*s/vax11-das",
+			 (int)(slash - argv0), argv0);
+
+		if (!access(Daspath, X_OK))
+			return;
+	}
+
+	snprintf(Daspath, sizeof Daspath, "vax11-das");
+}
+
+/* Hand the file to vax11-das in its objdump-compatible mode and pass the
+ * result through.  Not a second decoder: there is exactly one, and this is the
+ * reason objdump has no -d of its own to drift from it.  das's own banner
+ * lines are dropped -- objdump has already printed its header. */
+static void
+disassemble(const char *path)
+{
+	char cmd[2600];
+	FILE *p;
+	char line[1024];
+
+	snprintf(cmd, sizeof cmd, "'%s' -O '%s'", Daspath, path);
+	p = popen(cmd, "r");
+
+	if (!p) {
+		fprintf(stderr, "%s: cannot run %s\n", Prog, Daspath);
+		return;
+	}
+
+	printf("\nDisassembly of section .text:\n");
+
+	while (fgets(line, sizeof line, p))
+		if (line[0] != ';' && strncmp(line, ".text", 5)
+		    && strncmp(line, ".data", 5))
+			fputs(line, stdout);
+
+	if (pclose(p) != 0)
+		fprintf(stderr, "%s: %s failed on %s\n", Prog, Daspath, path);
+}
 
 static void
 dump_object(const unsigned char *d, long n, const char *file, const char *tag)
@@ -142,19 +202,22 @@ main(int argc, char **argv)
 			case 'h': Hflag = 1; break;
 			case 't': Tflag = 1; break;
 			case 'r': Rflag = 1; break;
+			case 'd': Dflag = 1; break;
 			case 'x': Aflag = Fflag = Hflag = Tflag = Rflag = 1; break;
 			default:
 				fprintf(stderr,
-					"usage: %s [-afhtrx] file ...\n", Prog);
+					"usage: %s [-adfhtrx] file ...\n", Prog);
 				return 2;
 			}
 	}
 
-	if (i >= argc || !(Aflag | Fflag | Hflag | Tflag | Rflag)) {
+	find_das(argv[0]);
+
+	if (i >= argc || !(Aflag | Fflag | Hflag | Tflag | Rflag | Dflag)) {
 		if (i < argc)
 			Fflag = Hflag = 1; /* a bare invocation shows the shape */
 		else {
-			fprintf(stderr, "usage: %s [-afhtrx] file ...\n", Prog);
+			fprintf(stderr, "usage: %s [-adfhtrx] file ...\n", Prog);
 			return 2;
 		}
 	}
@@ -223,8 +286,12 @@ main(int argc, char **argv)
 				p += AR_HDRSZ + AR_PAD(size);
 			}
 		}
-		else
+		else {
 			dump_object(d, n, argv[i], NULL);
+
+			if (Dflag)
+				disassemble(argv[i]);
+		}
 
 		free(d);
 	}

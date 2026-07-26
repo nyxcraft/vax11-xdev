@@ -45,4 +45,22 @@ python3 "$here/mksys3.py" "$tmp/sys3.o"
 "$OD" -a "$tmp/lib.a" | grep -q 's.o' \
 	&& ok archive "member headers listed" || bad archive "no members shown"
 
+# ---- 6: -d hands the work to vax11-das ---------------------------------
+"$OD" -d "$tmp/s.o" | grep -q 'Disassembly of section' \
+	&& ok disasm "-d produced a disassembly" || bad disasm "-d produced nothing"
+
+# ---- 7: the two das modes DECODE the same, and differ only in layout ----
+# This is the whole reason objdump has no decoder of its own.  If -O ever
+# changed what was decoded rather than how it prints, there would be two
+# answers and no way to notice; so both listings are stripped down to their
+# instruction text and required to be identical.
+DAS="$BIN/vax11-das"
+"$DAS" -p "$tmp/s.o" | sed -n 's/^\t[0-9a-f]\{8\}: [0-9a-f ]*  //p' > "$tmp/plain"
+"$DAS" -O "$tmp/s.o" | sed -n 's/^ *[0-9a-f]*:\t[0-9a-f ]*\t//p'  > "$tmp/objd"
+if cmp -s "$tmp/plain" "$tmp/objd" && [ -s "$tmp/plain" ]; then
+	ok modes "both das modes decode identically; only the layout differs"
+else
+	bad modes "the modes disagree about the instructions"
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

@@ -22,9 +22,18 @@ Relocation is resolved to symbol names. A relocation printed as a bare ordinal
 would be correct but useless; one resolved to the *wrong* name is worse, so the
 test requires a known external reference to come back by name.
 
-There is deliberately no disassembler here. [`vax11-das`](../vax11-das/) already
-does that from the shared operand model, and a second decoder that drifted from
-it would be worse than none.
+`-d` disassembles — by running [`vax11-das`](../vax11-das/), not by carrying a
+second decoder. `das` grew a `-O` flag that prints in objdump's layout:
+addresses colon-tabbed, hex bytes space-separated, labels as
+`<addr> <name>:`. Only the *presentation* changes; the moment the two modes
+differed in what they **decode** rather than how they print it, there would be
+two answers and no way to notice. The test suite strips both listings down to
+their instruction text and requires them to be identical.
+
+`objdump` finds `das` beside its own binary, which is the build-tree case;
+`$VAX11_DAS` overrides, and `$PATH` is the last resort. It is located rather
+than assumed, because a disassembly silently missing is worse than one that
+fails loudly.
 
 ## objcopy
 

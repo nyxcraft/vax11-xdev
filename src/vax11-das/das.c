@@ -151,6 +151,37 @@ static int in_aux(uint32_t a){ int i; for(i=0;i<NAuxSet;i++) if(AuxSet[i]==a) re
  * data LL label assemble correctly and vanish from nm output. (Exception:
  * a synthetic that must be declared via .lcomm -- bss -- gets a non-LABELID
  * tag and IS written; unavoidable, see dump_bss.) */
+/* -O: emit the listing the way GNU objdump does, so vax11-objdump can hand
+ * disassembly straight through instead of carrying a second decoder.  Only the
+ * PRESENTATION changes -- addresses colon-tabbed, hex bytes space-separated,
+ * labels as "<addr> <name>:" -- because the moment the two differ in what they
+ * DECODE rather than how they print it, one of them is wrong and nobody finds
+ * out. */
+int Objd;
+
+static void emitaddr(FILE *out, uint32_t addr)
+{
+	/* Just the address and colon.  What separates it from the hex differs
+	 * by line KIND, not by mode -- instructions used one space and the
+	 * data directives two -- so the caller supplies it and the default
+	 * listing stays byte-identical to what it always was. */
+	if(Objd) fprintf(out, "%8x:", addr);
+	else     fprintf(out, "\t%08x:", addr);
+}
+
+static void emithex(FILE *out, unsigned v)
+{
+	fprintf(out, Objd ? "%02x " : "%02x", v);
+}
+
+static void emitgap(FILE *out, int n)
+{
+	int i;
+
+	for(i=n;i<8;i++) fprintf(out, Objd ? "   " : "  ");
+	fprintf(out, Objd ? "\t" : "  ");
+}
+
 static char *synthname(uint32_t a){ static char b[24]; sprintf(b,"LL%u",a); return b; }
 
 /* Best label for an address in a given segment. Prefers exact match,
@@ -941,13 +972,18 @@ static void labels(uint32_t addr, int seg, FILE *out)
 				if(Sym[j].name[0] && !strcmp(Sym[j].name,Sym[i].name)){ dup=1; break; }
 			if(dup) continue;
 		}
-		fprintf(out, "%s:\n", Sym[i].name);
+		if(Objd) fprintf(out, "\n%08x <%s>:\n", addr, Sym[i].name);
+		else     fprintf(out, "%s:\n", Sym[i].name);
 		if(LabelDone) LabelDone[i]=1;
 	}
 	if(in_aux(addr) && segof(addr)==seg){
 		for(i=0;i<NAuxSet;i++)
 			if(AuxSet[i]==addr){
-				if(!AuxDone[i]){ fprintf(out, "%s:\n", synthname(addr)); AuxDone[i]=1; }
+				if(!AuxDone[i]){
+					if(Objd) fprintf(out, "\n%08x <%s>:\n", addr, synthname(addr));
+					else     fprintf(out, "%s:\n", synthname(addr));
+					AuxDone[i]=1;
+				}
 				return;
 			}
 	}
@@ -1459,19 +1495,22 @@ static void disasm_text(long tbase, uint32_t a0, uint32_t a1, FILE *out)
 					if(l) strcpy(sym,l); else sprintf(sym,"%u",val);
 				}
 				if(Asm) fprintf(out, "\t%s %s\n", dir, sym);
-				else fprintf(out, "\t%08x:  %-8x %s %s\n", addr, val, dir, sym);
+				else { emitaddr(out,addr);
+				       fprintf(out, "%s%-8x %s%s %s\n", Objd?"\t":"  ", val, Objd?"\t":"", dir, sym); }
 				addr+=n; continue;
 			}
 			{ int v=w8(tbase+addr);
 			  if(Asm) fprintf(out, "\t.byte %d\n", v);
-			  else fprintf(out, "\t%08x:  %02x       .byte %d\n", addr, v, v);
+			  else { emitaddr(out,addr);
+				 fprintf(out, "%s%02x       %s.byte %d\n", Objd?"\t":"  ", v, Objd?"\t":"", v); }
 			  addr+=1; continue; }
 		}
 		len = decode(tbase+addr, addr, buf);
 		if(addr+len > a1){	/* must not straddle the text end */
 			int v=w8(tbase+addr);
 			if(Asm) fprintf(out, "\t.byte %d\n", v);
-			else fprintf(out, "\t%08x:  %02x       .byte %d\n", addr, v, v);
+			else { emitaddr(out,addr);
+				 fprintf(out, "%s%02x       %s.byte %d\n", Objd?"\t":"  ", v, Objd?"\t":"", v); }
 			addr+=1; continue;
 		}
 		if(Asm){
@@ -1517,10 +1556,11 @@ static void disasm_text(long tbase, uint32_t a0, uint32_t a1, FILE *out)
 				fprintf(out, "\t%s\n", buf);
 			addr+=len; continue;
 		}
-		fprintf(out, "\t%08x: ", addr);
-		for(i=0;i<len && i<8;i++) fprintf(out, "%02x", w8(tbase+addr+i));
-		for(;i<8;i++) fprintf(out, "  ");
-		fprintf(out, "  %s\n", buf);
+		emitaddr(out, addr);
+		fprintf(out, Objd ? "\t" : " ");
+		for(i=0;i<len && i<8;i++) emithex(out, w8(tbase+addr+i));
+		emitgap(out, i);
+		fprintf(out, "%s\n", buf);
 		addr+=len;
 	}
 	if(a1==Tsize) labels(a1, N_TEXT, out);
@@ -1581,10 +1621,11 @@ static void disasm_data(long dbase, uint32_t a0, uint32_t size, FILE *out)
 						fprintf(out, "\t%s\n", ibuf);
 				} else {
 					int k;
-					fprintf(out, "\t%08x: ", addr);
-					for(k=0;k<len && k<8;k++) fprintf(out, "%02x", w8(wo+k));
-					for(;k<8;k++) fprintf(out, "  ");
-					fprintf(out, "  %s\n", ibuf);
+					emitaddr(out, addr);
+					fprintf(out, Objd ? "\t" : " ");
+					for(k=0;k<len && k<8;k++) emithex(out, w8(wo+k));
+					emitgap(out, k);
+					fprintf(out, "%s\n", ibuf);
 				}
 				addr+=len; continue;
 			}
@@ -2306,10 +2347,11 @@ int main(int argc, char **argv)
 	while(argc>1 && argv[1][0]=='-'){
 		if(!strcmp(argv[1],"-p")) tostdout=1;
 		else if(!strcmp(argv[1],"-a")) Asm=1;
-		else { fprintf(stderr,"usage: das [-a] [-p] file\n"); return 1; }
+		else if(!strcmp(argv[1],"-O")) { Objd=1; tostdout=1; }
+		else { fprintf(stderr,"usage: das [-a] [-p] [-O] file\n"); return 1; }
 		argc--; argv++;
 	}
-	if(argc!=2){ fprintf(stderr,"usage: das [-a] [-p] file\n"); return 1; }
+	if(argc!=2){ fprintf(stderr,"usage: das [-a] [-p] [-O] file\n"); return 1; }
 	path=argv[1];
 	if((f=fopen(path,"rb"))==NULL){ perror(path); return 1; }
 	fseek(f,0,2); FLEN=ftell(f); fseek(f,0,0);
