@@ -9,6 +9,17 @@ directory. It spans the `a.out` lineage — 32V and 3BSD through
 dynamically-linked **ELF32** binaries from **NetBSD 10/vax**, which share the
 same instruction set and `chmk` ABI.
 
+> **The name.** `apsim` began as *a.out program simulator*, and that reading
+> went out of date the day it started running NetBSD ELF binaries. Read it now
+> as **application simulator**, which is both accurate and the more useful of
+> the two: it names the category. Simulating an *application* — user-mode
+> instructions, with something standing in for the kernel at the syscall
+> boundary — is a different undertaking from simulating a *machine*, with an
+> MMU, privileged state and devices. That distinction is the first thing this
+> document says and the thing every design decision below follows from, so the
+> name saying it too is worth keeping. Compare QEMU's user mode against its
+> system mode, or this against SIMH.
+
 There is no emulated MMU, privileged processor state, device model, or guest
 kernel: apsim emulates VAX user mode and stands in for the kernel at the syscall
 boundary. Built alongside `das` in the
