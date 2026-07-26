@@ -18,8 +18,14 @@ NFS_MAGIC, OFS_MAGIC = 60012, 60011
 def dinode(b):
     """the 128-byte on-disk inode"""
     mode, nlink, uid, gid = struct.unpack_from("<Hhhh", b, 0)
-    # quad di_qsize: 4.2 stores the low longword second on the VAX
-    hi, lo = struct.unpack_from("<II", b, 8)
+    # quad di_qsize.  Two longwords, and the byte count is in the FIRST:
+    # /bin/cat reads 10240 there with 0 beside it, and 10240 is its length.
+    # Taking them the other way round yields 10240 << 32, which is not merely
+    # wrong but SILENTLY wrong -- an absurd size truncates nothing, so every
+    # file comes out padded with NULs to the next 1024-byte block.  That hides
+    # on VAX a.out images, which are page-aligned anyway, and shows up on the
+    # first short text file (/bin/true, "exit 0\n", 7 bytes).
+    lo, hi = struct.unpack_from("<II", b, 8)
     size = lo | (hi << 32)
     return dict(mode=mode, nlink=nlink, uid=uid, gid=gid, size=size)
 

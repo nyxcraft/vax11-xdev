@@ -40,4 +40,5 @@ src/vax11-apsim/tests/lwppark.out
 src/vax11-apsim/tests/lwppipe.out
 # built docs site (gh-pages/build_site.py regenerates it; published by Actions)
 gh-pages/public/
-gh-pages/__pycache__/
+# Python bytecode, anywhere (the docs and site tooling are scripts)
+__pycache__/

@@ -9,7 +9,7 @@ directory. It spans the `a.out` lineage — 32V and 3BSD through
 dynamically-linked **ELF32** binaries from **NetBSD 10/vax**, which share the
 same instruction set and `chmk` ABI.
 
-**Ultrix — works, across 1.0, 2.0, 3.0 and 4.5.** Ultrix-32 is 4.2BSD-lineage:
+**Ultrix — works, across 1.0, 1.1, 2.0, 3.0 and 4.5.** Ultrix-32 is 4.2BSD-lineage:
 the same `a.out`, the same instruction set, and a syscall interface that is 4.2
 with DEC's own additions bolted on above it. Five calls were missing, all of them
 DEC additions that Ultrix numbers for itself. They are implemented now under
@@ -25,29 +25,41 @@ each distribution's own `syscall.h`, not inferred:
 | `getsysinfo` | 256 | new in 3.0. By 4.x the startup code asks for `GSI_PROG_ENV` before `main()`, so without it *every* 4.5 binary stops before doing anything |
 
 Measured by running every command binary in `/bin`, `/usr/bin`, `/usr/ucb` and
-`/etc` and counting the ones that hit an unimplemented call. It is worth being
-clear about what that number does *not* catch: a program that gets an answer it
-dislikes and exits politely counts as a pass. 2.0's `df` did exactly that —
-it called `getmnt` with a mode of 0, was refused, and printed "cannot get mount
-info" — and the sweep scored it clean. The counts below are a floor, not a
-guarantee.
+`/etc` and counting the ones that hit an unimplemented call. Two things that
+number does *not* catch, both worth stating because both actually bit:
+
+- A program that gets an answer it dislikes and exits politely counts as a
+  pass. 2.0's `df` did exactly that — it called `getmnt` with a mode of 0, was
+  refused, and printed "cannot get mount info" — and the sweep scored it clean.
+- A binary the sweep cannot *read* is untested, not passing. The uucp set ships
+  mode `0111`, execute-only, and an earlier version of the sweep skipped those
+  silently — understating the denominator by ten on 1.0 and nine on 3.0. It now
+  names anything it had to skip.
+
+The counts are a floor, not a guarantee.
 
 | release | base | result |
 |---|---|---|
-| Ultrix-32 1.0 (1984) | plain 4.2BSD | **217 of 217** |
+| Ultrix-32 1.0 (1984) | plain 4.2BSD | **227 of 227** |
+| Ultrix-32 1.1 (1985) | plain 4.2BSD | **250 of 250** |
 | Ultrix-32 2.0 | 4.2BSD + DEC additions | **166 of 166** |
-| Ultrix-32 3.0 | + 4.3BSD features, POSIX | **327 of 327** |
-| Ultrix-32 4.5 | 4.3BSD | **203 of 207** |
+| Ultrix-32 3.0 | + 4.3BSD features, POSIX | **336 of 336** |
+| Ultrix-32 4.5 | 4.3BSD | **205 of 209** |
 
 `uname` reports release `4.5`; set `APSIM_ULTRIX` to report another.
 
-1.0 is the useful control. Its `syscall.h` stops at 150 and defines none of the
-five above — no `uname`, no `getdirentries`, not even a `uname` binary in
-`/bin` — so it is plain 4.2BSD wearing DEC's name, and the additions arrived
-later than the personality's own documentation once implied. The only call it
-needed was `vadvise` (72), which is 4.2's own paging hint and not a DEC addition
-at all; its one caller is `fp`, the 1983 Backus FP interpreter, which now runs
-(`+:<2,3>` → `5`).
+1.0 and 1.1 are the useful control. Their `syscall.h` is byte-identical to
+4.2BSD's — one SHA-256 covering all three files — so it stops at 150 and defines
+none of the five above; there is not even a `uname` binary in `/bin`. The first
+two Ultrix releases are plain 4.2BSD wearing DEC's name, and the additions
+arrived later than the personality's own documentation once implied. The only
+call either needed was `vadvise` (72), which is 4.2's own paging hint and not a
+DEC addition at all; its one caller is `fp`, the 1983 Backus FP interpreter,
+which now runs (`+:<2,3>` → `5`).
+
+See [`docs/syscalls/`](docs/syscalls/) for the numbers themselves, per
+personality, with provenance — and for the tools that get the distributions
+back out of a tape or disk image.
 
 The four remaining on 4.5 are where a user-mode simulator genuinely runs out of
 things to stand in for, not a to-do list. `startcpu` and `stopcpu` are the

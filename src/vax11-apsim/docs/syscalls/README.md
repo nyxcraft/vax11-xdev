@@ -27,6 +27,19 @@ What that convention costs is the ability to get the trees back, so
 tape or disk image — a SIMH `.tap` reader, a 4.2BSD `dump(8)` reader, and a
 read-only FFS reader. None of the three has an equivalent on a modern host.
 
+`sweep.py` is the other half: it runs every command binary in a extracted tree
+and counts the ones that hit an unimplemented call, which is where the coverage
+figures in the apsim README come from.
+
+    python3 sweep.py <tree> ultrix 3.0
+
+It reports what it had to *skip* as well as what it ran. That is not decoration:
+the uucp set ships mode `0111`, execute-only, and an earlier version skipped
+those silently — understating the denominator by ten binaries on Ultrix 1.0. A
+binary the sweep cannot read is untested, not passing. It also carries a
+blocklist, because apsim gives the guest the real filesystem and a few hundred
+vintage binaries include `rm`, `dd` and `newfs`.
+
 ## Where each one comes from
 
 | personality | authoritative file | obtained from |
@@ -37,6 +50,7 @@ read-only FFS reader. None of the three has an equivalent on a modern host.
 | 4.2BSD | `usr/include/syscall.h` | CSRG |
 | 4.3BSD | `usr/include/syscall.h` | CSRG |
 | Ultrix-32 1.0 | `usr/include/syscall.h` | bitsavers `ultrix/1.0`, `ultrix-32-V1-Bin-16MT-1of2`, tape file 4 (a tar of `/usr`) |
+| Ultrix-32 1.1 | `usr/include/syscall.h` | bitsavers `ultrix/1.1`, `BB-FP05A-BE_ULT32_1.1_UPD85`; cross-checked against `ultrix-32_1.1_sys_sw_1of2` |
 | Ultrix-32 2.0 | `usr/include/syscall.h` | bitsavers `ultrix/2.0`, the SUPPORTED tape (`AQ-JU85B-BE`) |
 | Ultrix-32 3.0 | `usr/include/syscall.h` | bitsavers `ultrix/3.0`, `Ultrix-32_3.0_supp.tap.gz`, subset `ULTBASE030` |
 | Ultrix-32 4.5 | `usr/sys/h/syscall.h` | `Ultrix_VAX_4.5.img` (fsck.technology), setld subsets `ULTBASE450`/`ULTBIN450`; `/usr/include/syscall.h` there is a dangling symlink |
@@ -94,11 +108,12 @@ arm, and tracks conditional *nesting* to do it: the `__mips` block contains an
 `#ifdef notdef`, and a reader that treats the first `#endif` as the end of the
 arm quietly collects the MIPS numbers as VAX ones.
 
-**Ultrix 1.0 is not Ultrix, numerically.** Its `syscall.h` is byte-identical to
-4.2BSD's — same SHA-256, same 113 numbers, stopping at 150. None of DEC's five
-additions exist yet; there is not even a `uname` binary in `/bin`. The
-additions arrived with 2.0, `getsysinfo` with 3.0. Any claim about "what Ultrix
-does" needs a release attached to it.
+**Ultrix 1.0 and 1.1 are not Ultrix, numerically.** Their `syscall.h` is
+byte-identical to 4.2BSD's — one SHA-256 covering all three, 113 numbers,
+stopping at 150. None of DEC's five additions exist yet; there is not even a
+`uname` binary in `/bin`. The additions arrived with 2.0 and `getsysinfo` with
+3.0. Any claim about "what Ultrix does" needs a release attached to it, and the
+first two releases answer "4.2BSD".
 
 ## Querying it
 
