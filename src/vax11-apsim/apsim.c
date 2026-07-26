@@ -59,6 +59,11 @@ main(int argc, char **argv)
 	if (dv && !Dbg)
 		Dbg = 1;
 
+	char *ur = getenv("APSIM_ULTRIX");
+
+	if (ur && *ur)
+		Urelease = ur;
+
 	char *w = getenv("APSIM_WATCH");
 
 	if (w)

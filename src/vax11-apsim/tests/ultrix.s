@@ -14,8 +14,17 @@
  * rather than the individual calls Ultrix puts at 151-159.  Conflating the two
  * numbering schemes is the mistake this gate exists to prevent.
  *
- *   1  uname fills the 36-byte utsname: five 9-byte NUL-padded fields, and
- *      sysname reads ULTRIX
+ *   1  uname fills the utsname: five SYS_NMLN = 32-byte NUL-padded fields, so
+ *      160 bytes -- sysname ULTRIX, a non-empty nodename, the release apsim was
+ *      told to report, and machine VAX
+ *
+ *      Every field but the first is checked BY OFFSET on purpose.  The field
+ *      width was originally coded as 9 (the System III size) instead of 32, and
+ *      nothing caught it: sysname sits at offset 0 under either width, so a
+ *      probe that stops after "ULTRIX" -- and a uname(1) run that prints the
+ *      system name -- both pass while release, version and machine are read
+ *      from the wrong place entirely.  Checking offset 0 checked the one field
+ *      the bug could not reach.
  *   2  getdirentries on a directory returns records, and the file just created
  *      in it is among them -- so this is the real directory, not an empty
  *      buffer that happens to return 0
@@ -27,6 +36,12 @@
  *   6  getdirentries on a NON-directory fd fails with ENOTDIR
  *   7  getdomainname returns what APSIM_DOMAIN was set to
  *   8  ...and a too-small buffer is refused with EINVAL rather than truncating
+ *   9  getsysinfo(GSI_PROG_ENV) reports A_BSD, the compatibility mode a plain
+ *      a.out runs in -- 4.x's startup code asks before main() and every 4.5
+ *      binary stops dead without an answer
+ *  10  its return value is a COUNT, so an operation apsim has nothing to say
+ *      about answers 0 ("not available on this system") and NOT an error, which
+ *      is what a caller would see on hardware lacking the feature
  *
  * 4.2 struct direct: d_ino(4) d_reclen(2) d_namlen(2) d_name[].
  * ENOTDIR 20, EINVAL 22.  4.2 numbering: exit=1 write=4 open=5 close=6 creat=8
@@ -44,19 +59,37 @@ _main:
 
 	/* --- 1: uname --- */
 	movl	$1,r11
+	movl	$0x7f7f7f7f,ub+160	/* a guard: uname must fill 160 bytes and
+					 * stop, not scribble past the struct */
 	pushab	ub
 	pushl	$1
 	movl	sp,ap
 	chmk	$158
 	jcs	fail
+	cmpl	ub+160,$0x7f7f7f7f
+	jneq	fail
 	cmpl	ub,$0x52544c55		/* "ULTR" */
 	jneq	fail
 	cmpw	ub+4,$0x5849		/* "IX" */
 	jneq	fail
-	cmpb	ub+8,$0			/* the 9-byte field is NUL-padded */
+	cmpb	ub+6,$0			/* ...and NUL-terminated within the field */
 	jneq	fail
-	tstb	ub+9			/* nodename is not empty */
+	tstb	ub+32			/* nodename, at 1*32, is not empty */
 	jeql	fail
+	cmpb	ub+31,$0		/* the field before it is NUL-padded to 32 */
+	jneq	fail
+	cmpw	ub+64,$0x2e34		/* release, at 2*32: "4." of "4.5" -- the
+					 * default; APSIM_ULTRIX overrides it, and
+					 * run.sh does not set it */
+	jneq	fail
+	cmpb	ub+63,$0
+	jneq	fail
+	cmpb	ub+96,$0x30		/* version, at 3*32: "0" */
+	jneq	fail
+	cmpl	ub+128,$0x00584156	/* machine, at 4*32: "VAX" + NUL */
+	jneq	fail
+	cmpb	ub+159,$0		/* the last field is padded, not run past */
+	jneq	fail
 
 	/* --- build a directory with one known file in it --- */
 	pushl	$448			/* mkdir("ud.tmp", 0700) */
@@ -185,6 +218,53 @@ _main:
 	cmpl	r0,$22			/* EINVAL */
 	jneq	fail
 
+	/* --- 9: getsysinfo(GSI_PROG_ENV=1) -> A_BSD (0), returning a count of 1 --- */
+	movl	$9,r11
+	movl	$0x5a5a5a5a,gsi		/* must be overwritten, not left alone */
+	pushl	$0			/* arg */
+	pushl	$0			/* start */
+	pushl	$4			/* nbytes */
+	pushab	gsi
+	pushl	$1			/* GSI_PROG_ENV */
+	pushl	$5
+	movl	sp,ap
+	chmk	$256
+	jcs	fail
+	cmpl	r0,$1			/* one item returned */
+	jneq	fail
+	tstl	gsi			/* A_BSD == 0, NOT A_POSIX == 2 */
+	jneq	fail
+
+	/* ...and a buffer too small for the longword is refused, not half-filled */
+	movl	$0x5a5a5a5a,gsi
+	pushl	$0
+	pushl	$0
+	pushl	$2
+	pushab	gsi
+	pushl	$1
+	pushl	$5
+	movl	sp,ap
+	chmk	$256
+	jcc	fail			/* must FAIL */
+	cmpl	r0,$22			/* EINVAL */
+	jneq	fail
+	cmpl	gsi,$0x5a5a5a5a		/* and must not have touched the buffer */
+	jneq	fail
+
+	/* --- 10: an unknown operation is "no information", not an error --- */
+	movl	$10,r11
+	pushl	$0
+	pushl	$0
+	pushl	$4
+	pushab	gsi
+	pushl	$99			/* nothing apsim knows about */
+	pushl	$5
+	movl	sp,ap
+	chmk	$256
+	jcs	fail			/* success, carry clear... */
+	tstl	r0
+	jneq	fail			/* ...with a count of zero */
+
 	jsb	cleanup
 	pushl	$3			/* write(1,"ok\n",3) */
 	pushab	okmsg
@@ -254,6 +334,7 @@ fpath:	.byte	117,100,46,116,109,112,47,109,97,114,107,101,114,0  /* "ud.tmp/mark
 okmsg:	.byte	111,107,10
 	.byte	0
 	.align	2
-ub:	.space	40
+ub:	.space	168		/* 160-byte utsname + a 4-byte guard */
+gsi:	.long	0
 dom:	.space	64
 dbuf:	.space	512

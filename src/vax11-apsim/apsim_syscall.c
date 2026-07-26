@@ -4865,16 +4865,35 @@ do_syscall(uint32_t code, uint32_t argbase)
 		 * personalities -- NetBSD numbers 151-170 for its own calls, and
 		 * System V R2 reaches the same IPC functionality through the
 		 * multiplexed msgsys/semsys/shmsys at 49/53/52 instead.  Numbers
-		 * are from the distribution's own /usr/include/syscall.h.
+		 * are from the distribution's own syscall.h, and are stable across
+		 * the Ultrix VAX line: 2.0 and 4.5 agree on all of them.
+		 *
+		 * They are stable only ON THE VAX.  Ultrix 4.x also ran on MIPS
+		 * DECstations, and its syscall.h gives that port a DIFFERENT set
+		 * behind #ifdef __mips -- uname 179, getdirentries 159,
+		 * get/setdomainname 165/166 -- while the VAX arm keeps 158/164/
+		 * 169/170 and spends 159 on shmsys.  Reading the MIPS arm as a
+		 * later revision of the VAX one is a mistake worth naming here,
+		 * because the header presents both without a version in sight.
 		 */
 
-		case 158: { /* uname(buf) [Ultrix] -- the System III utsname, which
+		case 158: { /* uname(buf) [Ultrix] -- the System V utsname, which
 				* Ultrix gives its own number instead of routing
-				* through utssys(57).  Same 36-byte layout: five
-				* 9-byte NUL-padded fields (sysname, nodename,
-				* release, version, machine).
+				* through utssys(57).
+				*
+				* The five fields are SYS_NMLN = 32 bytes each, not
+				* the 9 that System III and early System V used, so
+				* the struct is 160 bytes.  Both 2.0 and 4.5 agree on
+				* 32 (2.0 gets it from <limits.h>, 4.5 from its own
+				* __SYS_NMLN).  Getting this wrong is quiet rather
+				* than loud: sysname sits at offset 0 under EITHER
+				* width, so a `uname' that prints the system name
+				* looks perfectly correct while every later field is
+				* read from the wrong place -- and the untouched tail
+				* of the guest's struct is whatever was there before.
 				*/
-			char u[36], hn[65];
+			char u[5 * 32], hn[65];
+			size_t n;
 
 			if (!Kultrix) {
 				e = ENOSYS;
@@ -4882,17 +4901,22 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			memset(u, 0, sizeof u);
-			memcpy(u, "ULTRIX", 6);
+			memcpy(u, "ULTRIX", 6); /* sysname */
 
-			if (gethostname(hn, sizeof hn) == 0) {
-				hn[8] = 0;
-				memcpy(u + 9, hn, strlen(hn));
-			}
-			else
-				memcpy(u + 9, "apsim", 5);
+			if (gethostname(hn, sizeof hn) != 0)
+				strcpy(hn, "apsim");
 
-			memcpy(u + 18, "2.0", 3);  /* release */
-			memcpy(u + 27, "0", 1);	   /* version */
+			hn[31] = 0;
+			memcpy(u + 32, hn, strlen(hn)); /* nodename */
+
+			n = strlen(Urelease); /* release; see APSIM_ULTRIX */
+
+			if (n > 31)
+				n = 31;
+
+			memcpy(u + 64, Urelease, n);
+			memcpy(u + 96, "0", 1);	    /* version */
+			memcpy(u + 128, "VAX", 3);  /* machine -- what else */
 			guest_write(sysarg(argbase, 0), u, sizeof u);
 			rv = 0;
 			break;
@@ -4978,6 +5002,55 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			guest_write(np, dom, dl);
 			rv = 0;
+			break;
+		}
+
+		case 256: { /* getsysinfo(op, buffer, nbytes, start, arg) [Ultrix]
+				*
+				* DEC's own introspection call, in the "Ultrix
+				* Private" range above 250.  It arrived with the 4.x
+				* line -- 2.0 has nothing at 256 -- and 4.x's startup
+				* code asks it for GSI_PROG_ENV before main() runs,
+				* which is why every 4.5 binary, pwd and ls included,
+				* stopped here rather than somewhere more meaningful.
+				* Answering it for a 2.0 guest costs nothing: a 2.0
+				* binary never makes the call.
+				*
+				* The contract is a COUNT, not a status: 1 means the
+				* buffer was filled, 0 means "no such information on
+				* this system", -1 is a real error.  0 is therefore a
+				* truthful answer for everything apsim has nothing to
+				* say about, and a caller that treats it as fatal would
+				* do so on real hardware lacking the feature too.
+				*/
+			uint32_t op = sysarg(argbase, 0), buf = sysarg(argbase, 1);
+			uint32_t n = sysarg(argbase, 2);
+
+			if (!Kultrix) {
+				e = ENOSYS;
+				break;
+			}
+
+			switch (op) {
+			case 1: /* GSI_PROG_ENV -- the process's compatibility mode.
+				 * A_BSD (0) from <sys/exec.h>: "all pre-V2.4 a.outs
+				 * and BSD", which is exactly what apsim loads.  It
+				 * is not A_POSIX (2); claiming that would change how
+				 * libc handles signals and pathname limits. */
+				if (n < 4) {
+					e = EINVAL;
+					break;
+				}
+
+				w32(buf, 0);
+				rv = 1;
+				break;
+
+			default:
+				rv = 0; /* not available -- the documented answer */
+				break;
+			}
+
 			break;
 		}
 

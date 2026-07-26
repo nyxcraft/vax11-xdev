@@ -304,6 +304,7 @@ extern int Kern, KernAuto, DirfmtExplicit;
 extern int Knetbsd;
 extern int Ksvr2;
 extern int Kultrix; /* APSIM_KERNEL=ultrix: 4.2BSD + DEC's own additions */
+extern const char *Urelease; /* APSIM_ULTRIX: the release uname(2) reports */
 extern int Ksys3;
 extern int LidNext;
 extern int LwpDbg;

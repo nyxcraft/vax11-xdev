@@ -168,6 +168,13 @@ int Kern = 41, KernAuto, DirfmtExplicit;
 int Ksys3; /* System III (AT&T/USG) personality: 57=utssys,
 	    * 62=fcntl, 63=ulimit instead of the BSD meanings
 	    */
+/* What uname(2) reports as the Ultrix release.  The VAX syscall numbers are the
+ * same across the line, so the release is the only thing a guest can use to tell
+ * 2.0 from 4.5 -- and it is exactly the sort of thing a configure script or an
+ * installer reads.  4.5 is the default because it is the last VAX release and the
+ * one most images in circulation are; APSIM_ULTRIX overrides it. */
+const char *Urelease = "4.5";
+
 int Kultrix; /* Ultrix-32: a 4.2BSD base plus DEC's own additions above it.  The
 	      * additions are NOT the System V numbering: Ultrix carries msgctl,
 	      * msgget, semop, shmsys and friends INDIVIDUALLY at 151-159, where

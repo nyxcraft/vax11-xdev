@@ -9,30 +9,40 @@ directory. It spans the `a.out` lineage — 32V and 3BSD through
 dynamically-linked **ELF32** binaries from **NetBSD 10/vax**, which share the
 same instruction set and `chmk` ABI.
 
-**Ultrix — mostly works, three syscalls short.** Ultrix-32 is 4.2BSD-lineage:
-the same `a.out`, the same instruction set, and a syscall interface that is 4.2
-with DEC's own additions bolted on above it. Measured against the Ultrix-32 2.0
-base userland under `APSIM_KERNEL=4.2`, **128 of 135** binaries run without
-hitting an unimplemented call — `echo`, `cat`, `tr`, `basename`, `expr`, `date`
-and the rest of the small tools produce correct output.
-
-Three calls were missing, all of them DEC additions that Ultrix numbers for
-itself. They are implemented now, under `APSIM_KERNEL=ultrix` — a 4.2BSD base
-plus this handful. The numbers are from `/usr/include/syscall.h` in the
-distribution, not inferred:
+**Ultrix — works, 2.0 and 4.5.** Ultrix-32 is 4.2BSD-lineage: the same `a.out`,
+the same instruction set, and a syscall interface that is 4.2 with DEC's own
+additions bolted on above it. Measured against the Ultrix-32 2.0 base userland,
+**128 of 135** binaries ran without hitting an unimplemented call; four calls
+were missing, all of them DEC additions that Ultrix numbers for itself. They are
+implemented now under `APSIM_KERNEL=ultrix` — a 4.2BSD base plus this handful.
+The numbers are from each distribution's own `syscall.h`, not inferred:
 
 | | | |
 |---|---|---|
-| `uname` | 158 | the same `utsname` apsim already builds for System III's `utssys`; Ultrix gives it its own number |
+| `uname` | 158 | the `utsname` struct, which Ultrix gives its own number instead of routing through System III's `utssys` |
 | `getdirentries` | 164 | 4.2 read directories with `read()`; Ultrix added this call, and its `getwd()` uses it — which is why `pwd` was the first thing to fail |
 | `getdomainname` | 169 | answers from `APSIM_DOMAIN`; `setdomainname` (170) is accepted and discarded |
+| `getsysinfo` | 256 | 4.x's startup code asks for `GSI_PROG_ENV` before `main()`, so without it *every* 4.5 binary stops before doing anything |
 
-With those, `pwd`, `ls` and `domainname` work. The whole set is gated on the
-personality, because the range is **not** free elsewhere: NetBSD numbers
-151–170 for its own calls, and Ultrix carries the System V calls
-*individually* at 151–159 (`msgctl`, `msgget`, `semop`, `shmsys`…) where System
-V R2 multiplexes them through `msgsys`/`semsys`/`shmsys` at 49/53/52. The two
-numbering schemes must not be conflated, and the gate is what keeps them apart.
+With those, `echo`, `cat`, `date`, `pwd`, `ls`, `ls -l` and `uname` all produce
+correct output on both the 2.0 and the **4.5** userlands. `uname` reports
+release `4.5`; set `APSIM_ULTRIX` to report another.
+
+The set is gated on the personality, because the range is **not** free
+elsewhere: NetBSD numbers 151–170 for its own calls, and Ultrix carries the
+System V calls *individually* at 151–159 (`msgctl`, `msgget`, `semop`,
+`shmsys`…) where System V R2 multiplexes them through
+`msgsys`/`semsys`/`shmsys` at 49/53/52. The two numbering schemes must not be
+conflated, and the gate is what keeps them apart.
+
+> One trap worth naming, since the vendor header lays it out ready to spring:
+> Ultrix 4.x also ran on MIPS DECstations, and its `syscall.h` gives that port a
+> *different* set of numbers behind `#ifdef __mips` — `uname` 179,
+> `getdirentries` 159, `get`/`setdomainname` 165/166. The VAX arm keeps
+> 158/164/169/170 and spends 159 on `shmsys`. The two blocks sit adjacent with
+> no release number in sight, so the MIPS set reads convincingly as a later
+> revision of the VAX one. It is not, and adopting it would put `setdomainname`
+> on VAX 4.x's `mount`.
 
 > **The name.** `apsim` began as *a.out program simulator*, and that reading
 > went out of date the day it started running NetBSD ELF binaries. Read it now
