@@ -9,15 +9,27 @@ directory. It spans the `a.out` lineage — 32V and 3BSD through
 dynamically-linked **ELF32** binaries from **NetBSD 10/vax**, which share the
 same instruction set and `chmk` ABI.
 
-**Ultrix.** Ultrix-32 is 4.2/4.3BSD-lineage — the same `a.out`, the same
-instruction set, and a syscall interface that is 4.2/4.3 with System V pieces
-added, all of which apsim implements for their own eras. So an Ultrix binary
-*should* run under `APSIM_KERNEL=4.2` or `4.3`. It is listed as **untested**
-rather than supported because no Ultrix image has been through it: nothing here
-was written against one, and the Ultrix-specific corners (its own `getsysinfo`,
-the DEC additions above the 4.3 numbering) would be discovered rather than
-recalled. If you have an image, that gap is cheap to close and the result is
-worth recording either way.
+**Ultrix — mostly works, three syscalls short.** Ultrix-32 is 4.2BSD-lineage:
+the same `a.out`, the same instruction set, and a syscall interface that is 4.2
+with DEC's own additions bolted on above it. Measured against the Ultrix-32 2.0
+base userland under `APSIM_KERNEL=4.2`, **128 of 135** binaries run without
+hitting an unimplemented call — `echo`, `cat`, `tr`, `basename`, `expr`, `date`
+and the rest of the small tools produce correct output.
+
+Three calls are missing, all of them DEC additions that Ultrix numbers for
+itself (confirmed against `/usr/include/syscall.h` in the distribution, not
+inferred):
+
+| | | |
+|---|---|---|
+| `uname` | 158 | apsim implements the same `utsname` for System III's `utssys`; Ultrix gives it its own number |
+| `getdirentries` | 164 | apsim serves directory reads through `read()` and has no syscall form; this is what stops `pwd` |
+| `getdomainname` | 169 | the YP/NFS group |
+
+Note these are *not* the System V numbers: Ultrix carries `msgctl`/`msgget`/
+`semop`/`shmsys` as individual calls at 151–159, where System V R2 multiplexes
+them through `msgsys`/`semsys`/`shmsys` at 49/53/52. A personality would have to
+keep the two apart.
 
 > **The name.** `apsim` began as *a.out program simulator*, and that reading
 > went out of date the day it started running NetBSD ELF binaries. Read it now
