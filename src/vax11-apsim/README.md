@@ -103,6 +103,19 @@ See [`docs/syscalls/`](docs/syscalls/) for the numbers themselves, per
 personality, with provenance — and for the tools that get the distributions
 back out of a tape or disk image.
 
+Beyond Ultrix, the same sweep was run against every personality apsim claims.
+It found 41 numbers that fell through to the dispatcher's default; 34 are now
+answered. The additions worth naming: `sbrk` (69) returns the old break the way
+an allocator needs, `mincore` (78) reports residency and — the useful half —
+`ENOMEM` for an unmapped range, and on the NetBSD side `mkfifo`, `mkfifoat`,
+`mknodat`, `fdatasync`, `fsync_range`, `preadv`/`pwritev`, `dup3`, `futimens`,
+`posix_fallocate`, `uuidgen`, `sched_yield`, `__sigpending14`, the
+`__posix_chown` family and `__posix_rename`. Fourteen privileged calls —
+`mount`, `reboot`, `chroot`, `settimeofday`, the quota and `mlock` families —
+answer `EPERM` rather than `ENOSYS`, because the call exists and it is
+privilege that is missing. The seven left are listed in
+[`docs/syscalls/`](docs/syscalls/).
+
 **All 31 of DEC's additions are now answered** — `docs/syscalls/gaps.py` checks
 that and reports anything that would fall through to a silent `ENOSYS`. Ten of
 the 31 are answered by *refusing*, on purpose, and that is not the same as

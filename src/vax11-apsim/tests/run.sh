@@ -519,6 +519,16 @@ fi
 # through multiplexed msgsys/semsys/shmsys at 49/53/52 rather than the
 # individual calls Ultrix puts at 151-159.
 "$AS" -o "$here/ultrix.out" "$here/ultrix.s"
+"$AS" -o "$here/nbmisc.out" "$here/nbmisc.s"
+printf '%-8s ' nbmisc
+rc=0; out=$(cd "$here" && APSIM_KERNEL=netbsd \
+            timeout 20 "$APSIM" "$here/nbmisc.out" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    sbrk, mincore, uuidgen, preadv/pwritev, dup3, fallocate, mkfifo"
+else
+	echo "FAIL (rc=$rc)"; echo "$out" | sed 's/^/    /'; fail=1
+fi
+
 "$AS" -o "$here/ultrixgate.out" "$here/ultrixgate.s"
 printf '%-8s ' ultrixgt
 rc=0; out=$(cd "$here" && APSIM_KERNEL=4.3 \

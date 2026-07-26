@@ -417,6 +417,7 @@ uint32_t r32(uint32_t va);
 uint32_t setup_stack(int argc, char **argv, char **envp);
 uint32_t setup_stack_nb(int argc, char **argv, char **envp);
 uint32_t sysarg(uint32_t argbase, int i);
+int va_valid(uint32_t va); /* is this guest VA mapped?  used by mincore(78) */
 unsigned char rb(uint32_t va);
 void *lwp_thread_main(void *arg);
 void cvtlp(int64_t val, int len, uint32_t dst);

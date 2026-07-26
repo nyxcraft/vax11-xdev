@@ -144,6 +144,26 @@ the multiprocessor pair) and 4 would be new work. A number missing there is
 not automatically worth doing — but it should be a decided answer rather than
 a silent `ENOSYS`, which is how `exportfs` got overlooked until someone asked.
 
+## What is still unimplemented, and why
+
+Seven numbers across all the personalities still reach the dispatcher's
+default, and they are listed rather than left to be discovered:
+
+| number | call | why not |
+|---|---|---|
+| 56 | `mpx` | System III multiplexed files — withdrawn before System V, and no corpus here calls it |
+| 65 | `mremap` | the 4.2BSD VAX one, superseded before it was used |
+| 70 | `sstk` | stack growth by system call; apsim grows the stack itself |
+| 71 | `mmap` | the *old* BSD six-argument form. NetBSD's own `mmap` is answered at 197 |
+| 94 | `setdopt` | 4.2BSD-era, undocumented in the sources here |
+| 465 | `fexecve` | needs exec from a descriptor; apsim's loader takes a path |
+| 481 | `wait6` | `wait4` is answered; this wants rusage and siginfo apsim does not track |
+
+Anything not in that list is answered — as an implementation, or as the
+deliberate `EPERM` of a privileged call. Re-check with a probe rather than by
+grepping for `case`: the indirect syscall (0, and NetBSD's 198) is handled
+before the switch, so `case`-counting reports it missing when it is not.
+
 ## Gaps
 
 No source on hand for **32V** or **System V R2**, both of which apsim has a

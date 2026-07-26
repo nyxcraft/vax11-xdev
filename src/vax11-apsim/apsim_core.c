@@ -59,7 +59,7 @@ mem_region_reset(void)
 	Nmemreg = 0;
 }
 
-static int
+int
 va_valid(uint32_t va)
 {
 	int k;
