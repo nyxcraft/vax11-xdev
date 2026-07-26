@@ -16,20 +16,23 @@ base userland under `APSIM_KERNEL=4.2`, **128 of 135** binaries run without
 hitting an unimplemented call — `echo`, `cat`, `tr`, `basename`, `expr`, `date`
 and the rest of the small tools produce correct output.
 
-Three calls are missing, all of them DEC additions that Ultrix numbers for
-itself (confirmed against `/usr/include/syscall.h` in the distribution, not
-inferred):
+Three calls were missing, all of them DEC additions that Ultrix numbers for
+itself. They are implemented now, under `APSIM_KERNEL=ultrix` — a 4.2BSD base
+plus this handful. The numbers are from `/usr/include/syscall.h` in the
+distribution, not inferred:
 
 | | | |
 |---|---|---|
-| `uname` | 158 | apsim implements the same `utsname` for System III's `utssys`; Ultrix gives it its own number |
-| `getdirentries` | 164 | apsim serves directory reads through `read()` and has no syscall form; this is what stops `pwd` |
-| `getdomainname` | 169 | the YP/NFS group |
+| `uname` | 158 | the same `utsname` apsim already builds for System III's `utssys`; Ultrix gives it its own number |
+| `getdirentries` | 164 | 4.2 read directories with `read()`; Ultrix added this call, and its `getwd()` uses it — which is why `pwd` was the first thing to fail |
+| `getdomainname` | 169 | answers from `APSIM_DOMAIN`; `setdomainname` (170) is accepted and discarded |
 
-Note these are *not* the System V numbers: Ultrix carries `msgctl`/`msgget`/
-`semop`/`shmsys` as individual calls at 151–159, where System V R2 multiplexes
-them through `msgsys`/`semsys`/`shmsys` at 49/53/52. A personality would have to
-keep the two apart.
+With those, `pwd`, `ls` and `domainname` work. The whole set is gated on the
+personality, because the range is **not** free elsewhere: NetBSD numbers
+151–170 for its own calls, and Ultrix carries the System V calls
+*individually* at 151–159 (`msgctl`, `msgget`, `semop`, `shmsys`…) where System
+V R2 multiplexes them through `msgsys`/`semsys`/`shmsys` at 49/53/52. The two
+numbering schemes must not be conflated, and the gate is what keeps them apart.
 
 > **The name.** `apsim` began as *a.out program simulator*, and that reading
 > went out of date the day it started running NetBSD ELF binaries. Read it now

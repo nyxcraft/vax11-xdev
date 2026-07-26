@@ -511,6 +511,23 @@ else
 	echo "FAIL (rc=$rc; 124 = timed out, i.e. deadlocked)"; fail=1
 fi
 
+# Ultrix-32's own syscalls: uname(158), getdirentries(164), getdomainname(169).
+# Ultrix is 4.2BSD with DEC's additions bolted on above the 4.2 numbering, and
+# the numbers come from the distribution's own /usr/include/syscall.h.  They are
+# gated on the personality because the range is not free elsewhere: NetBSD uses
+# 151-170 for its own calls, and System V R2 reaches the same IPC functionality
+# through multiplexed msgsys/semsys/shmsys at 49/53/52 rather than the
+# individual calls Ultrix puts at 151-159.
+"$AS" -o "$here/ultrix.out" "$here/ultrix.s"
+printf '%-8s ' ultrix
+rc=0; out=$(cd "$here" && APSIM_KERNEL=ultrix APSIM_DOMAIN=apsim.test \
+            timeout 20 "$APSIM" "$here/ultrix.out" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    Ultrix uname/getdirentries/getdomainname, gated to the personality"
+else
+	echo "FAIL (rc=$rc)"; echo "$out" | sed 's/^/    /'; fail=1
+fi
+
 # ---- CPU instruction coverage: one self-checking probe per instruction group.
 # Each prints "ok"; on failure it exits with the failing test's id (r11), shown
 # here.  See tests/README.md for the convention and tests/opcov.sh for a report

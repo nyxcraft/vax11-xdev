@@ -303,6 +303,7 @@ extern int Guid, Ggid;
 extern int Kern, KernAuto, DirfmtExplicit;
 extern int Knetbsd;
 extern int Ksvr2;
+extern int Kultrix; /* APSIM_KERNEL=ultrix: 4.2BSD + DEC's own additions */
 extern int Ksys3;
 extern int LidNext;
 extern int LwpDbg;

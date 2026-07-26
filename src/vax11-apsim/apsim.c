@@ -80,6 +80,10 @@ main(int argc, char **argv)
 		Knetbsd = 1;
 		ForceNetbsd = 1;
 	} /* force NetBSD ABI for an a.out (test probes) */
+	else if (strstr(k, "ultrix") || strstr(k, "ult")) {
+		Kultrix = 1;
+		Kern = 42;
+	} /* Ultrix-32 is 4.2BSD-lineage; the DEC additions ride on top */
 	else if (strstr(k, "svr2") || strstr(k, "sysv") || strstr(k, "system v") || strstr(k, "s5")) {
 		Ksys3 = 1;
 		Ksvr2 = 1;

@@ -168,6 +168,13 @@ int Kern = 41, KernAuto, DirfmtExplicit;
 int Ksys3; /* System III (AT&T/USG) personality: 57=utssys,
 	    * 62=fcntl, 63=ulimit instead of the BSD meanings
 	    */
+int Kultrix; /* Ultrix-32: a 4.2BSD base plus DEC's own additions above it.  The
+	      * additions are NOT the System V numbering: Ultrix carries msgctl,
+	      * msgget, semop, shmsys and friends INDIVIDUALLY at 151-159, where
+	      * System V R2 multiplexes them through msgsys/semsys/shmsys at
+	      * 49/53/52.  Gating on this flag is what keeps the two apart -- and
+	      * keeps 158/164/169 from colliding with NetBSD's numbering, which
+	      * uses that range for something else entirely. */
 int Ksvr2; /* System V R2: sys3 core + SysV IPC (msgsys 49,
 	    * shmsys 52, semsys 53) and lock/plock 45
 	    */

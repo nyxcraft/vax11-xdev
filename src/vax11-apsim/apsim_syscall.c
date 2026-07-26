@@ -4860,6 +4860,127 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = 0;
 			break;
 		}
+		/* ---- Ultrix-32: DEC's additions above the 4.2BSD numbering ----
+		 * Gated on Kultrix because this range is not free in the other
+		 * personalities -- NetBSD numbers 151-170 for its own calls, and
+		 * System V R2 reaches the same IPC functionality through the
+		 * multiplexed msgsys/semsys/shmsys at 49/53/52 instead.  Numbers
+		 * are from the distribution's own /usr/include/syscall.h.
+		 */
+
+		case 158: { /* uname(buf) [Ultrix] -- the System III utsname, which
+				* Ultrix gives its own number instead of routing
+				* through utssys(57).  Same 36-byte layout: five
+				* 9-byte NUL-padded fields (sysname, nodename,
+				* release, version, machine).
+				*/
+			char u[36], hn[65];
+
+			if (!Kultrix) {
+				e = ENOSYS;
+				break;
+			}
+
+			memset(u, 0, sizeof u);
+			memcpy(u, "ULTRIX", 6);
+
+			if (gethostname(hn, sizeof hn) == 0) {
+				hn[8] = 0;
+				memcpy(u + 9, hn, strlen(hn));
+			}
+			else
+				memcpy(u + 9, "apsim", 5);
+
+			memcpy(u + 18, "2.0", 3);  /* release */
+			memcpy(u + 27, "0", 1);	   /* version */
+			guest_write(sysarg(argbase, 0), u, sizeof u);
+			rv = 0;
+			break;
+		}
+
+		case 164: { /* getdirentries(fd, buf, nbytes, basep) [Ultrix]
+				*
+				* 4.2BSD read a directory with read(2); Ultrix added
+				* this call, and its getwd() uses it -- which is why
+				* pwd(1) was the first thing to fail.  apsim already
+				* snapshots a directory into the guest's own record
+				* format when it is opened (apsim_io.c dir_build), and
+				* read() serves from that snapshot, so this is the same
+				* buffer handed out through a different door.
+				*
+				* basep receives the offset the read STARTED at, which
+				* is what a caller rewinds to; the snapshot offset is
+				* that position.
+				*/
+			uint32_t fd = sysarg(argbase, 0), buf = sysarg(argbase, 1);
+			uint32_t n = sysarg(argbase, 2), basep = sysarg(argbase, 3);
+			struct dirsnap *ds;
+			long avail;
+
+			if (!Kultrix) {
+				e = ENOSYS;
+				break;
+			}
+
+			ds = dir_find((int)fd);
+
+			if (!ds) { /* not a directory, or never opened as one */
+				e = ENOTDIR;
+				break;
+			}
+
+			if (basep)
+				w32(basep, (uint32_t)ds->off);
+
+			avail = ds->len - ds->off;
+
+			if (avail <= 0)
+				n = 0;
+			else if ((uint64_t)n > (uint64_t)avail)
+				n = (uint32_t)avail;
+
+			guest_write(buf, ds->buf + ds->off, n);
+			ds->off += n;
+			rv = n;
+			break;
+		}
+
+		case 169: /* getdomainname(name, namelen) [Ultrix] */
+		case 170: { /* setdomainname(name, namelen) [Ultrix] -- accepted and
+				* discarded: the host's domain is not the guest's to
+				* set, and a guest that sets one only ever reads it
+				* back through 169, which answers from the same place.
+				*/
+			uint32_t np = sysarg(argbase, 0);
+			int dnl = (int)sysarg(argbase, 1);
+			const char *dom = getenv("APSIM_DOMAIN");
+			size_t dl;
+
+			if (!Kultrix) {
+				e = ENOSYS;
+				break;
+			}
+
+			if (code == 170) { /* accept, do not apply */
+				rv = 0;
+				break;
+			}
+
+			if (!dom)
+				dom = "";
+
+			dl = strlen(dom) + 1;
+
+			if (dnl < 0 || (size_t)dnl < dl) {
+				e = EINVAL;
+				break;
+			}
+
+			guest_write(np, dom, dl);
+			rv = 0;
+			break;
+		}
+
 		/* ---- the *at family (NetBSD 10 coreutils reach for these; ln was the
 		* first to hit linkat).  dirfd passes through (AT_FDCWD is -100 on both
 		* sides); an absolute path still takes the guest-root mapping, and a
