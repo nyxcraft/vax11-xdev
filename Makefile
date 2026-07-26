@@ -1,12 +1,12 @@
 # Top-level Makefile: build the VAX-11 host tools into ./bin
 #
-#   make          build vax11-as, vax11-das, vax11-apsim, vax11-ar, vax11-ranlib, vax11-nm, vax11-strip, vax11-objdump, vax11-objcopy, vax11-strings
+#   make          build vax11-as, vax11-das, vax11-apsim, vax11-ar, vax11-ranlib, vax11-nm, vax11-strip, vax11-objdump, vax11-objcopy, vax11-strings, vax11-readobj
 #   make check    build all, then run the deterministic apsim regression suite
 #   make check-san same suite under AddressSanitizer + UBSan
 #   make clean    remove objects and ./bin
 
 TOOLS = vax11-as vax11-das vax11-apsim vax11-ar vax11-ranlib vax11-nm vax11-strip \
-	vax11-objdump vax11-objcopy vax11-strings
+	vax11-objdump vax11-objcopy vax11-strings vax11-readobj
 
 all: $(TOOLS)
 
@@ -24,6 +24,7 @@ check test: all
 	$(MAKE) -C src/vax11-objdump check
 	$(MAKE) -C src/vax11-objcopy check
 	$(MAKE) -C src/vax11-strings check
+	$(MAKE) -C src/vax11-readobj check
 	cd src/vax11-apsim/tests && ./run.sh
 
 check-san: vax11-as
