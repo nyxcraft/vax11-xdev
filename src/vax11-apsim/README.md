@@ -9,6 +9,16 @@ directory. It spans the `a.out` lineage — 32V and 3BSD through
 dynamically-linked **ELF32** binaries from **NetBSD 10/vax**, which share the
 same instruction set and `chmk` ABI.
 
+**Ultrix.** Ultrix-32 is 4.2/4.3BSD-lineage — the same `a.out`, the same
+instruction set, and a syscall interface that is 4.2/4.3 with System V pieces
+added, all of which apsim implements for their own eras. So an Ultrix binary
+*should* run under `APSIM_KERNEL=4.2` or `4.3`. It is listed as **untested**
+rather than supported because no Ultrix image has been through it: nothing here
+was written against one, and the Ultrix-specific corners (its own `getsysinfo`,
+the DEC additions above the 4.3 numbering) would be discovered rather than
+recalled. If you have an image, that gap is cheap to close and the result is
+worth recording either way.
+
 > **The name.** `apsim` began as *a.out program simulator*, and that reading
 > went out of date the day it started running NetBSD ELF binaries. Read it now
 > as **application simulator**, which is both accurate and the more useful of
