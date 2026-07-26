@@ -55,6 +55,12 @@ vintage binaries include `rm`, `dd` and `newfs`.
 | System III | `usr/src/uts/vax/os/sysent.c` | TUHS — note this is the **VAX** table, not the PDP-11 one beside it |
 | 4.2BSD | `usr/include/syscall.h` | CSRG |
 | 4.3BSD | `usr/include/syscall.h` | CSRG |
+| 4.3BSD-Tahoe | `usr/include/syscall.h` | CSRG |
+| 4.3BSD-Reno | `usr/src/sys/sys/syscall.h` | CSRG |
+| BSD Net/2 | `usr/src/sys/sys/syscall.h` | CSRG |
+| 4.4BSD | `usr/include/sys/syscall.h` | CSRG |
+| 4.4BSD-Lite1, Lite2 | `usr/src/sys/sys/syscall.h` | CSRG |
+| 4.3BSD-Quasijarus | `sys/h/syscall.h` | the VAX-only 4.3 continuation |
 | Ultrix-32 1.0 | `usr/include/syscall.h` | bitsavers `ultrix/1.0`, `ultrix-32-V1-Bin-16MT-1of2`, tape file 4 (a tar of `/usr`) |
 | Ultrix-32 1.1 | `usr/include/syscall.h` | bitsavers `ultrix/1.1`, `BB-FP05A-BE_ULT32_1.1_UPD85`; cross-checked against `ultrix-32_1.1_sys_sw_1of2` |
 | Ultrix-32M 1.2 | `usr/include/syscall.h` | bitsavers `ultrix/1.2`, the 38 RX50 floppy images — see [`extract/`](extract/) |
@@ -147,8 +153,8 @@ vendor file that has been read. That is worth closing if either turns up.
 
 ## The thing this table is for
 
-105 of the 468 distinct numbers mean different things in different
-personalities. A few that matter:
+113 of the 470 distinct numbers mean different things in different
+personalities, across 21 of them. A few that matter:
 
 | number | System III | 4.2/4.3BSD | Ultrix 2.0–4.5 | NetBSD 10 |
 |---|---|---|---|---|
@@ -165,6 +171,38 @@ personalities. A few that matter:
 `ouname` on NetBSD — two different calls, neither of them the other, both
 plausible for a program to be making. Every Ultrix case in `apsim_syscall.c`
 is gated on `Kultrix` for this reason, and the gate is not belt-and-braces.
+
+Adding the rest of the BSD lineage turned that from a principle into a count.
+Of the **21 calls apsim answers for Ultrix, sixteen mean something different
+somewhere else in this table**:
+
+| number | Ultrix | elsewhere |
+|---|---|---|
+| 151 | `msgctl` | `sigemu` (Quasijarus) |
+| 155 | `semctl` | `nfssvc` |
+| 156 | `semget` | **`getdirentries`** (4.4BSD) |
+| 157 | `semop` | `statfs` |
+| 158 | `uname` | `fstatfs` (Reno onward) |
+| 160 | `plock` | `async_daemon` |
+| 161 | `lockf` | `getfh` (Reno onward) |
+| 162 | `ustat` | `ogetdomainname` |
+| 163 | `getmnt` | `osetdomainname` |
+| 164 | `getdirentries` | **`ouname`** (NetBSD) |
+| 168 | `exportfs` | `__futex_get_robust_list` |
+| 169, 170 | `get`/`setdomainname` | `osemsys`, `omsgsys` |
+| 171 | `sigpending` | `shmsys` (Reno, Net/2, 4.4) |
+| 256, 257 | `get`/`setsysinfo` | `_ksem_timedwait`, `mq_open` |
+
+Note the near-inversion: Ultrix puts `getdirentries` at 164 where NetBSD has
+`ouname`, and 4.4BSD puts `getdirentries` at 156 where Ultrix has `semget`.
+Answering one of these for the wrong guest would not fail loudly — it would do
+a plausible wrong thing with arguments meant for another call. `tests/
+ultrixgate.s` is the negative check: under a non-Ultrix personality every one
+of them must still come back `ENOSYS`.
+
+BSD's own numbering is uniform across its ports — not one of these headers has
+a machine conditional in it. The per-architecture split is DEC's habit, not
+UNIX's.
 
 ## Two traps, both of which caught this project
 

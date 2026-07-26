@@ -33,10 +33,17 @@ SOURCES = [
     ("ultrix-1.2", "Ultrix-32M 1.2",    CACHE + "/r12/usr/include/syscall.h",                   "define"),
     ("4.3bsd",     "4.3BSD",            HOME + "/bsd/4.3/usr/include/syscall.h",                "define"),
     ("ultrix-2.0", "Ultrix-32 2.0",     CACHE + "/r20/usr/include/syscall.h",                   "define"),
+    ("4.3tahoe",   "4.3BSD-Tahoe",      HOME + "/bsd/4.3tahoe/usr/include/syscall.h",           "define"),
     ("ultrix-2.2", "Ultrix-32 2.2",     CACHE + "/r22/usr/include/syscall.h",                   "define"),
     ("ultrix-3.0", "Ultrix-32 3.0",     CACHE + "/r30/usr/include/syscall.h",                   "define"),
     ("ultrix-4.0", "ULTRIX 4.0",        CACHE + "/r40/usr/sys/h/syscall.h",                     "define"),
     ("ultrix-4.5", "Ultrix-32 4.5",     CACHE + "/r45/usr/sys/h/syscall.h",                     "define"),
+    ("4.3reno",    "4.3BSD-Reno",       HOME + "/bsd/4.3reno/usr/src/sys/sys/syscall.h",        "define"),
+    ("net2",       "BSD Net/2",         HOME + "/bsd/net.2/usr/src/sys/sys/syscall.h",          "define"),
+    ("4.4bsd",     "4.4BSD",            HOME + "/bsd/4.4/usr/include/sys/syscall.h",            "define"),
+    ("4.4lite1",   "4.4BSD-Lite1",      HOME + "/bsd/4.4BSD-Lite1/usr/src/sys/sys/syscall.h",   "define"),
+    ("4.4lite2",   "4.4BSD-Lite2",      HOME + "/bsd/4.4BSD-Lite2/usr/src/sys/sys/syscall.h",   "define"),
+    ("quasijarus", "4.3BSD-Quasijarus", HOME + "/bsd/4.3BSD-Quasijarus/sys/h/syscall.h",        "define"),
     ("netbsd-10",  "NetBSD 10/vax",     REPO + "/src/vax11-apsim/tests/netbsd/nbsets/root/usr/include/sys/syscall.h", "define"),
 ]
 

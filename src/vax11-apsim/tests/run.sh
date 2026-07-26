@@ -519,6 +519,16 @@ fi
 # through multiplexed msgsys/semsys/shmsys at 49/53/52 rather than the
 # individual calls Ultrix puts at 151-159.
 "$AS" -o "$here/ultrix.out" "$here/ultrix.s"
+"$AS" -o "$here/ultrixgate.out" "$here/ultrixgate.s"
+printf '%-8s ' ultrixgt
+rc=0; out=$(cd "$here" && APSIM_KERNEL=4.3 \
+            timeout 20 "$APSIM" "$here/ultrixgate.out" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
+	echo "ok    the Ultrix-only numbers stay ENOSYS under another personality"
+else
+	echo "FAIL (rc=$rc)"; echo "$out" | sed 's/^/    /'; fail=1
+fi
+
 printf '%-8s ' ultrix
 rc=0; out=$(cd "$here" && APSIM_KERNEL=ultrix APSIM_DOMAIN=apsim.test \
             timeout 20 "$APSIM" "$here/ultrix.out" 2>&1) || rc=$?
