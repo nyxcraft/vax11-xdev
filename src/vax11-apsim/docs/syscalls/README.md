@@ -82,6 +82,16 @@ file 2 is a `dump(8)` root filesystem and everything after it is tar subsets —
 twenty of them for 2.2. Extracting only the tars costs about a third of the
 userland.
 
+**2.3 is not in this table, and cannot be.** The only thing under
+`ultrix/2.3` is `BB-LV81A-BE_Ultrix-32_2.3_UWS_1.2_88` — an update kit
+bundled with Worksystem Software, about 1 MB: 55 files, mostly patched kernel
+objects (`nfs_server.o`, `ufs_syscalls.o`, drivers) plus a dozen replacement
+admin binaries. There is no `/usr/include` on it, so no `syscall.h`, and no
+`init_sysent.o` either, so the numbering cannot be recovered from the objects.
+Of its command binaries all but three are `fsck`/`mkfs`-class tools the sweep
+declines to run. Nothing it does contain needs a call apsim lacks. No base
+2.3 distribution is on bitsavers.
+
 ## What Ultrix asks for and apsim does not answer
 
     python3 gaps.py
