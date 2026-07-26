@@ -32,6 +32,12 @@ and counts the ones that hit an unimplemented call, which is where the coverage
 figures in the apsim README come from.
 
     python3 sweep.py <tree> ultrix 3.0
+    python3 sweep.py <tree> ultrix 4.2 bin,usr/bin,usr/new,usr/games
+
+The fourth argument overrides where it looks. The base releases keep commands
+in `bin`, `usr/bin`, `usr/ucb` and `etc`; the Unsupported tapes scatter them
+through `usr/new`, `usr/games`, `usr/bin/X11` and `usr/lib/lisp`, and a binary
+the sweep never looks at is not evidence of anything.
 
 It reports what it had to *skip* as well as what it ran. That is not decoration:
 the uucp set ships mode `0111`, execute-only, and an earlier version skipped
@@ -90,6 +96,15 @@ mistake that cost 2.0 a third of its userland, and on 3.0 it silently omitted
 `/bin/sh`, `/bin/init` and `/etc/passwd` — the root filesystem holds what no
 installable subset does. Check the early files for `01 00 00 00` at offset 0,
 which is `dump`'s `TS_TAPE`, before assuming a tape is all tar.
+
+**4.2 is not in this table either, for the same reason.** `ultrix/4.2` has
+only `Ultrix_4.2_Unsupported` — no Supported tape, and the Unsupported one is
+optional software rather than an OS: thirty `ULX*` subsets holding APL, Franz
+LISP, Icon, Modula-2, f77, INGRES, RCS, news, the games and the X11 clients.
+No `dump(8)` root, no `/usr/include`, so no `syscall.h`. It is a good *corpus*
+even so, and an unusual one — 253 command binaries that exercise interpreters
+and floating point rather than the base utilities — but it cannot say what 4.2
+numbered anything.
 
 **2.3 is not in this table, and cannot be.** The only thing under
 `ultrix/2.3` is `BB-LV81A-BE_Ultrix-32_2.3_UWS_1.2_88` — an update kit

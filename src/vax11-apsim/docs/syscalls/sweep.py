@@ -21,12 +21,16 @@ DANGER = set("""rm rmdir mv cp dd ln mkdir chmod chown chgrp touch newfs mkfs fs
  talk mail binmail Mail msgs news vi ex ed sed awk csh sh ksh more less pg man
  nroff troff tbl eqn pic refer spell lookbib indxbib""".split())
 
+# Where the commands live.  The base releases keep them in four places; the
+# Unsupported tapes scatter them through usr/new, usr/games and friends, so the
+# list is overridable -- a binary the sweep never looks at is not evidence of
+# anything.
+DEFAULT_DIRS = ("bin", "usr/bin", "usr/ucb", "etc")
+
 cmds, unreadable = [], []
-for d in ("bin", "usr/bin", "usr/ucb", "etc"):
+for d in (sorted(DIRS) if DIRS else DEFAULT_DIRS):
     p = os.path.join(TREE, d)
     if not os.path.isdir(p):
-        continue
-    if DIRS and d not in DIRS:
         continue
     for f in sorted(os.listdir(p)):
         fp = os.path.join(p, f)

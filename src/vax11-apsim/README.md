@@ -70,6 +70,14 @@ reading any row in this table as a measure of what works.
 caller is `mountd`, which checks for root, finds it is not, and exits after
 three syscalls. A clean sweep means nothing called it, not that it works.
 
+Ultrix **4.2** is absent from that table on purpose: bitsavers has only its
+Unsupported tape, which is optional software — APL, Franz LISP, Icon, INGRES,
+RCS, the games, the X11 clients — with no root filesystem and no `syscall.h`,
+so it cannot date a single number. It makes a good corpus regardless, and an
+unusual one: **253 of 253** of its command binaries run, including `units`,
+which converts furlongs/fortnight to miles/hour as `3.720238e-04` — real
+softfloat arithmetic, and exactly 0.125/336.
+
 † 1.2's media are 38 RX50 floppies holding subset kits, not a root filesystem:
 `/bin/sh`, `echo`, `date` and `pwd` are on none of them, so its 114 is a smaller
 and less representative sample than the others. The images themselves are
