@@ -12,6 +12,21 @@ symbol arrives with undefined symbols of its own, possibly naming a member
 *earlier* in the same archive. A single pass links libraries that happen to be
 in dependency order and fails on the ones that are not.
 
+### Libraries and the ranlib index
+
+`-L dir` and `-l name` find `libname.a`, and if it carries a `__.SYMDEF` the
+linker **uses it** rather than reading every member's symbol table on every
+sweep. That is the whole reason [`vax11-ranlib`](../vax11-ranlib/) exists, and
+it makes the two tools an end-to-end pair rather than two that merely agree on
+a format.
+
+**A stale index is the hazard.** `__.SYMDEF` records *offsets*, so an archive
+edited after `ranlib` ran points at whatever now sits at them. Every offset is
+checked to land on a real member header before it is believed, and **one bad
+offset abandons the index entirely** — falling back to scanning, which is
+slower and always right. Trusting half a stale index would pull in arbitrary
+members, which links and then fails somewhere unrelated.
+
 **Lay out.** All text, then all data, then all bss. Each object's segments move
 by a different amount, and that amount is exactly what a non-external relocation
 adds.
@@ -38,16 +53,18 @@ where `_puts` was at `0x14`.
 
     make check
 
-Eight checks — and the decisive one is not that a file comes out with plausible
+Eleven checks — and the decisive one is not that a file comes out with plausible
 bytes. It is that **`vax11-apsim` runs the linked program** and it prints what
 the source says it should. A linker can get every symbol right and still emit an
 image that faults; nothing short of executing it will say so. Having the
 simulator in the same tree makes that a normal test rather than an ambition.
 
-Two more guard the failures that look like successes: an **undefined symbol
+Four more guard the failures that look like successes: an **undefined symbol
 stops the link** rather than resolving to zero (which would link, run, and die
-somewhere else entirely), and a library member that satisfies nothing **stays
-out**.
+somewhere else entirely); a library member that satisfies nothing **stays out**,
+whether selected by scanning or through the index; and a **deliberately
+corrupted `__.SYMDEF`** must be rejected with the link still succeeding by the
+scanning path.
 
 ## Not yet
 

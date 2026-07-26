@@ -193,6 +193,111 @@ load_object(const unsigned char *d, long n, const char *name)
 	scan_syms(o);
 }
 
+/* Is this member already in?  Members are named "archive(member)". */
+static int
+have_member(const char *full)
+{
+	int j;
+
+	for (j = 0; j < Nobj; j++)
+		if (!strcmp(Obj[j].name, full))
+			return 1;
+
+	return 0;
+}
+
+/* The ranlib index, if the archive has one.  __.SYMDEF is a longword count of
+ * BYTES of entries, then {string offset, member header offset} pairs, then a
+ * longword string size and the strings -- all in VAX order.  Using it is the
+ * whole reason ranlib exists: without it every member's symbol table has to be
+ * read on every sweep.
+ *
+ * A stale index is the hazard.  It records OFFSETS, so an archive edited after
+ * ranlib ran points at whatever now sits there.  Every offset is therefore
+ * checked to land on a real member header before it is believed, and the index
+ * is abandoned wholesale if one does not -- falling back to scanning, which is
+ * always correct if slower.  Trusting half a stale index would pull in
+ * arbitrary members. */
+static int
+symdef_sweep(const unsigned char *d, long n, const char *name, long symdef,
+	     long symsize)
+{
+	const unsigned char *b = d + symdef;
+	long tab, strsz, i;
+	int added = 0;
+
+	if (symsize < 8)
+		return -1;
+
+	tab = (long)vo_le32(b);
+
+	if (tab < 0 || tab % 8 || tab + 8 > symsize)
+		return -1;
+
+	strsz = (long)vo_le32(b + 4 + tab);
+
+	if (strsz < 0 || 4 + tab + 4 + strsz > symsize)
+		return -1;
+
+	for (i = 0; i < tab / 8; i++) {
+		uint32_t strx = vo_le32(b + 4 + i * 8);
+		long off = (long)vo_le32(b + 4 + i * 8 + 4);
+		char nm[256], full[4400], sz[11];
+		long k = 0, msize;
+		int g;
+
+		if ((long)strx >= strsz || off <= 0 || off + AR_HDRSZ > n)
+			return -1;
+
+		/* the offset must land on a header, or the index is stale */
+		if (memcmp(d + off + ARH_FMAG, AR_FMAG, 2))
+			return -1;
+
+		while (strx + k < (uint32_t)strsz
+		       && b[4 + tab + 4 + strx + k] && k < (long)sizeof nm - 1)
+			nm[k] = (char)b[4 + tab + 4 + strx + k], k++;
+
+		nm[k] = 0;
+		g = find_gsym(nm);
+
+		if (g < 0 || Gsym[g].defined)
+			continue;
+
+		{
+			char mem[64];
+			int c;
+
+			memcpy(mem, d + off + ARH_NAME, AR_NAMELEN);
+			mem[AR_NAMELEN] = 0;
+
+			for (c = AR_NAMELEN - 1; c >= 0 && mem[c] == ' '; c--)
+				mem[c] = 0;
+
+			c = (int)strlen(mem);
+
+			if (c > 1 && mem[c - 1] == '/')
+				mem[c - 1] = 0;
+
+			memcpy(sz, d + off + ARH_SIZE, 10);
+			sz[10] = 0;
+			msize = strtol(sz, NULL, 10);
+
+			if (msize < 0 || off + AR_HDRSZ + msize > n)
+				return -1;
+
+			snprintf(full, sizeof full, "%s(%s)", name, mem);
+
+			if (have_member(full))
+				continue;
+
+			load_object(d + off + AR_HDRSZ, msize, full);
+			added = 1;
+		}
+	}
+
+	return added;
+}
+
 /* An archive contributes only the members that are needed, and neediness
  * spreads: a member pulled in brings its own undefined symbols, which may name
  * a member earlier in the same archive.  So the archive is swept again until a
@@ -200,9 +305,56 @@ load_object(const unsigned char *d, long n, const char *name)
 static void
 load_archive(const unsigned char *d, long n, const char *name)
 {
-	int added = 1;
+	long symdef = 0, symsize = 0;
 
-	while (added) {
+	/* Find the index once, before any sweeping. */
+	if (!memcmp(d, AR_MAGIC, AR_SMAGIC) && AR_SMAGIC + AR_HDRSZ <= n
+	    && !memcmp(d + AR_SMAGIC + ARH_FMAG, AR_FMAG, 2)) {
+		char nm[32], sz[11];
+		int k;
+
+		memcpy(nm, d + AR_SMAGIC + ARH_NAME, AR_NAMELEN);
+		nm[AR_NAMELEN] = 0;
+
+		for (k = AR_NAMELEN - 1; k >= 0 && nm[k] == ' '; k--)
+			nm[k] = 0;
+
+		if (!strcmp(nm, AR_BSD_SYM)) {
+			memcpy(sz, d + AR_SMAGIC + ARH_SIZE, 10);
+			sz[10] = 0;
+			symsize = strtol(sz, NULL, 10);
+			symdef = AR_SMAGIC + AR_HDRSZ;
+
+			if (symsize < 0 || symdef + symsize > n)
+				symdef = 0;
+		}
+	}
+
+	if (symdef) {
+		int r, any = 1;
+
+		while (any) {
+			r = symdef_sweep(d, n, name, symdef, symsize);
+
+			if (r < 0) {
+				fprintf(stderr, "%s: %s: symbol index is stale "
+					"or malformed; scanning members\n",
+					Prog, name);
+				symdef = 0;
+				break;
+			}
+
+			any = r;
+		}
+
+		if (symdef)
+			return;
+	}
+
+	{
+		int added = 1;
+
+		while (added) {
 		long p = AR_SMAGIC;
 
 		added = 0;
@@ -282,6 +434,7 @@ load_archive(const unsigned char *d, long n, const char *name)
 
 			p += AR_HDRSZ + AR_PAD(size);
 		}
+	}
 	}
 }
 

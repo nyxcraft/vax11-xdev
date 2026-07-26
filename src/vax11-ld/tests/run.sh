@@ -96,4 +96,42 @@ printf '\t.globl\t_unwanted\n\t.text\n_unwanted:\t.word\t0\n\tret\n' > "$tmp/x.s
 	&& bad unused "an unneeded member was linked in" \
 	|| ok unused "the unneeded member stayed out"
 
+# ---- 9: the ranlib index is USED, not ignored ---------------------------
+# ranlib exists so the linker need not read every member's symbol table on
+# every sweep.  Same archive, indexed: the link must still work, and the
+# member must still be pulled in.
+(cd "$tmp" && "$AR" r libi.a h.o x.o && "$RL" libi.a)
+"$LD" -o "$tmp/p4" -e _start "$tmp/m.o" -L "$tmp" -li 2>"$tmp/e4"
+out=$(cd "$tmp" && "$SIM" p4 2>&1)
+{ [ "$out" = "linked and running" ] && ! grep -q stale "$tmp/e4"; } \
+	&& ok symdef "linked through __.SYMDEF, no fallback needed" \
+	|| bad symdef "[$out] $(cat "$tmp/e4")"
+
+# ---- 10: and it still leaves the unneeded member out --------------------
+"$NM" "$tmp/p4" | grep -q _unwanted \
+	&& bad symdef-sel "the index pulled in a member nothing wanted" \
+	|| ok symdef-sel "the index selected only what was needed"
+
+# ---- 11: a STALE index is detected, not believed ------------------------
+# The index records OFFSETS, so an archive edited after ranlib ran points at
+# whatever now sits there.  Believing half of one would pull in arbitrary
+# members, so a single offset that does not land on a member header abandons
+# the index entirely and falls back to scanning -- slower and always right.
+cp "$tmp/libi.a" "$tmp/libs.a"
+python3 - "$tmp/libs.a" <<'PY2'
+import sys
+# corrupt one recorded member offset, leaving the index otherwise intact
+d = bytearray(open(sys.argv[1], 'rb').read())
+base = 8 + 60                      # first member's data: __.SYMDEF
+tab = int.from_bytes(d[base:base+4], 'little')
+if tab >= 8:
+    d[base+4+4 : base+4+8] = (len(d) - 3).to_bytes(4, 'little')
+open(sys.argv[1], 'wb').write(bytes(d))
+PY2
+"$LD" -o "$tmp/p5" -e _start "$tmp/m.o" -L "$tmp" -ls 2>"$tmp/e5"
+out=$(cd "$tmp" && "$SIM" p5 2>&1)
+{ grep -q stale "$tmp/e5" && [ "$out" = "linked and running" ]; } \
+	&& ok stale "a corrupt index is rejected and scanning still links it" \
+	|| bad stale "err=[$(cat "$tmp/e5")] out=[$out]"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail
