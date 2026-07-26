@@ -32,7 +32,7 @@ SOURCES = [
     ("ultrix-1.1", "Ultrix-32 1.1",     CACHE + "/r11/usr/include/syscall.h",                   "define"),
     ("ultrix-1.2", "Ultrix-32M 1.2",    CACHE + "/r12/usr/include/syscall.h",                   "define"),
     ("4.3bsd",     "4.3BSD",            HOME + "/bsd/4.3/usr/include/syscall.h",                "define"),
-    ("ultrix-2.0", "Ultrix-32 2.0",     CACHE + "/root/usr/include/syscall.h",                  "define"),
+    ("ultrix-2.0", "Ultrix-32 2.0",     CACHE + "/r20/usr/include/syscall.h",                   "define"),
     ("ultrix-3.0", "Ultrix-32 3.0",     CACHE + "/r30/usr/include/syscall.h",                   "define"),
     ("ultrix-4.5", "Ultrix-32 4.5",     CACHE + "/r45/usr/sys/h/syscall.h",                     "define"),
     ("netbsd-10",  "NetBSD 10/vax",     REPO + "/src/vax11-apsim/tests/netbsd/nbsets/root/usr/include/sys/syscall.h", "define"),

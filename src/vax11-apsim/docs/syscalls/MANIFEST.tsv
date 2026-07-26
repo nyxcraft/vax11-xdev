@@ -7,7 +7,7 @@ ultrix-1.0	Ultrix-32 1.0	define	113	59a4965fc82fba9d	~/.cache/claude-vax11-apsim
 ultrix-1.1	Ultrix-32 1.1	define	113	59a4965fc82fba9d	~/.cache/claude-vax11-apsim/ultrix/r11/usr/include/syscall.h
 ultrix-1.2	Ultrix-32M 1.2	define	125	aeb204be70204124	~/.cache/claude-vax11-apsim/ultrix/r12/usr/include/syscall.h
 4.3bsd	4.3BSD	define	114	ebfe9fc5caa14657	~/bsd/4.3/usr/include/syscall.h
-ultrix-2.0	Ultrix-32 2.0	define	132	bcb324037b2e3ca9	~/.cache/claude-vax11-apsim/ultrix/root/usr/include/syscall.h
+ultrix-2.0	Ultrix-32 2.0	define	132	bcb324037b2e3ca9	~/.cache/claude-vax11-apsim/ultrix/r20/usr/include/syscall.h
 ultrix-3.0	Ultrix-32 3.0	define	138	c4b668510e470875	~/.cache/claude-vax11-apsim/ultrix/r30/usr/include/syscall.h
 ultrix-4.5	Ultrix-32 4.5	define	144	972774108e815191	~/.cache/claude-vax11-apsim/ultrix/r45/usr/sys/h/syscall.h
 netbsd-10	NetBSD 10/vax	define	454	88d93436e6a9fb20	~/vax11-unix-xdev/src/vax11-apsim/tests/netbsd/nbsets/root/usr/include/sys/syscall.h
