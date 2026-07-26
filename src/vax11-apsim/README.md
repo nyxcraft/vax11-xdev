@@ -18,11 +18,18 @@ each distribution's own `syscall.h`, not inferred:
 
 | | | |
 |---|---|---|
+| System V IPC | 151–157, 159 | `msgctl`/`msgget`/`msgrcv`/`msgsnd`/`semctl`/`semget`/`semop` — DEC gives each its own number where System V R2 multiplexes them through `msgsys`/`semsys` at 49/53. Both doors reach the same host System V IPC. `shmsys` is the exception DEC left multiplexed, moved to 159 |
 | `uname` | 158 | the `utsname` struct, which Ultrix gives its own number instead of routing through System III's `utssys`. Its five fields are `SYS_NMLN` = **32** bytes each, not the 9 of early System V |
+| `plock` | 160 | `EPERM`, as at System V's 45 — an unprivileged guest cannot lock itself in memory |
+| `lockf` | 161 | System V record locking, onto host `fcntl` — note `l_whence` is `SEEK_CUR`, so the region starts at the *current* offset |
+| `ustat` | 162 | free blocks and inodes. Ultrix's `struct ustat` is 526 bytes, not the classic System V shape: `f_fname` is 512 wide here, not 6 |
 | `getmnt` | 163 | what `df` uses — 4.2BSD had no `statfs`, so DEC added this instead. Answers from the host `statvfs`, as one filesystem. 3.0 added a *mode* argument; mode 0 is the older call, which 2.0's `df` passes |
 | `getdirentries` | 164 | 4.2 read directories with `read()`; Ultrix added this call, and its `getwd()` uses it — which is why `pwd` was the first thing to fail |
 | `exportfs` | 168 | new in 2.2. **Refused with `EPERM`** — apsim has no NFS server for a client to reach, and unlike the domain name there is no read-back that would make a discarded call self-consistent, so success would be a claim rather than a simplification |
 | `getdomainname` | 169 | answers from `APSIM_DOMAIN`; `setdomainname` (170) is accepted and discarded |
+| `sigpending` | 171 | the signals that are blocked *and* pending, from apsim's own `Pending[]` and per-LWP mask |
+| `setsid` | 172 | the same call NetBSD reaches at 147 |
+| `setsysinfo` | 257 | accepted and discarded — unlike `exportfs`, everything it sets is read back through `getsysinfo`, which answers from apsim's fixed view, so nothing a guest sets comes back changed |
 | `getsysinfo` | 256 | new in 3.0. By 4.x the startup code asks for `GSI_PROG_ENV` before `main()`, so without it *every* 4.5 binary stops before doing anything |
 
 Measured by running every command binary in `/bin`, `/usr/bin`, `/usr/ucb` and
@@ -47,7 +54,16 @@ The counts are a floor, not a guarantee.
 | Ultrix-32 2.0 | + `getdirentries`, `getmnt` | **271 of 271** |
 | Ultrix-32 2.2 (1987) | + `exportfs` | **306 of 306** ‡ |
 | Ultrix-32 3.0 | + 4.3BSD features, POSIX | **336 of 336** |
-| Ultrix-32 4.5 | 4.3BSD | **205 of 209** |
+| Ultrix-32 4.5 | 4.3BSD | **209 of 209** § |
+
+§ 4.5 reads 209 of 209 only because the four calls it used to miss are now
+*answered* — with `EPERM`. `chfn`, `chsh`, `startcpu` and `stopcpu` still do
+not do their jobs; `chfn` now prints `audcntl: Not owner` and gives up, which
+is what it would do on real hardware for a non-root user, rather than dying on
+an unimplemented syscall. Fidelity improved, capability did not. The metric
+counts calls that fall through to the dispatcher's default, so answering "no"
+moves the number exactly as much as answering "yes" — worth knowing before
+reading any row in this table as a measure of what works.
 
 ‡ 2.2's one new call, `exportfs`, is *not* exercised by that 306: its only
 caller is `mountd`, which checks for root, finds it is not, and exits after
@@ -78,12 +94,16 @@ See [`docs/syscalls/`](docs/syscalls/) for the numbers themselves, per
 personality, with provenance — and for the tools that get the distributions
 back out of a tape or disk image.
 
-The four remaining on 4.5 are where a user-mode simulator genuinely runs out of
-things to stand in for, not a to-do list. `startcpu` and `stopcpu` are the
-commands whose entire job is the privileged call of the same name (254/255) on a
-multiprocessor — apsim has no CPUs to start or stop, and pretending otherwise
-would be worse than the error. `chfn` and `chsh` want the security auditing
-subsystem (`audcntl` 252, `audgen` 253) before they will edit a password file.
+**All 31 of DEC's additions are now answered** — `docs/syscalls/gaps.py` checks
+that and reports anything that would fall through to a silent `ENOSYS`. Ten of
+the 31 are answered by *refusing*, on purpose, and that is not the same as
+implementing them: the NFS server group (165–168), the audit subsystem
+(252/253), the multiprocessor pair (254/255), and the two undocumented UTC
+calls (233/234). `startcpu` and `stopcpu` are the commands whose entire job is
+the privileged call of the same name; apsim has no CPUs to start or stop, and
+pretending otherwise would be worse than the error. That is why `chfn`, `chsh`,
+`startcpu` and `stopcpu` still do not work on 4.5 — the calls are answered now,
+but answered "no".
 
 The set is gated on the personality, because the range is **not** free
 elsewhere: NetBSD numbers 151–170 for its own calls, and Ultrix carries the

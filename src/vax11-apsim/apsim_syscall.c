@@ -1428,6 +1428,13 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			break;
 
+		case 172: /* setsid(void) [Ultrix 3.0+] -- same call at DEC's number */
+			if (!Kultrix) {
+				e = ENOSYS;
+				break;
+			}
+
+			/* FALLTHROUGH */
 		case 147: /* setsid(void) [NetBSD] -- new session/pgrp */
 			rv = setsid();
 
@@ -1840,20 +1847,29 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		/* ---- System V IPC (APSIM_KERNEL=svr2): all reserved/nosys in BSD ---- */
 
-		case 45: /* lock/plock(flag) -- lock process in memory (needs privilege) */
-			if (!Ksvr2) {
-				e = EINVAL;
+		case 160: /* Ultrix plock(op) -- same call, its own number */
+		case 45:  /* lock/plock(flag) -- lock process in memory (needs privilege) */
+			if (code == 45 ? !Ksvr2 : !Kultrix) {
+				e = code == 45 ? EINVAL : ENOSYS;
 				break;
 			}
 
 			e = EPERM;
 			break; /* faithful: unprivileged guest can't lock */
 
-		case 52: {     /* shmsys(id, ...) : calls[] = {shmat, shmctl, shmdt, shmget} */
+		case 159:      /* Ultrix shmsys(which, ...) -- same shape, own number */
+		case 52: {     /* shmsys(id, ...) : calls[] = {shmat, shmctl, shmdt, shmget}
+				*
+				* The one DEC did NOT break out: Ultrix keeps the shared
+				* memory calls multiplexed exactly as System V R2 does and
+				* merely moves the entry point to 159, so unlike msgsys
+				* and semsys above there is no argument shift -- only a
+				* second number reaching the same body.
+				*/
 			int id;
 
-			if (!Ksvr2) {
-				e = EINVAL;
+			if (code == 52 ? !Ksvr2 : !Kultrix) {
+				e = code == 52 ? EINVAL : ENOSYS;
 				break;
 			}
 
@@ -2021,18 +2037,41 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
-		case 49: { /* msgsys(id, ...) : calls[] = {msgget, msgctl, msgrcv, msgsnd} */
-			int id;
+		case 151:      /* Ultrix msgctl(msqid, cmd, buf)                  */
+		case 152:      /* Ultrix msgget(key, msgflg)                      */
+		case 153:      /* Ultrix msgrcv(msqid, msgp, msgsz, msgtyp, flag) */
+		case 154:      /* Ultrix msgsnd(msqid, msgp, msgsz, msgflg)       */
+		case 49: {     /* msgsys(id, ...) : calls[] = {msgget, msgctl, msgrcv, msgsnd}
+				*
+				* Two doors into one room.  System V R2 multiplexes the
+				* message calls through msgsys with a leading selector;
+				* Ultrix, from 1.2 on, gives each its own number and no
+				* selector.  Same arguments otherwise, one slot earlier,
+				* so `as' shifts them and the selector is supplied here
+				* rather than read from the frame.
+				*/
+			int id, as = 0;
 
-			if (!Ksvr2) {
-				e = EINVAL;
-				break;
+			if (code == 49) {
+				if (!Ksvr2) {
+					e = EINVAL;
+					break;
+				}
+
+				id = (int)sysarg(argbase, 0);
+			}
+			else {
+				if (!Kultrix) {
+					e = ENOSYS;
+					break;
+				}
+
+				id = code == 152 ? 0 : code == 151 ? 1 : code == 153 ? 2 : 3;
+				as = -1;
 			}
 
-			id = (int)sysarg(argbase, 0);
-
 			if (id == 0) { /* msgget(key, msgflg) */
-				rv = msgget((key_t)sysarg(argbase, 1), (int)sysarg(argbase, 2));
+				rv = msgget((key_t)sysarg(argbase, as + 1), (int)sysarg(argbase, as + 2));
 
 				if (rv < 0)
 					e = errno;
@@ -2041,10 +2080,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			if (id == 3) { /* msgsnd(msqid, msgp, msgsz, msgflg) */
-				int qid = (int)sysarg(argbase, 1);
-				uint32_t mp = sysarg(argbase, 2);
-				long sz = (int32_t)sysarg(argbase, 3);
-				int fl = (int)sysarg(argbase, 4);
+				int qid = (int)sysarg(argbase, as + 1);
+				uint32_t mp = sysarg(argbase, as + 2);
+				long sz = (int32_t)sysarg(argbase, as + 3);
+				int fl = (int)sysarg(argbase, as + 4);
 				char *hb;
 
 				if (sz < 0) {
@@ -2077,10 +2116,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			if (id == 2) { /* msgrcv(msqid, msgp, msgsz, msgtyp, msgflg) */
-				int qid = (int)sysarg(argbase, 1);
-				uint32_t mp = sysarg(argbase, 2);
-				long sz = (int32_t)sysarg(argbase, 3), typ = (int32_t)sysarg(argbase, 4);
-				int fl = (int)sysarg(argbase, 5);
+				int qid = (int)sysarg(argbase, as + 1);
+				uint32_t mp = sysarg(argbase, as + 2);
+				long sz = (int32_t)sysarg(argbase, as + 3), typ = (int32_t)sysarg(argbase, as + 4);
+				int fl = (int)sysarg(argbase, as + 5);
 				char *hb;
 				long n;
 
@@ -2120,8 +2159,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			if (id == 1) { /* msgctl(msqid, cmd, buf) */
-				int qid = (int)sysarg(argbase, 1), cmd = (int)sysarg(argbase, 2);
-				uint32_t bp = sysarg(argbase, 3);
+				int qid = (int)sysarg(argbase, as + 1), cmd = (int)sysarg(argbase, as + 2);
+				uint32_t bp = sysarg(argbase, as + 3);
 				struct msqid_ds m;
 
 				if (cmd == 2) { /* IPC_STAT */
@@ -2172,18 +2211,36 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
-		case 53: { /* semsys(id, ...) : calls[] = {semctl, semget, semop} */
-			int id;
+		case 155:      /* Ultrix semctl(semid, semnum, cmd, arg) */
+		case 156:      /* Ultrix semget(key, nsems, semflg)      */
+		case 157:      /* Ultrix semop(semid, sops, nsops)       */
+		case 53: {     /* semsys(id, ...) : calls[] = {semctl, semget, semop}
+				* Multiplexed for SVR2, one number each for Ultrix -- see
+				* the msgsys case above for what `as' is doing.
+				*/
+			int id, as = 0;
 
-			if (!Ksvr2) {
-				e = EINVAL;
-				break;
+			if (code == 53) {
+				if (!Ksvr2) {
+					e = EINVAL;
+					break;
+				}
+
+				id = (int)sysarg(argbase, 0);
+			}
+			else {
+				if (!Kultrix) {
+					e = ENOSYS;
+					break;
+				}
+
+				id = code == 155 ? 0 : code == 156 ? 1 : 2;
+				as = -1;
 			}
 
-			id = (int)sysarg(argbase, 0);
 
 			if (id == 1) { /* semget(key, nsems, semflg) */
-				rv = semget((key_t)sysarg(argbase, 1), (int)sysarg(argbase, 2), (int)sysarg(argbase, 3));
+				rv = semget((key_t)sysarg(argbase, as + 1), (int)sysarg(argbase, as + 2), (int)sysarg(argbase, as + 3));
 
 				if (rv < 0)
 					e = errno;
@@ -2192,10 +2249,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			if (id == 2) { /* semop(semid, sops, nsops) */
-				int sid = (int)sysarg(argbase, 1);
-				uint32_t sp = sysarg(argbase, 2);
+				int sid = (int)sysarg(argbase, as + 1);
+				uint32_t sp = sysarg(argbase, as + 2);
 
-				unsigned n = sysarg(argbase, 3), i;
+				unsigned n = sysarg(argbase, as + 3), i;
 				struct sembuf *hb;
 
 				if (n == 0) {
@@ -2228,9 +2285,9 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			if (id == 0) { /* semctl(semid, semnum, cmd, arg) */
-				int sid = (int)sysarg(argbase, 1), num = (int)sysarg(argbase, 2);
-				int cmd = (int)sysarg(argbase, 3);
-				uint32_t arg = sysarg(argbase, 4);
+				int sid = (int)sysarg(argbase, as + 1), num = (int)sysarg(argbase, as + 2);
+				int cmd = (int)sysarg(argbase, as + 3);
+				uint32_t arg = sysarg(argbase, as + 4);
 				int hc = semcmd_g2h(cmd);
 				union semun_h su;
 				struct semid_ds sd;
@@ -4989,6 +5046,225 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = n;
 			break;
 		}
+
+		case 161: { /* lockf(fd, function, size) [Ultrix 1.2+]
+				*
+				* System V record locking, on the segment starting at the
+				* CURRENT file offset -- not at 0, which is the mistake
+				* this comment exists to prevent: l_whence is SEEK_CUR.
+				* size 0 means "to the end of the file", which fcntl
+				* spells l_len = 0 too, so it passes straight through.
+				*/
+			int fd = (int)sysarg(argbase, 0), fn = (int)sysarg(argbase, 1);
+			int32_t sz = (int32_t)sysarg(argbase, 2);
+			struct flock fl;
+			int cmd, r;
+
+			if (!Kultrix) {
+				e = ENOSYS;
+				break;
+			}
+
+			memset(&fl, 0, sizeof fl);
+			fl.l_whence = SEEK_CUR;
+			fl.l_start = 0;
+			fl.l_len = sz;
+
+			switch (fn) {
+			case 0:	 /* F_ULOCK */
+				fl.l_type = F_UNLCK;
+				cmd = F_SETLK;
+				break;
+
+			case 1:	 /* F_LOCK -- blocks until it can take the lock */
+				fl.l_type = F_WRLCK;
+				cmd = F_SETLKW;
+				break;
+
+			case 2:	 /* F_TLOCK -- take it or fail */
+				fl.l_type = F_WRLCK;
+				cmd = F_SETLK;
+				break;
+
+			case 3:	 /* F_TEST -- is anyone else holding it? */
+				fl.l_type = F_WRLCK;
+				cmd = F_GETLK;
+				break;
+
+			default:
+				e = EINVAL;
+				goto lockf_done;
+			}
+
+			if (cmd == F_SETLKW) {
+				gil_block_enter(); /* waits on another process's lock */
+				r = fcntl(fd, cmd, &fl);
+				gil_block_leave();
+			}
+			else
+				r = fcntl(fd, cmd, &fl);
+
+			if (r < 0) {
+				e = errno;
+				break;
+			}
+
+			if (fn == 3) { /* F_TEST reports through the struct, not the rv */
+				if (fl.l_type != F_UNLCK) {
+					e = EACCES;
+					break;
+				}
+			}
+
+			rv = 0;
+lockf_done:
+			break;
+		}
+
+		case 162: { /* ustat(dev, buf) [Ultrix 1.2+] -- free space by device
+				*
+				* Ultrix's struct ustat is NOT the classic System V one:
+				* f_fname is 512 bytes here, not 6, so the struct is 526
+				* and f_fpack sits at 520.  Taken from the distribution's
+				* own <sys/ustat.h> rather than from what the name implies.
+				*
+				* dev is ignored for the same reason getmnt reports one
+				* filesystem: apsim presents a single namespace, so there
+				* is only one answer to give.  f_fname and f_fpack are the
+				* superblock's own labels, which apsim has none of, and
+				* are left NUL rather than filled with something invented.
+				*/
+			uint32_t bp = sysarg(argbase, 1);
+			struct statvfs sv;
+			char u[526];
+
+			if (!Kultrix) {
+				e = ENOSYS;
+				break;
+			}
+
+			if (statvfs(Root ? Root : "/", &sv)) {
+				e = errno;
+				break;
+			}
+
+			memset(u, 0, sizeof u);
+			guest_write(bp, u, sizeof u); /* NUL the whole 526 bytes first */
+			w32(bp + 0, (uint32_t)sv.f_bfree); /* f_tfree, in fs blocks */
+			w32(bp + 4, (uint32_t)sv.f_ffree); /* f_tinode */
+			rv = 0;
+			break;
+		}
+
+		case 171: { /* sigpending(set) [Ultrix 3.0+]
+				*
+				* "the set of signals that are blocked from delivery and
+				* pending", per the distribution's own sigpending(2).  Both
+				* halves matter: apsim tracks arrivals in Pending[] and the
+				* per-LWP block mask in Gsigmask, and reporting the first
+				* without the second would name signals that are on their
+				* way in rather than held back.
+				*
+				* sigset_t is `int' on Ultrix -- a 32-bit mask, bit (sig-1),
+				* the same shape sigblock(109) already uses.
+				*/
+			uint32_t sp = sysarg(argbase, 0);
+			uint32_t m = 0;
+			int i;
+
+			if (!Kultrix) {
+				e = ENOSYS;
+				break;
+			}
+
+			for (i = 1; i < 32; i++)
+				if (Pending[i])
+					m |= 1u << (i - 1);
+
+			w32(sp, m & Gsigmask);
+			rv = 0;
+			break;
+		}
+
+		case 165: /* nfs_biod()  [Ultrix 2.0+] */
+		case 166: /* nfs_getfh(fd, fhp) */
+		case 167: /* nfs_svc(sock) -- become an NFS server thread */
+			/* The NFS server group, refused for the reason exportfs below
+			 * is: apsim is one process serving one guest, with nothing for
+			 * a remote client to reach.  nfs_svc in particular never
+			 * returns on a real system -- it becomes a kernel server
+			 * thread -- so answering it would hang the guest in a loop
+			 * waiting for requests that cannot arrive.
+			 */
+			if (!Kultrix) {
+				e = ENOSYS;
+				break;
+			}
+
+			e = EPERM;
+			break;
+
+		case 233: /* utc_gettime(tsp, tvp) [Ultrix 4.5, "same as OSF/1"] */
+		case 234: /* utc_adjtime(...) */
+			/* Left unimplemented deliberately rather than by omission.
+			 * These arrived with 4.5 and the distribution documents them
+			 * nowhere: no man page, no header beyond the syscall.h line
+			 * naming them.  Guessing an argument layout for a call that
+			 * hands back a timestamp is how a guest ends up with a
+			 * plausible wrong clock, which is worse than no clock -- and
+			 * nothing in the 4.5 corpus asks for either.
+			 */
+			e = ENOSYS;
+			break;
+
+		case 252: /* audcntl(cmd, ...) [Ultrix 4.5] */
+		case 253: /* audgen(event, tokenp, argp) */
+			/* The security auditing subsystem, which chfn and chsh want
+			 * before they will edit a password file.  apsim keeps no audit
+			 * trail, and a guest told its audit record was written when
+			 * none was is worse off than one told auditing is unavailable.
+			 */
+			if (!Kultrix) {
+				e = ENOSYS;
+				break;
+			}
+
+			e = EPERM;
+			break;
+
+		case 254: /* startcpu(cpu) [Ultrix 4.5] */
+		case 255: /* stopcpu(cpu) */
+			/* Multiprocessor control.  apsim has no CPUs to start or stop
+			 * -- the guest's LWPs are host threads -- so this is refused
+			 * rather than faked.  The only callers are the commands of the
+			 * same name, whose entire job is this call.
+			 */
+			if (!Kultrix) {
+				e = ENOSYS;
+				break;
+			}
+
+			e = EPERM;
+			break;
+
+		case 257: /* setsysinfo(op, buffer, nbytes, arg, flag) [Ultrix 3.0+]
+			   *
+			   * The counterpart to getsysinfo(256).  Accepted and
+			   * discarded, which is the right shape here where it was the
+			   * wrong one for exportfs: everything it sets is read back
+			   * through getsysinfo, and getsysinfo answers from apsim's
+			   * own fixed view rather than from stored state, so a guest
+			   * never sees a value it set come back changed.  What it
+			   * would set -- machine-check handling, UAC fixup policy --
+			   * has no meaning without an MMU or a real CPU underneath.
+			   */
+			if (!Kultrix) {
+				e = ENOSYS;
+				break;
+			}
+
+			rv = 0;
+			break;
 
 		case 168: /* exportfs(name, rootuid, exflags) [Ultrix 2.2 and later]
 			   *

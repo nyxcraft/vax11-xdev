@@ -58,6 +58,24 @@
  *      no NFS server for a client to reach, and unlike setdomainname there is
  *      no read-back that would make a discarded call self-consistent, so
  *      reporting success would be a claim rather than a simplification
+ *  16  a message goes in through msgsnd(154) and comes back out through
+ *      msgrcv(153) -- DEC's individual numbers reaching the same host System V
+ *      IPC that SVR2's multiplexed msgsys(49) uses
+ *  17  the same for semaphores: SETVAL through semctl(155), read back with
+ *      GETVAL, which is 5 on Ultrix and not the 11 a System V habit suggests
+ *  18  shared memory is the one DEC did NOT break out -- 159 stays multiplexed
+ *      exactly as 52 is, so this checks the second door rather than a new shape
+ *  19  sigpending(171) reports a signal that is blocked AND raised
+ *  20  ustat(162) reports free space, into the 526-byte struct Ultrix uses
+ *      (f_fname is 512 bytes here, not the classic 6); setsysinfo(257) accepts
+ *  21  the deliberate refusals -- nfs_svc, audgen, startcpu -- answer EPERM,
+ *      not ENOSYS: the calls exist on Ultrix, apsim declines to provide them
+ *  22  lockf(161) takes and releases a region, and rejects a function that is
+ *      not one of its four
+ *
+ * IPC_PRIVATE=0 IPC_CREAT=01000 IPC_RMID=0 SETVAL=8 GETVAL=5; shmsys sub-calls
+ * are {shmat 0, shmctl 1, shmdt 2, shmget 3}.  SIGUSR1=30.  sigblock=109
+ * kill=37 getpid=20 creat=8 close=6 unlink=10.
  *
  * 4.2 struct direct: d_ino(4) d_reclen(2) d_namlen(2) d_name[].
  * ENOTDIR 20, EINVAL 22.  4.2 numbering: exit=1 write=4 open=5 close=6 creat=8
@@ -401,6 +419,233 @@ _main:
 					 * exists on Ultrix, it is not permitted */
 	jneq	fail
 
+	movab	al,ap			/* the checks below use the static arg list, not
+					 * the pushed frames the ones above leave */
+
+	/* --- 16: a message goes in through 154 and comes out through 153 --- */
+	movl	$16,r11
+	movl	$2,al			/* msgget(IPC_PRIVATE, IPC_CREAT|0600) */
+	movl	$0,al+4
+	movl	$0x380,al+8
+	chmk	$152
+	jcs	fail
+	movl	r0,qid
+
+	movl	$0x41424344,mbuf+4	/* mtype=1, then "DCBA" */
+	movl	$1,mbuf
+	movl	$4,al			/* msgsnd(qid, &mbuf, 4, 0) */
+	movl	qid,al+4
+	movab	mbuf,al+8
+	movl	$4,al+12
+	movl	$0,al+16
+	chmk	$154
+	jcs	fail
+
+	clrl	rbuf+4
+	movl	$5,al			/* msgrcv(qid, &rbuf, 4, 0, 0) */
+	movl	qid,al+4
+	movab	rbuf,al+8
+	movl	$4,al+12
+	movl	$0,al+16
+	movl	$0,al+20
+	chmk	$153
+	jcs	fail
+	cmpl	r0,$4			/* four bytes back */
+	jneq	fail
+	cmpl	rbuf+4,$0x41424344	/* and the same four bytes */
+	jneq	fail
+
+	movl	$3,al			/* msgctl(qid, IPC_RMID, 0) */
+	movl	qid,al+4
+	movl	$0,al+8
+	movl	$0,al+12
+	chmk	$151
+	jcs	fail
+
+	/* --- 17: semaphores, set a value and read it back --- */
+	movl	$17,r11
+	movl	$3,al			/* semget(IPC_PRIVATE, 1, IPC_CREAT|0600) */
+	movl	$0,al+4
+	movl	$1,al+8
+	movl	$0x380,al+12
+	chmk	$156
+	jcs	fail
+	movl	r0,sid
+
+	movl	$4,al			/* semctl(sid, 0, SETVAL=8, 7) */
+	movl	sid,al+4
+	movl	$0,al+8
+	movl	$8,al+12
+	movl	$7,al+16
+	chmk	$155
+	jcs	fail
+
+	movl	$4,al			/* semctl(sid, 0, GETVAL=5, 0) */
+	movl	sid,al+4
+	movl	$0,al+8
+	movl	$5,al+12
+	movl	$0,al+16
+	chmk	$155
+	jcs	fail
+	cmpl	r0,$7			/* the value we set */
+	jneq	fail
+
+	movl	$4,al			/* semctl(sid, 0, IPC_RMID, 0) */
+	movl	sid,al+4
+	movl	$0,al+8
+	movl	$0,al+12
+	movl	$0,al+16
+	chmk	$155
+	jcs	fail
+
+	/* --- 18: shared memory, still multiplexed, at 159 not 52 --- */
+	movl	$18,r11
+	movl	$4,al			/* shmsys(3=shmget, IPC_PRIVATE, 1024, CREAT|0600) */
+	movl	$3,al+4
+	movl	$0,al+8
+	movl	$1024,al+12
+	movl	$0x380,al+16
+	chmk	$159
+	jcs	fail
+	movl	r0,shid
+
+	movl	$4,al			/* shmsys(0=shmat, shid, 0, 0) */
+	movl	$0,al+4
+	movl	shid,al+8
+	movl	$0,al+12
+	movl	$0,al+16
+	chmk	$159
+	jcs	fail
+	movl	r0,r6			/* attach address */
+	movl	$0x5a5a1234,(r6)	/* write through the mapping */
+	cmpl	(r6),$0x5a5a1234
+	jneq	fail
+
+	movl	$2,al			/* shmsys(2=shmdt, addr) */
+	movl	$2,al+4
+	movl	r6,al+8
+	chmk	$159
+	jcs	fail
+
+	movl	$4,al			/* shmsys(1=shmctl, shid, IPC_RMID, 0) */
+	movl	$1,al+4
+	movl	shid,al+8
+	movl	$0,al+12
+	movl	$0,al+16
+	chmk	$159
+	jcs	fail
+
+	/* --- 19: sigpending reports a blocked, raised signal --- */
+	movl	$19,r11
+	movl	$1,al			/* sigblock(1 << (30-1)) -- SIGUSR1 */
+	movl	$0x20000000,al+4
+	chmk	$109
+	jcs	fail
+
+	movl	$1,al			/* getpid() */
+	chmk	$20
+	movl	r0,r7
+
+	movl	$2,al			/* kill(self, SIGUSR1) */
+	movl	r7,al+4
+	movl	$30,al+8
+	chmk	$37
+	jcs	fail
+
+	movl	$1,al			/* sigpending(&sset) */
+	movab	sset,al+4
+	chmk	$171
+	jcs	fail
+	bitl	$0x20000000,sset	/* SIGUSR1 must be in it */
+	jeql	fail
+
+	/* --- 20: ustat reports free space; setsysinfo is accepted --- */
+	movl	$20,r11
+	movl	$2,al			/* ustat(0, &usb) */
+	movl	$0,al+4
+	movab	usb,al+8
+	chmk	$162
+	jcs	fail
+	tstl	usb			/* f_tfree non-zero */
+	jeql	fail
+
+	movl	$5,al			/* setsysinfo(1,0,0,0,0) */
+	movl	$1,al+4
+	movl	$0,al+8
+	movl	$0,al+12
+	movl	$0,al+16
+	movl	$0,al+20
+	chmk	$257
+	jcs	fail
+
+	/* --- 21: the deliberate refusals answer EPERM, not ENOSYS --- */
+	movl	$21,r11
+	movl	$1,al			/* nfs_svc(0) */
+	movl	$0,al+4
+	chmk	$167
+	jcc	fail
+	cmpl	r0,$1
+	jneq	fail
+	movl	$1,al			/* audgen */
+	movl	$0,al+4
+	chmk	$253
+	jcc	fail
+	cmpl	r0,$1
+	jneq	fail
+	movl	$1,al			/* startcpu */
+	movl	$0,al+4
+	chmk	$254
+	jcc	fail
+	cmpl	r0,$1
+	jneq	fail
+
+	/* --- 22: lockf takes and releases a region through fcntl --- */
+	movl	$22,r11
+	movl	$3,al			/* creat("ul.tmp", 0600) */
+	movab	lname,al+4
+	movl	$384,al+8
+	chmk	$8
+	jcs	fail
+	movl	r0,lfd
+
+	movl	$3,al			/* lockf(fd, F_LOCK=1, 128) */
+	movl	lfd,al+4
+	movl	$1,al+8
+	movl	$128,al+12
+	chmk	$161
+	jcs	fail
+
+	movl	$3,al			/* lockf(fd, F_TEST=3, 128) -- our own lock
+					 * does not block us, so this succeeds */
+	movl	lfd,al+4
+	movl	$3,al+8
+	movl	$128,al+12
+	chmk	$161
+	jcs	fail
+
+	movl	$3,al			/* lockf(fd, F_ULOCK=0, 128) */
+	movl	lfd,al+4
+	movl	$0,al+8
+	movl	$128,al+12
+	chmk	$161
+	jcs	fail
+
+	movl	$3,al			/* a function that is not one of the four */
+	movl	lfd,al+4
+	movl	$9,al+8
+	movl	$0,al+12
+	chmk	$161
+	jcc	fail
+	cmpl	r0,$22			/* EINVAL */
+	jneq	fail
+
+	movl	$1,al			/* close(fd) */
+	movl	lfd,al+4
+	chmk	$6
+	movl	$1,al			/* unlink("ul.tmp") */
+	movab	lname,al+4
+	chmk	$10
+
 	jsb	cleanup
 	pushl	$3			/* write(1,"ok\n",3) */
 	pushab	okmsg
@@ -472,6 +717,15 @@ okmsg:	.byte	111,107,10
 	.align	2
 ub:	.space	168		/* 160-byte utsname + a 4-byte guard */
 gsi:	.long	0
+qid:	.long	0
+sid:	.long	0
+shid:	.long	0
+lfd:	.long	0
+sset:	.long	0
+mbuf:	.long	0,0
+rbuf:	.long	0,0
+usb:	.space	526
+lname:	.byte	117,108,46,116,109,112,0	/* "ul.tmp" */
 mstart:	.long	0
 sb:	.space	64		/* 4.2 struct stat; st_dev is the first word */
 fsd:	.space	2560		/* one Ultrix struct fs_data */

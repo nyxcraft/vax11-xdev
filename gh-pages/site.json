@@ -25,7 +25,7 @@
       "id": "apsim",
       "name": "vax11-apsim",
       "tagline": "User-mode VAX-11 Unix simulator",
-      "blurb": "Interprets VAX instructions and translates the guest's chmk system calls into host ones, in the same process. Runs unmodified binaries from 32V and 3BSD through 4.1/4.2/4.3BSD, System III and System V R2 \u2014 including its shared memory, message queues and semaphores \u2014 and the NetBSD 10/vax ELF userland, with dynamic linking, real threads, job control and gdb. Ultrix-32 runs too, under its own personality, from the 1984 1.0 release through 4.5: every command binary in the 1.0, 1.1, 1.2, 2.0, 2.2 and 3.0 userlands runs without hitting an unimplemented call, and 205 of 209 on 4.5."
+      "blurb": "Interprets VAX instructions and translates the guest's chmk system calls into host ones, in the same process. Runs unmodified binaries from 32V and 3BSD through 4.1/4.2/4.3BSD, System III and System V R2 \u2014 including its shared memory, message queues and semaphores \u2014 and the NetBSD 10/vax ELF userland, with dynamic linking, real threads, job control and gdb. Ultrix-32 runs too, under its own personality, from the 1984 1.0 release through 4.5, with all 31 of DEC's own syscalls answered \\u2014 including the System V IPC calls at the individual numbers Ultrix gives them."
     }
   ],
   "docs": [
