@@ -51,6 +51,7 @@ vintage binaries include `rm`, `dd` and `newfs`.
 | 4.3BSD | `usr/include/syscall.h` | CSRG |
 | Ultrix-32 1.0 | `usr/include/syscall.h` | bitsavers `ultrix/1.0`, `ultrix-32-V1-Bin-16MT-1of2`, tape file 4 (a tar of `/usr`) |
 | Ultrix-32 1.1 | `usr/include/syscall.h` | bitsavers `ultrix/1.1`, `BB-FP05A-BE_ULT32_1.1_UPD85`; cross-checked against `ultrix-32_1.1_sys_sw_1of2` |
+| Ultrix-32M 1.2 | `usr/include/syscall.h` | bitsavers `ultrix/1.2`, the 38 RX50 floppy images — see [`extract/`](extract/) |
 | Ultrix-32 2.0 | `usr/include/syscall.h` | bitsavers `ultrix/2.0`, the SUPPORTED tape (`AQ-JU85B-BE`) |
 | Ultrix-32 3.0 | `usr/include/syscall.h` | bitsavers `ultrix/3.0`, `Ultrix-32_3.0_supp.tap.gz`, subset `ULTBASE030` |
 | Ultrix-32 4.5 | `usr/sys/h/syscall.h` | `Ultrix_VAX_4.5.img` (fsck.technology), setld subsets `ULTBASE450`/`ULTBIN450`; `/usr/include/syscall.h` there is a dangling symlink |
@@ -110,10 +111,25 @@ arm quietly collects the MIPS numbers as VAX ones.
 
 **Ultrix 1.0 and 1.1 are not Ultrix, numerically.** Their `syscall.h` is
 byte-identical to 4.2BSD's — one SHA-256 covering all three, 113 numbers,
-stopping at 150. None of DEC's five additions exist yet; there is not even a
-`uname` binary in `/bin`. The additions arrived with 2.0 and `getsysinfo` with
-3.0. Any claim about "what Ultrix does" needs a release attached to it, and the
-first two releases answer "4.2BSD".
+stopping at 150. There is not even a `uname` binary in `/bin`. Any claim about
+"what Ultrix does" needs a release attached to it, and the first two releases
+answer "4.2BSD".
+
+The additions then arrive in two steps, not one, which is only visible with 1.2
+in hand:
+
+| release | numbers | what it adds |
+|---|---|---|
+| 1.0, 1.1 | 113 | nothing — Berkeley's `syscall.h 4.13 83/08/11`, verbatim |
+| **1.2** | 125 | System V IPC individually at 151–157, `uname` **158**, `shmsys`, `plock`, `lockf`, `ustat` |
+| 2.0 | 132 | `getmnt` 163, `getdirentries` 164, the NFS group 165–167, `get`/`setdomainname` 169/170 |
+| 3.0 | 138 | `getsysinfo` 256 |
+| 4.5 | 144 | no new VAX numbers over 3.0 |
+
+1.2's header is DEC's own — `@(#)syscall.h 1.3 (ULTRIX) 6/28/85` sitting above
+the Berkeley line it was derived from, which is the same Berkeley line 1.1
+shipped untouched. That is the moment Ultrix's syscall interface stops being
+4.2BSD's.
 
 ## Querying it
 

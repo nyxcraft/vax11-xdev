@@ -9,7 +9,7 @@ directory. It spans the `a.out` lineage — 32V and 3BSD through
 dynamically-linked **ELF32** binaries from **NetBSD 10/vax**, which share the
 same instruction set and `chmk` ABI.
 
-**Ultrix — works, across 1.0, 1.1, 2.0, 3.0 and 4.5.** Ultrix-32 is 4.2BSD-lineage:
+**Ultrix — works, across 1.0, 1.1, 1.2, 2.0, 3.0 and 4.5.** Ultrix-32 is 4.2BSD-lineage:
 the same `a.out`, the same instruction set, and a syscall interface that is 4.2
 with DEC's own additions bolted on above it. Five calls were missing, all of them
 DEC additions that Ultrix numbers for itself. They are implemented now under
@@ -42,20 +42,31 @@ The counts are a floor, not a guarantee.
 |---|---|---|
 | Ultrix-32 1.0 (1984) | plain 4.2BSD | **227 of 227** |
 | Ultrix-32 1.1 (1985) | plain 4.2BSD | **250 of 250** |
-| Ultrix-32 2.0 | 4.2BSD + DEC additions | **166 of 166** |
+| Ultrix-32M 1.2 (1986) | + System V IPC, `uname` | **114 of 114** † |
+| Ultrix-32 2.0 | + `getdirentries`, `getmnt` | **166 of 166** |
 | Ultrix-32 3.0 | + 4.3BSD features, POSIX | **336 of 336** |
 | Ultrix-32 4.5 | 4.3BSD | **205 of 209** |
+
+† 1.2's media are 38 RX50 floppies holding subset kits, not a root filesystem:
+`/bin/sh`, `echo`, `date` and `pwd` are on none of them, so its 114 is a smaller
+and less representative sample than the others. The images themselves are
+complete — every sector reads, and the kernel on them identifies itself as
+`Ultrix V1.2 System #1: Wed Feb 19 22:14:52 EST 1986`.
 
 `uname` reports release `4.5`; set `APSIM_ULTRIX` to report another.
 
 1.0 and 1.1 are the useful control. Their `syscall.h` is byte-identical to
 4.2BSD's — one SHA-256 covering all three files — so it stops at 150 and defines
-none of the five above; there is not even a `uname` binary in `/bin`. The first
-two Ultrix releases are plain 4.2BSD wearing DEC's name, and the additions
-arrived later than the personality's own documentation once implied. The only
+none of the five above; there is not even a `uname` binary in `/bin`. The only
 call either needed was `vadvise` (72), which is 4.2's own paging hint and not a
 DEC addition at all; its one caller is `fp`, the 1983 Backus FP interpreter,
 which now runs (`+:<2,3>` → `5`).
+
+1.2 is where that stops being true, and it took having 1.2 to see it: the
+additions arrive in **two** steps rather than one. 1.2 brings the System V IPC
+calls and `uname` 158; 2.0 adds `getdirentries`, `getmnt` and the domain-name
+pair. Its header is DEC's own — `@(#)syscall.h 1.3 (ULTRIX) 6/28/85` above the
+Berkeley line it derives from — where 1.1 shipped that Berkeley line untouched.
 
 See [`docs/syscalls/`](docs/syscalls/) for the numbers themselves, per
 personality, with provenance — and for the tools that get the distributions
