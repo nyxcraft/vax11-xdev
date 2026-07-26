@@ -64,6 +64,26 @@ enum ar_fmt {
 
 #define AR_EFMT1 "#1/" /* 4.4BSD long-name prefix */
 
+/* System V R1, the "<ar>" form.  Documented nowhere in the distributions here,
+ * but laid out completely in AT&T's own nmake (cmd/make/archive.c), which
+ * carries readers for every format and calls this one "UNIX 5.0".  A fixed
+ * archive header once at the front, then a member header per member, and every
+ * 4-byte field goes through sgetl()/sputl() -- AT&T's machine-independent
+ * accessors, which is to say BIG-endian, not the VAX's own order.  That is the
+ * detail to get right: this is the one format here whose integers are not
+ * written in the byte order of the machine that wrote them. */
+#define AR_S1_HDRSZ  28 /* magic[4] name[16] date[4] syms[4] */
+#define AR_S1_MEMSZ  36 /* name[16] date[4] uid[4] gid[4] mode[4] size[4] */
+#define AR_S1_SYMSZ  12 /* sym_name[8] sym_ptr[4] */
+#define AR_S1_NAMLEN 16
+
+/* System V R2's symbol directory is a member literally named "/", and its
+ * counts and offsets are big-endian too -- the portable format changed how the
+ * HEADERS are written without changing that. */
+#define AR_SYSV_SYM  "/"
+#define AR_SYSV_STR  "//"
+#define AR_BSD_SYM   "__.SYMDEF"
+
 /* The ASCII header, at its fixed offsets.  Fields are blank-padded and NOT
  * NUL-terminated -- reading one with strtol() straight out of the buffer works
  * only because a blank stops it, and writing one with sprintf() would plant a
@@ -96,6 +116,19 @@ struct ar_member {
  * offset + ((size + 1) & ~1) and not at offset + size. */
 #define AR_PAD(n) (((n) + 1L) & ~1L)
 
-const char *ar_fmt_name(enum ar_fmt f);
+/* Inline because src/common carries headers, not objects, and every tool that
+ * reads an archive wants to name the format it found. */
+static inline const char *
+ar_fmt_name(enum ar_fmt f)
+{
+	switch (f) {
+	case AR_OLD:	  return "old-vax";
+	case AR_PORTABLE: return "bsd-portable";
+	case AR_BSDEXT:	  return "bsd-extended";
+	case AR_SYSV1:	  return "sysv1";
+	case AR_SYSV:	  return "sysv-portable";
+	default:	  return "unknown";
+	}
+}
 
 #endif /* VAXAR_H */

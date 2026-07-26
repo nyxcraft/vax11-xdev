@@ -29,19 +29,6 @@
 static const char *Prog = "vax11-ar";
 static int Verbose;
 
-const char *
-ar_fmt_name(enum ar_fmt f)
-{
-	switch (f) {
-	case AR_OLD:	  return "old-vax";
-	case AR_PORTABLE: return "bsd-portable";
-	case AR_BSDEXT:	  return "bsd-extended";
-	case AR_SYSV1:	  return "sysv1";
-	case AR_SYSV:	  return "sysv-portable";
-	default:	  return "unknown";
-	}
-}
-
 static void
 die(const char *fmt, ...)
 {
@@ -70,6 +57,26 @@ ple32(unsigned char *p, uint32_t v)
 	p[1] = (unsigned char)(v >> 8);
 	p[2] = (unsigned char)(v >> 16);
 	p[3] = (unsigned char)(v >> 24);
+}
+
+/* System V's 4-byte fields go through AT&T's sgetl()/sputl(), which are
+ * machine-independent and therefore big-endian.  The old VAX format's are
+ * native.  Mixing them up produces numbers that look almost right on small
+ * values and wildly wrong on large ones, which is the worst way to be wrong. */
+static uint32_t
+be32(const unsigned char *p)
+{
+	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16)
+	       | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static void
+pbe32(unsigned char *p, uint32_t v)
+{
+	p[0] = (unsigned char)(v >> 24);
+	p[1] = (unsigned char)(v >> 16);
+	p[2] = (unsigned char)(v >> 8);
+	p[3] = (unsigned char)v;
 }
 
 /* ---------------------------------------------------------------- detection
@@ -149,6 +156,27 @@ read_member(FILE *f, enum ar_fmt fmt, long pos, struct ar_member *m,
 	if (fseek(f, pos, SEEK_SET) != 0)
 		return 0;
 
+	if (fmt == AR_SYSV1) {
+		unsigned char mb[AR_S1_MEMSZ];
+
+		if (fread(mb, 1, AR_S1_MEMSZ, f) != AR_S1_MEMSZ)
+			return 0;
+
+		if (!mb[0])
+			return 0; /* NUL name: past the last member */
+
+		memcpy(m->name, mb, AR_S1_NAMLEN);
+		m->name[AR_S1_NAMLEN] = 0;
+		m->date = (long)be32(mb + 16);
+		m->uid = (int)be32(mb + 20);
+		m->gid = (int)be32(mb + 24);
+		m->mode = (int)be32(mb + 28);
+		m->size = (long)be32(mb + 32);
+		m->offset = pos + AR_S1_MEMSZ;
+		m->next = m->offset + AR_PAD(m->size);
+		return 1;
+	}
+
 	if (fmt == AR_OLD) {
 		if (fread(ob, 1, AR_OLD_HDRSZ, f) != AR_OLD_HDRSZ)
 			return 0;
@@ -162,6 +190,10 @@ read_member(FILE *f, enum ar_fmt fmt, long pos, struct ar_member *m,
 		m->size = (long)le32(ob + 28);
 		m->offset = pos + AR_OLD_HDRSZ;
 		m->next = m->offset + AR_PAD(m->size);
+
+		if (!strcmp(m->name, AR_BSD_SYM))
+			m->is_symtab = 1; /* ranlib writes one here too */
+
 		return 1;
 	}
 
@@ -265,24 +297,61 @@ ar_first(FILE *f, enum ar_fmt *fmt)
 		return 4;
 	}
 
-	pos = (*fmt == AR_SYSV1) ? AR_SYSV1MAGZ : AR_SMAGIC;
+	if (*fmt == AR_SYSV1) {
+		unsigned char ah[AR_S1_HDRSZ];
 
-	if (fseek(f, pos, SEEK_SET) == 0 && fread(h, 1, AR_HDRSZ, f) == AR_HDRSZ
-	    && !memcmp(h + ARH_FMAG, AR_FMAG, 2)) {
-		if (!strncmp(h + ARH_NAME, "//", 2)
-		    || !strncmp(h + ARH_NAME, "/ ", 2)
-		    || !strncmp(h + ARH_NAME, "/               ", 16))
-			*fmt = AR_SYSV;
-		else if (!strncmp(h + ARH_NAME, AR_EFMT1, 3))
-			*fmt = AR_BSDEXT;
-		else {
+		/* The symbol directory has no member header: it sits directly
+		 * after the archive header, and ar_syms is the only thing that
+		 * says how long it is.  Walking without skipping it reads the
+		 * first symbol's name as a member name, which is exactly what
+		 * it looks like -- eight plausible characters. */
+		if (fseek(f, 0, SEEK_SET) == 0
+		    && fread(ah, 1, sizeof ah, f) == sizeof ah)
+			return AR_S1_HDRSZ + (long)be32(ah + 24);
+
+		return AR_S1_HDRSZ;
+	}
+
+	pos = AR_SMAGIC;
+
+	/* The portable family shares one magic, so the variant has to be read
+	 * off what the members DO.  Scanning only the first one is not enough:
+	 * an archive whose long names come later looks plain until you reach
+	 * them, and calling it plain means truncating those names on the way
+	 * back out.  So walk until a discriminator turns up or the archive ends.
+	 */
+	{
+		long p = pos;
+		int guard = 0;
+
+		while (guard++ < 4096 && fseek(f, p, SEEK_SET) == 0
+		       && fread(h, 1, AR_HDRSZ, f) == AR_HDRSZ
+		       && !memcmp(h + ARH_FMAG, AR_FMAG, 2)) {
+			long sz = ascii_field(h, ARH_SIZE, 10, 10);
 			int i;
+
+			if (!strncmp(h + ARH_NAME, "//", 2)) {
+				*fmt = AR_SYSV;
+				break;
+			}
+
+			if (!strncmp(h + ARH_NAME, AR_EFMT1, 3)) {
+				*fmt = AR_BSDEXT;
+				break;
+			}
 
 			for (i = 0; i < AR_NAMELEN && h[ARH_NAME + i] != ' '; i++)
 				;
 
-			if (i > 0 && h[ARH_NAME + i - 1] == '/')
-				*fmt = AR_SYSV;
+			if (i > 0 && h[ARH_NAME + i - 1] == '/') {
+				*fmt = AR_SYSV; /* "name/" or the bare "/" symtab */
+				break;
+			}
+
+			if (sz < 0)
+				break;
+
+			p += AR_HDRSZ + AR_PAD(sz);
 		}
 	}
 
@@ -544,11 +613,250 @@ put_portable(FILE *out, const char *name, struct stat *sb, FILE *in)
 		fputc('\0', out);
 }
 
+/* ---- the three formats that need a plan before the first byte ------------
+ *
+ * old-vax and bsd-portable can be written a member at a time, because nothing
+ * in a member's header depends on anything else.  The rest cannot:
+ *
+ *   bsd-extended  a long name goes INLINE, after the header and inside
+ *                 ar_size, so only the member itself is affected -- still
+ *                 streamable, just not obvious.
+ *   sysv-portable long names live in a "//" member that must come FIRST, so
+ *                 every name has to be known before anything is written.
+ *   sysv1         the archive header at the front carries the symbol
+ *                 directory's size, so that too must be decided up front.
+ */
+
+/* Write one member's data, padded to an even offset. */
+static void
+put_data(FILE *out, FILE *in, long size, const char *name)
+{
+	char buf[8192];
+	long left = size;
+
+	while (left > 0) {
+		size_t n = (size_t)(left < (long)sizeof buf ? left : (long)sizeof buf);
+
+		if (fread(buf, 1, n, in) != n)
+			die("%s: short read", name);
+
+		fwrite(buf, 1, n, out);
+		left -= (long)n;
+	}
+
+	if (size & 1)
+		fputc('\0', out);
+}
+
+/* The ASCII header again, but with the name supplied rather than derived, so
+ * System V can pass "/17" and 4.4BSD can pass "#1/23". */
+static void
+put_ascii_hdr(FILE *out, const char *name, struct stat *sb, long size)
+{
+	char h[AR_HDRSZ];
+	char t[32];
+	size_t nl = strlen(name);
+	int n;
+
+	memset(h, ' ', AR_HDRSZ);
+	memcpy(h + ARH_NAME, name, nl > AR_NAMELEN ? AR_NAMELEN : nl);
+	n = snprintf(t, sizeof t, "%ld", (long)sb->st_mtime);
+	memcpy(h + ARH_DATE, t, (size_t)n);
+	n = snprintf(t, sizeof t, "%u", (unsigned)sb->st_uid);
+	memcpy(h + ARH_UID, t, (size_t)n);
+	n = snprintf(t, sizeof t, "%u", (unsigned)sb->st_gid);
+	memcpy(h + ARH_GID, t, (size_t)n);
+	n = snprintf(t, sizeof t, "%o", (unsigned)(sb->st_mode & 07777));
+	memcpy(h + ARH_MODE, t, (size_t)n);
+	n = snprintf(t, sizeof t, "%ld", size);
+	memcpy(h + ARH_SIZE, t, (size_t)n);
+	memcpy(h + ARH_FMAG, AR_FMAG, 2);
+	fwrite(h, 1, AR_HDRSZ, out);
+}
+
+static const char *
+basename_of(const char *p)
+{
+	const char *b = strrchr(p, '/');
+
+	return b ? b + 1 : p;
+}
+
+static void
+put_bsdext(FILE *out, const char *path, struct stat *sb, FILE *in)
+{
+	const char *b = basename_of(path);
+	size_t nl = strlen(b);
+
+	if (nl <= AR_NAMELEN) {
+		put_ascii_hdr(out, b, sb, (long)sb->st_size);
+		put_data(out, in, (long)sb->st_size, b);
+		return;
+	}
+
+	/* "#1/<len>", the name, then the data -- and ar_size counts BOTH, which
+	 * is what makes the reader subtract before it seeks. */
+	{
+		char tag[24];
+
+		snprintf(tag, sizeof tag, "%s%zu", AR_EFMT1, nl);
+		put_ascii_hdr(out, tag, sb, (long)nl + (long)sb->st_size);
+		fwrite(b, 1, nl, out);
+		put_data(out, in, (long)sb->st_size, b);
+
+		/* put_data padded on the DATA length; the real member length is
+		 * name+data, so fix the parity up if the name changed it. */
+		if (((long)nl + (long)sb->st_size) & 1)
+			if (!((long)sb->st_size & 1))
+				fputc('\0', out);
+	}
+}
+
+static void
+cmd_create_sysv(const char *arch, int argc, char **argv)
+{
+	FILE *out;
+	long *stroff = NULL;
+	char *strtab = NULL;
+	long strlen_ = 0;
+	int i;
+
+	/* Pass one: every name over 15 characters goes in the "//" member, and
+	 * its header carries "/<offset>" instead.  15 and not 16 because System
+	 * V terminates the name with a "/" inside the same 16 columns. */
+	stroff = calloc((size_t)argc ? (size_t)argc : 1, sizeof *stroff);
+
+	if (!stroff)
+		die("out of memory");
+
+	for (i = 0; i < argc; i++) {
+		const char *b = basename_of(argv[i]);
+		size_t nl = strlen(b);
+
+		stroff[i] = -1;
+
+		if (nl > AR_NAMELEN - 1) {
+			char *t = realloc(strtab, (size_t)strlen_ + nl + 2);
+
+			if (!t)
+				die("out of memory");
+
+			strtab = t;
+			stroff[i] = strlen_;
+			memcpy(strtab + strlen_, b, nl);
+			strlen_ += (long)nl;
+			strtab[strlen_++] = '/';
+			strtab[strlen_++] = '\n';
+		}
+	}
+
+	out = fopen(arch, "wb");
+
+	if (!out)
+		die("%s: %s", arch, strerror(errno));
+
+	fwrite(AR_MAGIC, 1, AR_SMAGIC, out);
+
+	if (strlen_) {
+		struct stat z;
+
+		memset(&z, 0, sizeof z);
+		put_ascii_hdr(out, AR_SYSV_STR, &z, strlen_);
+		fwrite(strtab, 1, (size_t)strlen_, out);
+
+		if (strlen_ & 1)
+			fputc('\n', out);
+	}
+
+	for (i = 0; i < argc; i++) {
+		struct stat sb;
+		FILE *in = fopen(argv[i], "rb");
+		char nm[24];
+
+		if (!in || stat(argv[i], &sb) != 0)
+			die("%s: %s", argv[i], strerror(errno));
+
+		if (stroff[i] >= 0)
+			snprintf(nm, sizeof nm, "/%ld", stroff[i]);
+		else
+			snprintf(nm, sizeof nm, "%s/", basename_of(argv[i]));
+
+		put_ascii_hdr(out, nm, &sb, (long)sb.st_size);
+		put_data(out, in, (long)sb.st_size, argv[i]);
+		fclose(in);
+
+		if (Verbose)
+			printf("a - %s\n", argv[i]);
+	}
+
+	free(stroff);
+	free(strtab);
+	fclose(out);
+}
+
+static void
+cmd_create_sysv1(const char *arch, int argc, char **argv)
+{
+	FILE *out = fopen(arch, "wb");
+	unsigned char h[AR_S1_HDRSZ];
+	int i;
+
+	if (!out)
+		die("%s: %s", arch, strerror(errno));
+
+	/* The archive header: magic, a name field, the date, and the size of the
+	 * symbol directory -- zero here, because ar does not build one.  That is
+	 * ranlib's job in every one of these formats. */
+	memset(h, 0, sizeof h);
+	memcpy(h, AR_SYSV1MAG, AR_SYSV1MAGZ);
+	pbe32(h + 20, (uint32_t)time(NULL));
+	pbe32(h + 24, 0);
+	fwrite(h, 1, sizeof h, out);
+
+	for (i = 0; i < argc; i++) {
+		struct stat sb;
+		FILE *in = fopen(argv[i], "rb");
+		unsigned char mh[AR_S1_MEMSZ];
+		const char *b = basename_of(argv[i]);
+
+		if (!in || stat(argv[i], &sb) != 0)
+			die("%s: %s", argv[i], strerror(errno));
+
+		memset(mh, 0, sizeof mh);
+		strncpy((char *)mh, b, AR_S1_NAMLEN - 1);
+		pbe32(mh + 16, (uint32_t)sb.st_mtime);
+		pbe32(mh + 20, (uint32_t)sb.st_uid);
+		pbe32(mh + 24, (uint32_t)sb.st_gid);
+		pbe32(mh + 28, (uint32_t)sb.st_mode);
+		pbe32(mh + 32, (uint32_t)sb.st_size);
+		fwrite(mh, 1, sizeof mh, out);
+		put_data(out, in, (long)sb.st_size, argv[i]);
+		fclose(in);
+
+		if (Verbose)
+			printf("a - %s\n", argv[i]);
+	}
+
+	fclose(out);
+}
+
 static void
 cmd_create(const char *arch, enum ar_fmt fmt, int argc, char **argv)
 {
-	FILE *out = fopen(arch, "wb");
+	FILE *out;
 	int i;
+
+	if (fmt == AR_SYSV) {
+		cmd_create_sysv(arch, argc, argv);
+		return;
+	}
+
+	if (fmt == AR_SYSV1) {
+		cmd_create_sysv1(arch, argc, argv);
+		return;
+	}
+
+	out = fopen(arch, "wb");
 
 	if (!out)
 		die("%s: %s", arch, strerror(errno));
@@ -571,6 +879,8 @@ cmd_create(const char *arch, enum ar_fmt fmt, int argc, char **argv)
 
 		if (fmt == AR_OLD)
 			put_old(out, argv[i], &sb, in);
+		else if (fmt == AR_BSDEXT)
+			put_bsdext(out, argv[i], &sb, in);
 		else
 			put_portable(out, argv[i], &sb, in);
 
@@ -588,7 +898,8 @@ usage(void)
 {
 	fprintf(stderr,
 		"usage: %s t|p|x [v] archive [member ...]\n"
-		"       %s r [v] [-f old|portable] archive file ...\n"
+		"       %s r [v] [-f FORMAT] archive file ...\n"
+		"       FORMAT: old-vax bsd-portable bsd-extended sysv-portable sysv1\n"
 		"       %s -i archive\n",
 		Prog, Prog, Prog);
 	exit(2);
@@ -653,12 +964,19 @@ main(int argc, char **argv)
 		if (++i >= argc)
 			usage();
 
-		if (!strcmp(argv[i], "old"))
+		if (!strcmp(argv[i], "old") || !strcmp(argv[i], "old-vax"))
 			wfmt = AR_OLD;
-		else if (!strcmp(argv[i], "portable"))
+		else if (!strcmp(argv[i], "portable") || !strcmp(argv[i], "bsd-portable"))
 			wfmt = AR_PORTABLE;
+		else if (!strcmp(argv[i], "bsd-extended"))
+			wfmt = AR_BSDEXT;
+		else if (!strcmp(argv[i], "sysv") || !strcmp(argv[i], "sysv-portable"))
+			wfmt = AR_SYSV;
+		else if (!strcmp(argv[i], "sysv1"))
+			wfmt = AR_SYSV1;
 		else
-			die("-f: only `old' and `portable' can be written");
+			die("-f: want old-vax, bsd-portable, bsd-extended, "
+			    "sysv-portable or sysv1");
 
 		i++;
 	}

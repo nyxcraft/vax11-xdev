@@ -1,11 +1,11 @@
 # Top-level Makefile: build the VAX-11 host tools into ./bin
 #
-#   make          build vax11-as, vax11-das, vax11-apsim, vax11-ar
+#   make          build vax11-as, vax11-das, vax11-apsim, vax11-ar, vax11-ranlib
 #   make check    build all, then run the deterministic apsim regression suite
 #   make check-san same suite under AddressSanitizer + UBSan
 #   make clean    remove objects and ./bin
 
-TOOLS = vax11-as vax11-das vax11-apsim vax11-ar
+TOOLS = vax11-as vax11-das vax11-apsim vax11-ar vax11-ranlib
 
 all: $(TOOLS)
 
@@ -17,6 +17,7 @@ $(TOOLS):
 # is run separately -- see that directory's fetch-sets.sh.
 check test: all
 	$(MAKE) -C src/vax11-ar check
+	$(MAKE) -C src/vax11-ranlib check
 	cd src/vax11-apsim/tests && ./run.sh
 
 check-san: vax11-as
