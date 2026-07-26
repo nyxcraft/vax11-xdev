@@ -1,0 +1,71 @@
+#!/bin/sh
+# vax11-nm regression suite.  Both a.out personalities, plus archives.
+here=$(cd "$(dirname "$0")" && pwd)
+BIN="$here/../../../bin"
+NM="$BIN/vax11-nm" AS="$BIN/vax11-as" AR="$BIN/vax11-ar"
+fail=0
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+ok()  { printf '%-11s ok    %s\n' "$1" "$2"; }
+bad() { printf '%-11s FAIL  %s\n' "$1" "$2"; fail=1; }
+
+cat > "$tmp/s1.s" <<'EOF'
+	.globl	_alpha
+	.globl	_shared
+	.text
+_alpha:	.word	0
+	ret
+	.data
+_shared: .long	42
+EOF
+cat > "$tmp/s2.s" <<'EOF'
+	.globl	_beta
+	.text
+_beta:	.word	0
+	calls	$0,_alpha
+	ret
+EOF
+(cd "$tmp" && "$AS" -o s1.o s1.s && "$AS" -o s2.o s2.s) || exit 1
+
+# ---- 1: a BSD object, with types ----------------------------------------
+got=$("$NM" "$tmp/s1.o" | tr -s ' ' | sed 's/^ //' | tr '\n' ';')
+[ "$got" = "00000000 T _alpha;00000004 D _shared;" ] \
+	&& ok bsd "text and data symbols, with their types" || bad bsd "[$got]"
+
+# ---- 2: undefined stays undefined ---------------------------------------
+# _alpha is defined in s1.o and only referenced from s2.o.  Reporting it as
+# defined in both is the failure this catches.
+got=$("$NM" "$tmp/s2.o" | tr -s ' ' | sed 's/^ //' | tr '\n' ';')
+[ "$got" = "U _alpha;00000000 T _beta;" ] \
+	&& ok undef "a reference reads U, with no value printed" || bad undef "[$got]"
+
+# ---- 3: the System III personality ---------------------------------------
+# Built by hand from that distribution's <a.out.h>, because no System III VAX
+# object exists in any tree here -- its shipped libraries are PDP-11.  The
+# entries are 16 bytes with the name inside; read at BSD's 12-byte stride this
+# yields plausible garbage rather than an error, which is why it is checked.
+python3 "$here/mksys3.py" "$tmp/sys3.o"
+got=$("$NM" "$tmp/sys3.o" | tr -s ' ' | sed 's/^ //' | tr '\n' ';')
+[ "$got" = "00000000 T _alpha;00000004 D _shared;U _undef;00000008 t local;" ] \
+	&& ok sys3 "16-byte entries with inline names, no string table" || bad sys3 "[$got]"
+
+# ---- 4: -g keeps only the globals ---------------------------------------
+got=$("$NM" -g "$tmp/sys3.o" | tr -s ' ' | sed 's/^ //' | tr '\n' ';')
+[ "$got" = "00000000 T _alpha;00000004 D _shared;U _undef;" ] \
+	&& ok globals "-g drops the local" || bad globals "[$got]"
+
+# ---- 5: -n sorts by value, not by name ----------------------------------
+got=$("$NM" -n "$tmp/sys3.o" | tr -s ' ' | awk '{print $NF}' | tr '\n' ' ')
+[ "$got" = "_alpha _undef _shared local " ] \
+	&& ok numeric "-n orders by value, ties broken by name" || bad numeric "[$got]"
+
+# ---- 6: every archive personality, symbols traced to their member -------
+for f in bsd-portable old-vax sysv-portable sysv1; do
+	(cd "$tmp" && "$AR" r -f $f "n-$f.a" s1.o s2.o)
+	got=$("$NM" "$tmp/n-$f.a" | grep -c 'T _alpha')
+	[ "$got" = 1 ] && ok "$f" "members walked; _alpha defined exactly once" \
+		       || bad "$f" "_alpha defined $got times"
+done
+
+[ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"
+exit $fail
