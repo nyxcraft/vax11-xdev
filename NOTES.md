@@ -6,6 +6,16 @@ Each tool here is the **best available version**, chosen after reviewing every
 candidate copy and branch. All three were trial-built and verified end-to-end
 before import (see "Verification" below).
 
+## On the name
+
+The project is **`vax11-xdev`**. The working checkout it grew up in is a
+directory called `vax11-unix-xdev`, and that directory keeps its name — it is
+where the tools live on one machine, not what they are called. Anything that
+identifies the project (the README title, the docs site, the repository URL,
+the Apache mount at `/vax11-xdev/`) uses `vax11-xdev`; anything that is a
+filesystem path still says `vax11-unix-xdev`, because that is the path. Please
+do not "correct" one to match the other.
+
 ## Candidates reviewed
 
 | Repo                        | Has as/das/apsim? | Notes |

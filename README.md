@@ -1,4 +1,4 @@
-# vax11-unix-xdev
+# vax11-xdev
 
 Host-side, multi-version **VAX-11 cross-development tools**, split off from the
 `~/vax*-toolchain` repos as the best standalone version of each:

@@ -12,7 +12,7 @@ same instruction set and `chmk` ABI.
 There is no emulated MMU, privileged processor state, device model, or guest
 kernel: apsim emulates VAX user mode and stands in for the kernel at the syscall
 boundary. Built alongside `das` in the
-[vax11-unix-xdev toolchain](../../README.md) (provenance in
+[vax11-xdev toolchain](../../README.md) (provenance in
 [NOTES.md](../../NOTES.md)); its operand decoder is driven by the assembler's own
 `as/instrs` operand-signature table, so every instruction's operand count /
 access class / data type is exactly what `as` and `das` use.

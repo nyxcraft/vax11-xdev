@@ -1,8 +1,8 @@
 {
-  "site_name": "vax11-unix-xdev",
+  "site_name": "vax11-xdev",
   "site_tagline": "Host-side VAX-11 cross-development tools: assemble, disassemble, and run VAX Unix.",
   "site_description": "Three tools that share one VAX ISA source of truth \u2014 an assembler, a disassembler, and a user-mode simulator that runs unmodified VAX Unix binaries, from 32V and 3BSD through NetBSD 10, on a modern Linux host.",
-  "github_href": "https://github.com/nyxcraft/vax11-unix-xdev",
+  "github_href": "https://github.com/nyxcraft/vax11-xdev",
   "copyright": "Nicholas J. Kisseberth",
   "status": "alpha",
   "attribution": [

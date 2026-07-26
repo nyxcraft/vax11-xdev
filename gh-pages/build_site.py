@@ -226,7 +226,7 @@ def build_toc(entries: list[dict[str, object]]) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build the vax11-unix-xdev docs site.")
+    parser = argparse.ArgumentParser(description="Build the vax11-xdev docs site.")
     parser.add_argument("--output", default=str(OUTPUT_DIR), help="Build output directory")
     args = parser.parse_args()
 
