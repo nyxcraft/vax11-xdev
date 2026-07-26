@@ -1,0 +1,99 @@
+#!/bin/sh
+# vax11-ld regression suite.  The decisive check is not that a file comes out
+# with plausible bytes -- it is that vax11-apsim RUNS it and it prints what the
+# source says it should.  A linker can get every symbol right and still emit an
+# object that faults, and nothing short of executing it will say so.
+here=$(cd "$(dirname "$0")" && pwd); BIN="$here/../../../bin"
+LD="$BIN/vax11-ld" AS="$BIN/vax11-as" AR="$BIN/vax11-ar" NM="$BIN/vax11-nm"
+SIM="$BIN/vax11-apsim" RL="$BIN/vax11-ranlib"
+fail=0; tmp=$(mktemp -d) || exit 1; trap 'rm -rf "$tmp"' EXIT
+ok()  { printf '%-11s ok    %s\n' "$1" "$2"; }
+bad() { printf '%-11s FAIL  %s\n' "$1" "$2"; fail=1; }
+
+# main calls a helper in ANOTHER object, which reads a string from main's data:
+# a cross-object call and a cross-object data reference, which are the two
+# relocation kinds that matter.
+cat > "$tmp/m.s" <<'EOF'
+	.globl	_start
+	.globl	_msg
+	.text
+_start:	.word	0
+	calls	$0,_puts
+	pushl	$0
+	pushl	$1
+	movl	sp,ap
+	chmk	$1
+	halt
+	.data
+	.globl	_msg
+_msg:	.asciz	"linked and running\n"
+EOF
+cat > "$tmp/h.s" <<'EOF'
+	.globl	_puts
+	.text
+_puts:	.word	0
+	pushl	$19
+	pushab	_msg
+	pushl	$1
+	pushl	$3
+	movl	sp,ap
+	chmk	$4
+	ret
+EOF
+(cd "$tmp" && "$AS" -o m.o m.s && "$AS" -o h.o h.s) || exit 1
+
+# ---- 1: it links, and the symbols land where the layout says -------------
+"$LD" -o "$tmp/prog" -e _start "$tmp/m.o" "$tmp/h.o" 2>"$tmp/err" \
+	&& ok link "two objects linked" || { bad link "$(cat "$tmp/err")"; }
+
+# ---- 2: _puts is defined once, at a text address inside the image --------
+n=$("$NM" "$tmp/prog" | grep -c ' T _puts')
+[ "$n" = 1 ] && ok symbols "_puts resolved exactly once" || bad symbols "$n definitions"
+
+# ---- 3: THE check -- apsim runs it and it says the right thing -----------
+out=$(cd "$tmp" && "$SIM" prog 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$out" = "linked and running" ]; } \
+	&& ok runs "the linked program runs and prints its message" \
+	|| bad runs "rc=$rc, output [$out]"
+
+# ---- 4: the cross-object CALL was relocated, not left pointing at zero ---
+# The pc bias is already in the addend, so a linker that also subtracts the
+# location's address lands short by exactly the field's offset -- close enough
+# to look like a displacement and wrong enough to crash.
+"$BIN/vax11-das" -p "$tmp/prog" | grep -q 'calls	\$0,_puts' \
+	&& ok pcrel "the pc-relative call resolves to _puts" \
+	|| bad pcrel "the call target is wrong"
+
+# ---- 5: -e picks the entry, and it is the address of that symbol ---------
+e=$("$BIN/vax11-readobj" -h "$tmp/prog" | awk '/a_entry/{print $2}')
+s=$("$NM" "$tmp/prog" | awk '$3=="_start"{print "0x"$1}')
+[ "$e" = "$s" ] && ok entry "a_entry is _start's address ($e)" || bad entry "$e vs $s"
+
+# ---- 6: an undefined symbol is an ERROR, not a zero ----------------------
+# Emitting a program with a call to address 0 is the failure mode worth
+# guarding: it links, it runs, and it dies somewhere else entirely.
+printf '\t.globl\t_start\n\t.text\n_start:\t.word\t0\n\tcalls\t$0,_nowhere\n\tret\n' > "$tmp/u.s"
+(cd "$tmp" && "$AS" -o u.o u.s)
+if "$LD" -o "$tmp/bad" "$tmp/u.o" >/dev/null 2>&1; then
+	bad undef "linked with an undefined symbol"
+else
+	ok undef "an undefined symbol stops the link"
+fi
+
+# ---- 7: archives contribute only what is needed -------------------------
+(cd "$tmp" && "$AR" r libh.a h.o && "$RL" libh.a)
+"$LD" -o "$tmp/p2" -e _start "$tmp/m.o" -L "$tmp" -lh 2>/dev/null
+out=$(cd "$tmp" && "$SIM" p2 2>&1)
+[ "$out" = "linked and running" ] \
+	&& ok archive "the member that defines _puts was pulled from the library" \
+	|| bad archive "[$out]"
+
+# ---- 8: a member that satisfies nothing is left out ----------------------
+printf '\t.globl\t_unwanted\n\t.text\n_unwanted:\t.word\t0\n\tret\n' > "$tmp/x.s"
+(cd "$tmp" && "$AS" -o x.o x.s && "$AR" r lib2.a h.o x.o && "$RL" lib2.a)
+"$LD" -o "$tmp/p3" -e _start "$tmp/m.o" -L "$tmp" -l2 2>/dev/null
+"$NM" "$tmp/p3" | grep -q _unwanted \
+	&& bad unused "an unneeded member was linked in" \
+	|| ok unused "the unneeded member stayed out"
+
+[ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

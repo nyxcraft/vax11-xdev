@@ -1,0 +1,58 @@
+# vax11-ld
+
+Links VAX a.out objects and archives into an executable.
+
+    vax11-ld [-o out] [-e sym] [-N] [-r] [-s] [-L dir] [-l lib] file ...
+
+## The three jobs
+
+**Resolve.** Every undefined symbol must find a definition. Archives are swept
+**repeatedly** until a sweep adds nothing — a member pulled in to satisfy one
+symbol arrives with undefined symbols of its own, possibly naming a member
+*earlier* in the same archive. A single pass links libraries that happen to be
+in dependency order and fails on the ones that are not.
+
+**Lay out.** All text, then all data, then all bss. Each object's segments move
+by a different amount, and that amount is exactly what a non-external relocation
+adds.
+
+**Relocate.** For each record: add the resolved symbol value if external, or the
+distance that segment moved if not. a.out relocation is **additive** — the
+addend is already in the bytes — so the patch reads what is there and adds
+rather than replacing.
+
+### The pc-relative trap
+
+The pc bias is **already in the addend**. The assembler stored
+`S_assumed(0) − (r_address + size)`, so the field is correct for an object
+loaded at zero. What must come off is not the location's address but the
+**distance the location moved** — the base its segment was placed at.
+
+Subtracting `at + size` instead double-counts the bias. The result still looks
+like a plausible displacement and lands short of the target by exactly the
+field's own offset, so the file links, disassembles, and crashes. That was the
+first version's bug, and the disassembler showed it as `calls $0,_start+13`
+where `_puts` was at `0x14`.
+
+## Testing
+
+    make check
+
+Eight checks — and the decisive one is not that a file comes out with plausible
+bytes. It is that **`vax11-apsim` runs the linked program** and it prints what
+the source says it should. A linker can get every symbol right and still emit an
+image that faults; nothing short of executing it will say so. Having the
+simulator in the same tree makes that a normal test rather than an ambition.
+
+Two more guard the failures that look like successes: an **undefined symbol
+stops the link** rather than resolving to zero (which would link, run, and die
+somewhere else entirely), and a library member that satisfies nothing **stays
+out**.
+
+## Not yet
+
+Only `0407` output — `-N` is accepted and is all it writes. `-r` and `-s` are
+parsed but relocation is not carried through to the output, so a relinkable
+result is not yet possible. Output is BSD-format regardless of the inputs'
+flavour; converting afterwards is [`vax11-objcopy`](../vax11-objcopy/)'s job.
+ELF linking is a different undertaking and is not attempted.

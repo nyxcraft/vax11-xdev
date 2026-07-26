@@ -1,0 +1,614 @@
+/*
+ * vax11-ld -- link VAX a.out objects and archives into an executable.
+ *
+ * usage: vax11-ld [-o out] [-e sym] [-N] [-r] [-s] [-L dir] [-l lib] file ...
+ *          -o  output (default a.out)     -e  entry symbol (default the first
+ *          -N  OMAGIC 0407 (the default)      text address)
+ *          -s  strip the output           -r  keep relocation, stay relinkable
+ *          -L  a directory to search      -l  link libNAME.a from it
+ *
+ * The three jobs, and what each one costs across the personalities:
+ *
+ *   resolve   Every undefined symbol must find a definition.  Archives are
+ *             searched REPEATEDLY until a pass adds nothing, because a member
+ *             pulled in to satisfy one symbol arrives with undefined symbols of
+ *             its own -- a single pass links libraries that happen to be in
+ *             dependency order and silently fails on the ones that are not.
+ *
+ *   lay out   Text from every object, then data, then bss.  Each object's
+ *             segments move by a different amount, and the amount is what
+ *             relocation is applied with.
+ *
+ *   relocate  For each relocation record: add the resolved symbol value if it
+ *             is external, or the distance that segment moved if it is not,
+ *             then subtract the final address if it is pc-relative.  The addend
+ *             is already IN the bytes -- a.out relocation is additive -- so the
+ *             patch reads what is there and adds, rather than replacing.
+ *
+ * Both a.out flavours are read, through vaxobj.h.  The output is BSD-format
+ * because that is what everything from 4.0BSD on wants and what vax11-as
+ * produces; converting afterwards is vax11-objcopy's job.
+ */
+#include <sys/stat.h>
+#include <errno.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define PATH_MAX_ISH 4400
+
+#include "vaxar.h"
+#include "vaxobj.h"
+
+static const char *Prog = "vax11-ld";
+static const char *Outname = "a.out";
+static const char *Entrysym;
+static int Sflag, Rflag, Errors;
+
+static void
+die(const char *fmt, ...)
+{
+	va_list ap;
+
+	fprintf(stderr, "%s: ", Prog);
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	fputc('\n', stderr);
+	exit(1);
+}
+
+static void
+ple32(unsigned char *p, uint32_t v)
+{
+	p[0] = (unsigned char)v;
+	p[1] = (unsigned char)(v >> 8);
+	p[2] = (unsigned char)(v >> 16);
+	p[3] = (unsigned char)(v >> 24);
+}
+
+/* ------------------------------------------------------------- input files */
+
+struct obj {
+	char	       name[256];
+	unsigned char *d;
+	long	       n;
+	struct vo_exec e;
+	uint32_t       tbase, dbase, bbase; /* where its segments ended up */
+	int	       used;
+	long	       symbase; /* index of its first symbol in the global table */
+};
+
+static struct obj Obj[512];
+static int	  Nobj;
+
+struct gsym {
+	char	 name[256];
+	uint32_t value;
+	int	 defined;
+	int	 common;  /* N_UNDF with a value: size wanted, not an address */
+	uint32_t size;
+};
+
+static struct gsym Gsym[8192];
+static int	   Ngsym;
+
+static int
+find_gsym(const char *name)
+{
+	int i;
+
+	for (i = 0; i < Ngsym; i++)
+		if (!strcmp(Gsym[i].name, name))
+			return i;
+
+	return -1;
+}
+
+static int
+add_gsym(const char *name)
+{
+	int i = find_gsym(name);
+
+	if (i >= 0)
+		return i;
+
+	if (Ngsym >= (int)(sizeof Gsym / sizeof *Gsym))
+		die("too many symbols");
+
+	snprintf(Gsym[Ngsym].name, sizeof Gsym[Ngsym].name, "%s", name);
+	return Ngsym++;
+}
+
+/* Record what one object defines and what it wants.  A common block -- N_UNDF
+ * with a non-zero value -- is neither: it is a request for storage, granted
+ * only if nothing else defines the name, and sized by the largest request. */
+static void
+scan_syms(struct obj *o)
+{
+	long i, ns = vo_nsyms(&o->e);
+
+	for (i = 0; i < ns; i++) {
+		struct vo_sym s;
+		int g;
+
+		if (!vo_sym_at(o->d, o->n, &o->e, i, &s) || !s.name[0])
+			continue;
+
+		if (!(s.type & VO_N_EXT) || (s.type & VO_N_STAB))
+			continue;
+
+		g = add_gsym(s.name);
+
+		if ((s.type & VO_N_TYPE) == VO_N_UNDF) {
+			if (s.value && s.value > Gsym[g].size) {
+				Gsym[g].common = 1;
+				Gsym[g].size = s.value;
+			}
+
+			continue;
+		}
+
+		if (Gsym[g].defined) {
+			fprintf(stderr, "%s: %s: multiply defined\n", Prog,
+				s.name);
+			Errors++;
+			continue;
+		}
+
+		Gsym[g].defined = 1;
+		Gsym[g].common = 0;
+	}
+}
+
+static void
+load_object(const unsigned char *d, long n, const char *name)
+{
+	struct obj *o;
+
+	if (Nobj >= (int)(sizeof Obj / sizeof *Obj))
+		die("too many objects");
+
+	o = &Obj[Nobj];
+	memset(o, 0, sizeof *o);
+	snprintf(o->name, sizeof o->name, "%s", name);
+	o->d = malloc((size_t)(n ? n : 1));
+
+	if (!o->d)
+		die("out of memory");
+
+	memcpy(o->d, d, (size_t)n);
+	o->n = n;
+
+	if (!vo_detect(o->d, n, &o->e) || o->e.fmt == VO_ELF32) {
+		fprintf(stderr, "%s: %s: not a VAX a.out object\n", Prog, name);
+		Errors++;
+		free(o->d);
+		return;
+	}
+
+	o->used = 1;
+	Nobj++;
+	scan_syms(o);
+}
+
+/* An archive contributes only the members that are needed, and neediness
+ * spreads: a member pulled in brings its own undefined symbols, which may name
+ * a member earlier in the same archive.  So the archive is swept again until a
+ * sweep adds nothing. */
+static void
+load_archive(const unsigned char *d, long n, const char *name)
+{
+	int added = 1;
+
+	while (added) {
+		long p = AR_SMAGIC;
+
+		added = 0;
+
+		if (memcmp(d, AR_MAGIC, AR_SMAGIC))
+			return;
+
+		while (p + AR_HDRSZ <= n
+		       && !memcmp(d + p + ARH_FMAG, AR_FMAG, 2)) {
+			char nm[64], sz[11], full[400];
+			long size;
+			int k, want = 0;
+			struct vo_exec me;
+			long i, ns;
+
+			memcpy(nm, d + p + ARH_NAME, AR_NAMELEN);
+			nm[AR_NAMELEN] = 0;
+
+			for (k = AR_NAMELEN - 1; k >= 0 && nm[k] == ' '; k--)
+				nm[k] = 0;
+
+			k = (int)strlen(nm);
+
+			if (k > 1 && nm[k - 1] == '/')
+				nm[k - 1] = 0;
+
+			memcpy(sz, d + p + ARH_SIZE, 10);
+			sz[10] = 0;
+			size = strtol(sz, NULL, 10);
+
+			if (size < 0 || p + AR_HDRSZ + size > n)
+				break;
+
+			snprintf(full, sizeof full, "%s(%s)", name, nm);
+
+			if (strcmp(nm, AR_BSD_SYM) && strcmp(nm, "/")
+			    && strcmp(nm, "//")
+			    && vo_detect(d + p + AR_HDRSZ, size, &me)
+			    && me.fmt != VO_ELF32) {
+				int already = 0;
+				int j;
+
+				for (j = 0; j < Nobj; j++)
+					if (!strcmp(Obj[j].name, full))
+						already = 1;
+
+				/* Does it define something still wanted? */
+				ns = vo_nsyms(&me);
+
+				for (i = 0; !already && i < ns; i++) {
+					struct vo_sym s;
+					int g;
+
+					if (!vo_sym_at(d + p + AR_HDRSZ, size,
+						       &me, i, &s)
+					    || !s.name[0])
+						continue;
+
+					if (!(s.type & VO_N_EXT)
+					    || (s.type & VO_N_STAB)
+					    || (s.type & VO_N_TYPE) == VO_N_UNDF)
+						continue;
+
+					g = find_gsym(s.name);
+
+					if (g >= 0 && !Gsym[g].defined) {
+						want = 1;
+						break;
+					}
+				}
+
+				if (want) {
+					load_object(d + p + AR_HDRSZ, size, full);
+					added = 1;
+				}
+			}
+
+			p += AR_HDRSZ + AR_PAD(size);
+		}
+	}
+}
+
+static void
+load_file(const char *path)
+{
+	struct stat sb;
+	FILE *f = fopen(path, "rb");
+	unsigned char *d;
+	long n;
+
+	if (!f || stat(path, &sb) != 0)
+		die("%s: %s", path, strerror(errno));
+
+	n = (long)sb.st_size;
+	d = malloc((size_t)(n ? n : 1));
+
+	if (!d || fread(d, 1, (size_t)n, f) != (size_t)n)
+		die("%s: read failed", path);
+
+	fclose(f);
+
+	if (n >= 8 && !memcmp(d, AR_MAGIC, AR_SMAGIC))
+		load_archive(d, n, path);
+	else
+		load_object(d, n, path);
+
+	free(d);
+}
+
+/* ------------------------------------------------------------- relocation */
+
+static uint32_t Tsize, Dsize, Bsize, Tbase;
+
+/* Where a segment-relative reference in object `o' should now point.  Each
+ * object's text moved by a different amount, and its data by another -- which
+ * is the entire content of a non-external relocation. */
+static uint32_t
+seg_delta(const struct obj *o, uint32_t symnum)
+{
+	switch (symnum) {
+	case VO_N_TEXT: return o->tbase;
+	case VO_N_DATA: return o->dbase - o->e.text;
+	case VO_N_BSS:  return o->bbase - o->e.text - o->e.data;
+	default:	return 0;
+	}
+}
+
+static void
+relocate(struct obj *o, unsigned char *seg, long segoff, long relbase,
+	 uint32_t rsize, uint32_t addrbase)
+{
+	uint32_t i;
+
+	for (i = 0; i + VO_RELSZ <= rsize; i += VO_RELSZ) {
+		struct vo_reloc r;
+		unsigned char *p;
+		uint32_t val;
+		int nb;
+
+		vo_reloc_at(o->d, relbase + i, &r);
+		nb = 1 << r.length;
+
+		if ((long)r.address + nb > segoff)
+			continue;
+
+		p = seg + r.address;
+
+		if (r.extern_) {
+			struct vo_sym s;
+			int g;
+
+			if (!vo_sym_at(o->d, o->n, &o->e, (long)r.symbolnum, &s)
+			    || !s.name[0])
+				continue;
+
+			g = find_gsym(s.name);
+
+			if (g < 0 || !Gsym[g].defined) {
+				fprintf(stderr, "%s: %s: undefined symbol %s\n",
+					Prog, o->name, s.name);
+				Errors++;
+				continue;
+			}
+
+			val = Gsym[g].value;
+		}
+		else
+			val = seg_delta(o, r.symbolnum);
+
+		/* a.out relocation is ADDITIVE: the addend already sits in the
+		 * bytes, so this reads and adds rather than replacing. */
+		if (nb == 4)
+			val += vo_le32(p);
+		else if (nb == 2)
+			val += vo_le16(p);
+		else
+			val += p[0];
+
+		/* The pc bias is ALREADY in the addend: the assembler stored
+		 * S_assumed(0) - (r_address + size), so the field is correct
+		 * for an object loaded at 0.  What has to come off is not the
+		 * location's address but the distance the location MOVED, which
+		 * is the base its segment was placed at.  Subtracting `at + nb'
+		 * instead double-counts the bias -- the result still looks like
+		 * a plausible displacement, and lands short of the target by
+		 * exactly the field's own offset. */
+		if (r.pcrel)
+			val -= addrbase;
+
+		if (nb == 4)
+			ple32(p, val);
+		else if (nb == 2)
+			p[0] = (unsigned char)val, p[1] = (unsigned char)(val >> 8);
+		else
+			p[0] = (unsigned char)val;
+	}
+}
+
+int
+main(int argc, char **argv)
+{
+	int i, j;
+	char libdir[16][256];
+	int nlib = 0;
+	unsigned char *text, *data;
+	long toff = 0, doff = 0;
+	FILE *out;
+	uint32_t entry = 0;
+
+	for (i = 1; i < argc; i++) {
+		const char *a = argv[i];
+
+		if (!strcmp(a, "-o") && i + 1 < argc)
+			Outname = argv[++i];
+		else if (!strcmp(a, "-e") && i + 1 < argc)
+			Entrysym = argv[++i];
+		else if (!strcmp(a, "-s"))
+			Sflag = 1;
+		else if (!strcmp(a, "-r"))
+			Rflag = 1;
+		else if (!strcmp(a, "-N"))
+			; /* OMAGIC is all this writes so far */
+		else if (!strncmp(a, "-L", 2) && nlib < 16)
+			snprintf(libdir[nlib++], 256, "%s", a[2] ? a + 2 : argv[++i]);
+		else if (!strncmp(a, "-l", 2)) {
+			const char *nm = a[2] ? a + 2 : argv[++i];
+			char path[PATH_MAX_ISH];
+			int k, done = 0;
+
+			for (k = 0; k < nlib && !done; k++) {
+				struct stat sb;
+
+				snprintf(path, sizeof path, "%s/lib%s.a",
+					 libdir[k], nm);
+
+				if (!stat(path, &sb)) {
+					load_file(path);
+					done = 1;
+				}
+			}
+
+			if (!done)
+				die("-l%s: not found", nm);
+		}
+		else if (a[0] == '-')
+			die("unknown option %s", a);
+		else
+			load_file(a);
+	}
+
+	if (!Nobj)
+		die("no input objects");
+
+	/* Lay out: all text, then all data, then all bss.  Addresses are
+	 * assigned before relocation because relocation needs them. */
+	for (i = 0; i < Nobj; i++) {
+		Obj[i].tbase = Tbase + Tsize;
+		Tsize += Obj[i].e.text;
+	}
+
+	for (i = 0; i < Nobj; i++) {
+		Obj[i].dbase = Tbase + Tsize + Dsize;
+		Dsize += Obj[i].e.data;
+	}
+
+	for (i = 0; i < Nobj; i++) {
+		Obj[i].bbase = Tbase + Tsize + Dsize + Bsize;
+		Bsize += Obj[i].e.bss;
+	}
+
+	/* Now every defined symbol's final value: its object's segment base
+	 * plus where it sat inside that segment. */
+	for (i = 0; i < Nobj; i++) {
+		long ns = vo_nsyms(&Obj[i].e), k;
+
+		for (k = 0; k < ns; k++) {
+			struct vo_sym s;
+			int g, ty;
+
+			if (!vo_sym_at(Obj[i].d, Obj[i].n, &Obj[i].e, k, &s)
+			    || !s.name[0])
+				continue;
+
+			if (!(s.type & VO_N_EXT) || (s.type & VO_N_STAB))
+				continue;
+
+			ty = s.type & VO_N_TYPE;
+
+			if (ty == VO_N_UNDF)
+				continue;
+
+			g = find_gsym(s.name);
+
+			if (g < 0)
+				continue;
+
+			Gsym[g].value = s.value + seg_delta(&Obj[i], (uint32_t)ty);
+			Gsym[g].defined = 1;
+		}
+	}
+
+	/* Common blocks get storage after bss, in the order first seen. */
+	for (j = 0; j < Ngsym; j++)
+		if (!Gsym[j].defined && Gsym[j].common) {
+			Gsym[j].value = Tbase + Tsize + Dsize + Bsize;
+			Bsize += (Gsym[j].size + 3) & ~3u;
+			Gsym[j].defined = 1;
+		}
+
+	text = calloc(1, (size_t)(Tsize ? Tsize : 1));
+	data = calloc(1, (size_t)(Dsize ? Dsize : 1));
+
+	if (!text || !data)
+		die("out of memory");
+
+	for (i = 0; i < Nobj; i++) {
+		struct obj *o = &Obj[i];
+		long rbase = o->e.txtoff + (long)o->e.text + (long)o->e.data;
+
+		memcpy(text + toff, o->d + o->e.txtoff, (size_t)o->e.text);
+		memcpy(data + doff, o->d + o->e.txtoff + o->e.text,
+		       (size_t)o->e.data);
+		relocate(o, text + toff, (long)o->e.text, rbase, o->e.trsize,
+			 o->tbase);
+		relocate(o, data + doff, (long)o->e.data,
+			 rbase + (long)o->e.trsize, o->e.drsize, o->dbase);
+		toff += o->e.text;
+		doff += o->e.data;
+	}
+
+	if (Entrysym) {
+		int g = find_gsym(Entrysym);
+
+		if (g < 0 || !Gsym[g].defined)
+			die("-e %s: undefined", Entrysym);
+
+		entry = Gsym[g].value;
+	}
+	else
+		entry = Tbase;
+
+	if (Errors)
+		die("%d error%s", Errors, Errors == 1 ? "" : "s");
+
+	{
+		unsigned char h[VO_EXECSZ];
+		unsigned char *syms = NULL;
+		char *strs = NULL;
+		long symn = 0, strn = 4;
+
+		if (!Sflag) {
+			int k;
+
+			syms = malloc((size_t)Ngsym * VO_NL_BSD + 1);
+			strs = malloc(64 + (size_t)Ngsym * 260);
+
+			if (!syms || !strs)
+				die("out of memory");
+
+			for (k = 0; k < Ngsym; k++) {
+				size_t l = strlen(Gsym[k].name) + 1;
+
+				if (!Gsym[k].defined)
+					continue;
+
+				ple32(syms + symn, (uint32_t)strn);
+				syms[symn + 4] = (unsigned char)(VO_N_TEXT | VO_N_EXT);
+				syms[symn + 5] = 0;
+				syms[symn + 6] = syms[symn + 7] = 0;
+				ple32(syms + symn + 8, Gsym[k].value);
+				memcpy(strs + strn, Gsym[k].name, l);
+				strn += (long)l;
+				symn += VO_NL_BSD;
+			}
+
+			ple32((unsigned char *)strs, (uint32_t)strn);
+		}
+		else
+			strn = 0;
+
+		memset(h, 0, sizeof h);
+		ple32(h, 0407);
+		ple32(h + 4, Tsize);
+		ple32(h + 8, Dsize);
+		ple32(h + 12, Bsize);
+		ple32(h + 16, (uint32_t)symn);
+		ple32(h + 20, entry);
+
+		out = fopen(Outname, "wb");
+
+		if (!out)
+			die("%s: %s", Outname, strerror(errno));
+
+		fwrite(h, 1, sizeof h, out);
+		fwrite(text, 1, (size_t)Tsize, out);
+		fwrite(data, 1, (size_t)Dsize, out);
+
+		if (symn)
+			fwrite(syms, 1, (size_t)symn, out);
+
+		if (strn)
+			fwrite(strs, 1, (size_t)strn, out);
+
+		fclose(out);
+		chmod(Outname, 0755);
+	}
+
+	return 0;
+}
