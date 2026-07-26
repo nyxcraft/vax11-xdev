@@ -1,0 +1,316 @@
+/*
+ * vax11-objcopy -- copy a VAX object, optionally into the other personality.
+ *
+ * usage: vax11-objcopy [-O FORMAT] [-S] [-g] [-j SEG] in [out]
+ *          -O a.out-bsd | a.out-sys3 | binary
+ *          -S  drop the symbol table and relocation
+ *          -g  drop only the debugger entries
+ *          -j text | data     write just that segment, raw
+ *
+ * The interesting operation is -O between the two a.out flavours, because they
+ * disagree about the two things an object is mostly made of:
+ *
+ *   header   BSD's magic is a 4-byte int; System III's is a 2-byte short with
+ *            a_stamp behind it.  Same 32 bytes, different meaning.
+ *   symbols  BSD is 12 bytes with an index into a string table; System III is
+ *            16 with the name inside, and no string table at all.
+ *
+ * Converting toward System III therefore TRUNCATES names to eight characters,
+ * and truncation can collide: two symbols that differ only after the eighth
+ * character become one name with two values, which a later link resolves
+ * silently and wrongly.  That is reported, not swallowed -- it is the one thing
+ * about this conversion a caller cannot discover afterwards.
+ */
+#include <sys/stat.h>
+#include <errno.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "vaxobj.h"
+
+static const char *Prog = "vax11-objcopy";
+static int Sflag, Gflag;
+static const char *Ofmt, *Jseg;
+
+static void
+die(const char *fmt, ...)
+{
+	va_list ap;
+
+	fprintf(stderr, "%s: ", Prog);
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	fputc('\n', stderr);
+	exit(1);
+}
+
+static void
+ple32(unsigned char *p, uint32_t v)
+{
+	p[0] = (unsigned char)v;
+	p[1] = (unsigned char)(v >> 8);
+	p[2] = (unsigned char)(v >> 16);
+	p[3] = (unsigned char)(v >> 24);
+}
+
+static void
+ple16(unsigned char *p, uint32_t v)
+{
+	p[0] = (unsigned char)v;
+	p[1] = (unsigned char)(v >> 8);
+}
+
+static int
+keep(const struct vo_sym *s)
+{
+	if (Sflag)
+		return 0;
+
+	if (Gflag && (s->type & VO_N_STAB))
+		return 0;
+
+	return 1;
+}
+
+int
+main(int argc, char **argv)
+{
+	struct stat sb;
+	FILE *f;
+	unsigned char *d, *out;
+	struct vo_exec e;
+	enum vo_fmt to;
+	long n, i, ns, symn = 0, strn = 0, outn, hdr;
+	unsigned char *syms;
+	char *strs;
+	const char *in, *dst;
+	int nkept = 0, ncollide = 0, argi = 1;
+
+	for (; argi < argc && argv[argi][0] == '-' && argv[argi][1]; argi++) {
+		if (!strcmp(argv[argi], "-O") && argi + 1 < argc)
+			Ofmt = argv[++argi];
+		else if (!strcmp(argv[argi], "-j") && argi + 1 < argc)
+			Jseg = argv[++argi];
+		else if (!strcmp(argv[argi], "-S"))
+			Sflag = 1;
+		else if (!strcmp(argv[argi], "-g"))
+			Gflag = 1;
+		else {
+			fprintf(stderr,
+				"usage: %s [-O a.out-bsd|a.out-sys3|binary] "
+				"[-S] [-g] [-j text|data] in [out]\n", Prog);
+			return 2;
+		}
+	}
+
+	if (argi >= argc) {
+		fprintf(stderr, "usage: %s [-O FORMAT] [-S] [-g] [-j SEG] in [out]\n",
+			Prog);
+		return 2;
+	}
+
+	in = argv[argi++];
+	dst = (argi < argc) ? argv[argi] : in;
+
+	if (stat(in, &sb) != 0 || !(f = fopen(in, "rb")))
+		die("%s: %s", in, strerror(errno));
+
+	n = (long)sb.st_size;
+	d = malloc((size_t)(n ? n : 1));
+
+	if (!d || fread(d, 1, (size_t)n, f) != (size_t)n)
+		die("%s: read failed", in);
+
+	fclose(f);
+
+	if (!vo_detect(d, n, &e))
+		die("%s: not a VAX object", in);
+
+	if (e.fmt == VO_ELF32)
+		die("%s: ELF32 -- not handled yet", in);
+
+	/* -j and -O binary both mean "just the bytes", which needs no header at
+	 * all and so short-circuits everything below. */
+	if (Jseg || (Ofmt && !strcmp(Ofmt, "binary"))) {
+		long off = e.txtoff, len = (long)e.text + (long)e.data;
+		FILE *o;
+
+		if (Jseg && !strcmp(Jseg, "data")) {
+			off = e.txtoff + (long)e.text;
+			len = (long)e.data;
+		}
+		else if (Jseg && !strcmp(Jseg, "text"))
+			len = (long)e.text;
+		else if (Jseg)
+			die("-j: want text or data");
+
+		o = fopen(dst, "wb");
+
+		if (!o)
+			die("%s: %s", dst, strerror(errno));
+
+		fwrite(d + off, 1, (size_t)len, o);
+		fclose(o);
+		return 0;
+	}
+
+	to = e.fmt;
+
+	if (Ofmt) {
+		if (!strcmp(Ofmt, "a.out-bsd"))
+			to = VO_AOUT_BSD;
+		else if (!strcmp(Ofmt, "a.out-sys3"))
+			to = VO_AOUT_SYS3;
+		else
+			die("-O: want a.out-bsd, a.out-sys3 or binary");
+	}
+
+	ns = vo_nsyms(&e);
+	syms = malloc((size_t)(ns ? ns * VO_NL_SYS3 : 1));
+	strs = malloc((size_t)n + 4);
+
+	if (!syms || !strs)
+		die("out of memory");
+
+	ple32((unsigned char *)strs, 0);
+	strn = 4;
+
+	for (i = 0; i < ns; i++) {
+		struct vo_sym s;
+		unsigned char *q;
+
+		if (!vo_sym_at(d, n, &e, i, &s) || !keep(&s))
+			continue;
+
+		q = syms + symn;
+
+		if (to == VO_AOUT_SYS3) {
+			size_t l = strlen(s.name);
+			long k;
+
+			memset(q, 0, VO_NL_SYS3);
+			memcpy(q, s.name, l > VO_S3_NAMSZ ? VO_S3_NAMSZ : l);
+
+			/* Truncation is lossy and can collide.  Say so: a
+			 * caller cannot recover the original name afterwards,
+			 * and two symbols sharing eight characters become one
+			 * that a later link resolves silently and wrongly. */
+			if (l > VO_S3_NAMSZ) {
+				for (k = 0; k < symn; k += VO_NL_SYS3)
+					if (!memcmp(syms + k, q, VO_S3_NAMSZ)) {
+						fprintf(stderr,
+							"%s: %s: `%s' collides "
+							"with an earlier symbol "
+							"at eight characters\n",
+							Prog, in, s.name);
+						ncollide++;
+						break;
+					}
+
+				if (k >= symn)
+					fprintf(stderr,
+						"%s: %s: `%s' truncated to `%.8s'\n",
+						Prog, in, s.name, s.name);
+			}
+
+			q[8] = (unsigned char)s.type;
+			q[9] = (unsigned char)s.other;
+			ple16(q + 10, (uint32_t)s.desc);
+			ple32(q + 12, s.value);
+			symn += VO_NL_SYS3;
+		}
+		else {
+			size_t l = strlen(s.name) + 1;
+
+			ple32(q, (uint32_t)strn);
+			q[4] = (unsigned char)s.type;
+			q[5] = (unsigned char)s.other;
+			ple16(q + 6, (uint32_t)s.desc);
+			ple32(q + 8, s.value);
+			memcpy(strs + strn, s.name, l);
+			strn += (long)l;
+			symn += VO_NL_BSD;
+		}
+
+		nkept++;
+	}
+
+	if (to == VO_AOUT_SYS3)
+		strn = 0;
+	else
+		ple32((unsigned char *)strs, (uint32_t)strn);
+
+	/* Relocation survives a format change unaltered -- it is the one part
+	 * both flavours lay out identically -- but not -S, which is what makes
+	 * a stripped object unlinkable. */
+	{
+		long rel = Sflag ? 0 : (long)e.trsize + (long)e.drsize;
+		long relsrc = e.txtoff + (long)e.text + (long)e.data;
+
+		hdr = e.txtoff;
+		outn = hdr + (long)e.text + (long)e.data + rel + symn + strn;
+		out = calloc(1, (size_t)outn);
+
+		if (!out)
+			die("out of memory");
+
+		memcpy(out, d, (size_t)hdr);
+		memcpy(out + hdr, d + e.txtoff, (size_t)(e.text + e.data));
+
+		if (rel)
+			memcpy(out + hdr + e.text + e.data, d + relsrc, (size_t)rel);
+
+		if (symn)
+			memcpy(out + hdr + e.text + e.data + rel, syms, (size_t)symn);
+
+		if (strn)
+			memcpy(out + hdr + e.text + e.data + rel + symn, strs,
+			       (size_t)strn);
+
+		/* The header last, because the magic's WIDTH is what changes.
+		 * Writing a 4-byte BSD magic over a System III header would
+		 * clear a_stamp; writing a 2-byte one over a BSD header would
+		 * leave the old top half in place. */
+		if (to == VO_AOUT_SYS3) {
+			ple16(out, e.magic);
+			ple16(out + 2, e.stamp ? e.stamp : 0);
+		}
+		else
+			ple32(out, e.magic);
+
+		ple32(out + 16, (uint32_t)symn);
+		ple32(out + 24, Sflag ? 0 : e.trsize);
+		ple32(out + 28, Sflag ? 0 : e.drsize);
+	}
+
+	{
+		char tmp[1200];
+		FILE *o;
+
+		snprintf(tmp, sizeof tmp, "%s.objcopy.tmp", dst);
+		o = fopen(tmp, "wb");
+
+		if (!o)
+			die("%s: %s", tmp, strerror(errno));
+
+		fwrite(out, 1, (size_t)outn, o);
+		fclose(o);
+		chmod(tmp, sb.st_mode & 07777);
+
+		if (rename(tmp, dst) != 0)
+			die("%s: %s", dst, strerror(errno));
+	}
+
+	if (ncollide)
+		fprintf(stderr, "%s: %s: %d name collision%s after truncation\n",
+			Prog, in, ncollide, ncollide == 1 ? "" : "s");
+
+	free(out);
+	free(syms);
+	free(strs);
+	free(d);
+	return ncollide ? 1 : 0;
+}

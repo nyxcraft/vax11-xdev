@@ -1,0 +1,78 @@
+#!/bin/sh
+here=$(cd "$(dirname "$0")" && pwd); BIN="$here/../../../bin"
+OC="$BIN/vax11-objcopy" NM="$BIN/vax11-nm" OD="$BIN/vax11-objdump"
+AS="$BIN/vax11-as" DAS="$BIN/vax11-das"
+fail=0; tmp=$(mktemp -d) || exit 1; trap 'rm -rf "$tmp"' EXIT
+ok()  { printf '%-11s ok    %s\n' "$1" "$2"; }
+bad() { printf '%-11s FAIL  %s\n' "$1" "$2"; fail=1; }
+
+cat > "$tmp/s.s" <<'EOF'
+	.globl	_alpha
+	.globl	_shared
+	.text
+_alpha:	.word	0
+	movl	$7,r0
+	ret
+	.data
+_shared: .long	42
+EOF
+(cd "$tmp" && "$AS" -o s.o s.s) || exit 1
+
+# ---- 1: BSD -> System III --------------------------------------------
+"$OC" -O a.out-sys3 "$tmp/s.o" "$tmp/a3.o" 2>/dev/null
+f=$("$OD" -f "$tmp/a3.o" | grep -c 'a.out-sys3')
+g=$("$NM" "$tmp/a3.o" | tr -s ' ' | awk '{print $NF}' | tr '\n' ' ')
+{ [ "$f" = 1 ] && [ "$g" = "_alpha _shared " ]; } \
+	&& ok to-sys3 "converted, names moved inline, values intact" \
+	|| bad to-sys3 "format $f, symbols [$g]"
+
+# ---- 2: and back again -----------------------------------------------
+# The round trip is the real check: it exercises both directions, and the
+# symbol values have to survive a change of entry size AND of where the name
+# lives.
+"$OC" -O a.out-bsd "$tmp/a3.o" "$tmp/b.o" 2>/dev/null
+"$NM" "$tmp/s.o" > "$tmp/n1"; "$NM" "$tmp/b.o" > "$tmp/n2"
+cmp -s "$tmp/n1" "$tmp/n2" \
+	&& ok round-trip "bsd -> sys3 -> bsd reproduces the symbol table" \
+	|| bad round-trip "the symbols changed"
+
+# ---- 3: the text is untouched by a format change ----------------------
+"$DAS" "$tmp/s.o" 2>/dev/null | grep -E '^[[:space:]]+[0-9a-f]{8}:' > "$tmp/d1"
+"$DAS" "$tmp/b.o" 2>/dev/null | grep -E '^[[:space:]]+[0-9a-f]{8}:' > "$tmp/d2"
+if cmp -s "$tmp/d1" "$tmp/d2" && [ -s "$tmp/d1" ]; then
+	ok text "instructions identical across the conversion"
+else
+	bad text "the text changed"
+fi
+
+# ---- 4: truncation is REPORTED, not silent ---------------------------
+# Eight characters is all System III has.  Two symbols that differ only after
+# the eighth become one name with two values, and a later link resolves that
+# silently and wrongly -- so it must be loud here, where it can still be seen.
+cat > "$tmp/l.s" <<'EOF'
+	.globl	_verylongname_one
+	.globl	_verylongname_two
+	.text
+_verylongname_one: .word 0
+_verylongname_two: .word 0
+EOF
+(cd "$tmp" && "$AS" -o l.o l.s)
+err=$("$OC" -O a.out-sys3 "$tmp/l.o" "$tmp/l3.o" 2>&1); rc=$?
+{ echo "$err" | grep -q collides && [ "$rc" != 0 ]; } \
+	&& ok collision "the 8-character collision is reported and exits non-zero" \
+	|| bad collision "rc=$rc, said [$err]"
+
+# ---- 5: -S drops symbols and relocation -------------------------------
+"$OC" -S "$tmp/s.o" "$tmp/st.o"
+n=$("$NM" "$tmp/st.o" 2>/dev/null | wc -l)
+[ "$n" = 0 ] && ok strip "-S removed the symbol table" || bad strip "$n symbols left"
+
+# ---- 6: -j extracts a segment raw -------------------------------------
+"$OC" -j text "$tmp/s.o" "$tmp/t.bin"
+want=$("$OD" -h "$tmp/s.o" | awk '$1=="text" && $2 ~ /^[0-9]+$/ {print $2}')
+got=$(stat -c%s "$tmp/t.bin")
+[ "$got" = "$want" ] \
+	&& ok extract "-j text wrote exactly the text segment ($got bytes)" \
+	|| bad extract "wrote $got bytes, header says $want"
+
+[ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

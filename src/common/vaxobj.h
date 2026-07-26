@@ -167,6 +167,31 @@ vo_detect(const unsigned char *d, long n, struct vo_exec *e)
 	return 1;
 }
 
+/* Relocation is the one place the two flavours agree.  Eight bytes: a longword
+ * address, then r_symbolnum:24, r_pcrel:1, r_length:2, r_extern:1 packed into
+ * the next longword.  System III names one of the four spare bits r_offset;
+ * BSD leaves all four unused.  Same layout either way, so one decoder does. */
+#define VO_RELSZ 8
+
+struct vo_reloc {
+	uint32_t address;
+	uint32_t symbolnum;
+	int	 pcrel, length, extern_, offset;
+};
+
+static inline void
+vo_reloc_at(const unsigned char *d, long off, struct vo_reloc *r)
+{
+	uint32_t w = vo_le32(d + off + 4);
+
+	r->address = vo_le32(d + off);
+	r->symbolnum = w & 0xffffff;
+	r->pcrel = (int)((w >> 24) & 1);
+	r->length = (int)((w >> 25) & 3);
+	r->extern_ = (int)((w >> 27) & 1);
+	r->offset = (int)((w >> 28) & 1); /* System III only; spare in BSD */
+}
+
 static inline const char *
 vo_fmt_name(enum vo_fmt f)
 {
