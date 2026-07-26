@@ -1,7 +1,7 @@
 # apsim design documentation
 
 `apsim` (`vax11-apsim`) is a user-mode VAX simulator: it runs unmodified VAX
-Unix `a.out` and ELF binaries — from 7th Edition and 3BSD through 4.1/4.2/4.3
+Unix `a.out` and ELF binaries — from 32V and 3BSD through 4.1/4.2/4.3
 BSD, System III, System V R2, and NetBSD 10 — on a modern little-endian LP64
 Linux host, by interpreting VAX machine instructions and translating the
 guest's `chmk` (change-mode-to-kernel) system calls into host system calls in

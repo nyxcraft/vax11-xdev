@@ -377,7 +377,7 @@ personality flags.
 | `4.2` / `42` | `Kern = 42` | 4.2BSD |
 | `4.1` / `41` | `Kern = 41` | 4.1BSD (**default**) |
 | `3` | `Kern = 30` | 3BSD |
-| `v7` | `Kern = 7` | Version 7 |
+| `v7` | `Kern = 7` | the V7-lineage ABI (on VAX: 32V) |
 
 `Kern` (declared `int Kern = 41` in `apsim_io.c`) names the BSD era. The only
 ABI default it selects that is not already disambiguated by syscall number is
@@ -385,6 +385,14 @@ the on-disk **directory format**: `Dir42 = (Kern >= 42)` unless `APSIM_DIRFMT`
 overrides it (the V7/4.1 16-byte record vs the 4.2 `struct direct`; see
 [08](08-io-filesystem.md)). v7/3bsd/4.1 share one indistinguishable a.out ABI,
 so the real split is ≤4.1 vs ≥4.2.
+
+> **On the name `v7`.** There was no 7th Edition Unix for the VAX: V7 (1979) is
+> a PDP-11 system, and its VAX port was **UNIX/32V**, from which 3BSD in turn
+> derived. So `v7` here names an *ABI lineage* — the pre-4.2 syscall numbering
+> and the 16-byte directory record — and not a population of binaries, which on
+> this architecture came from 32V. The label is kept because it is what the
+> era is universally called; it should not be read as a claim that VAX 7th
+> Edition binaries exist.
 
 The loader (`apsim_load.c`) refines this per image:
 

@@ -4,7 +4,7 @@
 little-endian LP64 Linux host: it interprets VAX *user*-mode instructions and
 translates the guest's `chmk` (change-mode-to-kernel) system calls into host
 system calls in the same process, resolving guest paths under a bundled root
-directory. It spans the `a.out` lineage — 7th Edition and 3BSD through
+directory. It spans the `a.out` lineage — 32V and 3BSD through
 4.1/4.2/4.3 BSD, System III, and System V R2 — and statically- and
 dynamically-linked **ELF32** binaries from **NetBSD 10/vax**, which share the
 same instruction set and `chmk` ABI.

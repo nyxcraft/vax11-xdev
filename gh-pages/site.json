@@ -1,7 +1,7 @@
 {
   "site_name": "vax11-unix-xdev",
   "site_tagline": "Host-side VAX-11 cross-development tools: assemble, disassemble, and run VAX Unix.",
-  "site_description": "Three tools that share one VAX ISA source of truth \u2014 an assembler, a disassembler, and a user-mode simulator that runs unmodified VAX Unix binaries, from 7th Edition through NetBSD 10, on a modern Linux host.",
+  "site_description": "Three tools that share one VAX ISA source of truth \u2014 an assembler, a disassembler, and a user-mode simulator that runs unmodified VAX Unix binaries, from 32V and 3BSD through NetBSD 10, on a modern Linux host.",
   "github_href": "https://github.com/nyxcraft/vax11-unix-xdev",
   "copyright": "Nicholas J. Kisseberth",
   "status": "alpha",
@@ -25,7 +25,7 @@
       "id": "apsim",
       "name": "vax11-apsim",
       "tagline": "User-mode VAX-11 Unix simulator",
-      "blurb": "Interprets VAX instructions and translates the guest's chmk system calls into host ones, in the same process. Runs unmodified binaries from 7th Edition and 3BSD through 4.1/4.2/4.3BSD, System III/V R2, and the NetBSD 10/vax ELF userland \u2014 dynamic linking, real threads, job control, gdb."
+      "blurb": "Interprets VAX instructions and translates the guest's chmk system calls into host ones, in the same process. Runs unmodified binaries from 32V and 3BSD through 4.1/4.2/4.3BSD, System III/V R2, and the NetBSD 10/vax ELF userland \u2014 dynamic linking, real threads, job control, gdb."
     }
   ],
   "docs": [

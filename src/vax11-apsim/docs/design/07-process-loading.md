@@ -81,7 +81,7 @@ auto-detection when the variable is unset or contains `auto`:
 | `4.2` / `42` | `Kern = 42` | 4.2BSD |
 | `4.1` / `41` | `Kern = 41` | 4.1BSD |
 | contains `3` | `Kern = 30` | 3BSD |
-| `v7` / `V7` | `Kern = 7` | 7th Edition |
+| `v7` / `V7` | `Kern = 7` | the V7-lineage ABI (on VAX: 32V) |
 
 `Kern` defaults to `41` (defined in `apsim_io.c`), `Guid`/`Ggid` to `1`
 (`apsim_signal.c`); `KernAuto`, `Knetbsd`, `Ksys3`, `Ksvr2`, `ForceNetbsd`,
