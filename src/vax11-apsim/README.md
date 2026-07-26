@@ -21,6 +21,7 @@ each distribution's own `syscall.h`, not inferred:
 | `uname` | 158 | the `utsname` struct, which Ultrix gives its own number instead of routing through System III's `utssys`. Its five fields are `SYS_NMLN` = **32** bytes each, not the 9 of early System V |
 | `getmnt` | 163 | what `df` uses — 4.2BSD had no `statfs`, so DEC added this instead. Answers from the host `statvfs`, as one filesystem. 3.0 added a *mode* argument; mode 0 is the older call, which 2.0's `df` passes |
 | `getdirentries` | 164 | 4.2 read directories with `read()`; Ultrix added this call, and its `getwd()` uses it — which is why `pwd` was the first thing to fail |
+| `exportfs` | 168 | new in 2.2. **Refused with `EPERM`** — apsim has no NFS server for a client to reach, and unlike the domain name there is no read-back that would make a discarded call self-consistent, so success would be a claim rather than a simplification |
 | `getdomainname` | 169 | answers from `APSIM_DOMAIN`; `setdomainname` (170) is accepted and discarded |
 | `getsysinfo` | 256 | new in 3.0. By 4.x the startup code asks for `GSI_PROG_ENV` before `main()`, so without it *every* 4.5 binary stops before doing anything |
 
@@ -44,9 +45,13 @@ The counts are a floor, not a guarantee.
 | Ultrix-32 1.1 (1985) | plain 4.2BSD | **250 of 250** |
 | Ultrix-32M 1.2 (1986) | + System V IPC, `uname` | **114 of 114** † |
 | Ultrix-32 2.0 | + `getdirentries`, `getmnt` | **271 of 271** |
-| Ultrix-32 2.2 (1987) | + `exportfs` | **306 of 306** |
+| Ultrix-32 2.2 (1987) | + `exportfs` | **306 of 306** ‡ |
 | Ultrix-32 3.0 | + 4.3BSD features, POSIX | **336 of 336** |
 | Ultrix-32 4.5 | 4.3BSD | **205 of 209** |
+
+‡ 2.2's one new call, `exportfs`, is *not* exercised by that 306: its only
+caller is `mountd`, which checks for root, finds it is not, and exits after
+three syscalls. A clean sweep means nothing called it, not that it works.
 
 † 1.2's media are 38 RX50 floppies holding subset kits, not a root filesystem:
 `/bin/sh`, `echo`, `date` and `pwd` are on none of them, so its 114 is a smaller

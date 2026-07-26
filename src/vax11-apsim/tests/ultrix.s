@@ -54,6 +54,10 @@
  *  14  mode 0 -- the call as it stood before 3.0 added the mode argument, which
  *      2.0's df passes -- walks the table like STAT_MANY rather than being
  *      rejected as an invalid mode
+ *  15  exportfs is refused with EPERM, not ENOSYS and not success.  apsim has
+ *      no NFS server for a client to reach, and unlike setdomainname there is
+ *      no read-back that would make a discarded call self-consistent, so
+ *      reporting success would be a claim rather than a simplification
  *
  * 4.2 struct direct: d_ino(4) d_reclen(2) d_namlen(2) d_name[].
  * ENOTDIR 20, EINVAL 22.  4.2 numbering: exit=1 write=4 open=5 close=6 creat=8
@@ -383,6 +387,19 @@ _main:
 	jeql	fail			/* advanced, like _MANY */
 	cmpl	fsd+28,$0
 	jeql	fail			/* and actually filled in */
+
+	/* --- 15: exportfs(168) is refused on privilege --- */
+	movl	$15,r11
+	pushl	$0			/* exflags */
+	pushl	$0			/* rootuid */
+	pushab	dname			/* name */
+	pushl	$3
+	movl	sp,ap
+	chmk	$168
+	jcc	fail			/* must FAIL... */
+	cmpl	r0,$1			/* ...with EPERM, not ENOSYS(78): the call
+					 * exists on Ultrix, it is not permitted */
+	jneq	fail
 
 	jsb	cleanup
 	pushl	$3			/* write(1,"ok\n",3) */

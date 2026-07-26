@@ -4990,6 +4990,38 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
+		case 168: /* exportfs(name, rootuid, exflags) [Ultrix 2.2 and later]
+			   *
+			   * Makes a local filesystem mountable by a remote NFS
+			   * client.  Refused, and deliberately: apsim is one
+			   * process serving one guest, with no NFS server and no
+			   * mount table, so there is nothing for a client to
+			   * reach.  This is the one place where accepting and
+			   * discarding -- what setdomainname below does -- would
+			   * be the wrong shape.  That works because a guest reads
+			   * its domain back through getdomainname and gets a
+			   * consistent answer; an export has no read-back, its
+			   * only effect is on machines that cannot exist here, so
+			   * success would be a claim rather than a simplification.
+			   * mountd(8) would then answer MOUNT requests for a
+			   * filesystem nothing can serve.
+			   *
+			   * EPERM, not ENOSYS: Ultrix has this call.  Refusing on
+			   * privilege is both true for an unprivileged guest and
+			   * the answer mountd is written to cope with -- it is
+			   * what a non-root invocation gets on real hardware.
+			   *
+			   * Gated like the rest: NetBSD spends 168 on
+			   * __futex_get_robust_list.
+			   */
+			if (!Kultrix) {
+				e = ENOSYS;
+				break;
+			}
+
+			e = EPERM;
+			break;
+
 		case 169: /* getdomainname(name, namelen) [Ultrix] */
 		case 170: { /* setdomainname(name, namelen) [Ultrix] -- accepted and
 				* discarded: the host's domain is not the guest's to
