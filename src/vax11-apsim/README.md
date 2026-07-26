@@ -53,7 +53,7 @@ The counts are a floor, not a guarantee.
 | Ultrix-32M 1.2 (1986) | + System V IPC, `uname` | **114 of 114** † |
 | Ultrix-32 2.0 | + `getdirentries`, `getmnt` | **271 of 271** |
 | Ultrix-32 2.2 (1987) | + `exportfs` | **306 of 306** ‡ |
-| Ultrix-32 3.0 | + 4.3BSD features, POSIX | **336 of 336** |
+| Ultrix-32 3.0 | + 4.3BSD features, POSIX | **337 of 337** |
 | Ultrix-32 4.5 | 4.3BSD | **209 of 209** § |
 
 § 4.5 reads 209 of 209 only because the four calls it used to miss are now

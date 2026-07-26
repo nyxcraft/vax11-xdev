@@ -82,6 +82,14 @@ file 2 is a `dump(8)` root filesystem and everything after it is tar subsets —
 twenty of them for 2.2. Extracting only the tars costs about a third of the
 userland.
 
+Every distribution tape here has the same two-part shape and both parts are
+needed: **a `dump(8)` root filesystem** in an early file, then the subsets
+(tar on 2.0/2.2, `compress`ed tar on 3.0). Taking only the subsets is the
+mistake that cost 2.0 a third of its userland, and on 3.0 it silently omitted
+`/bin/sh`, `/bin/init` and `/etc/passwd` — the root filesystem holds what no
+installable subset does. Check the early files for `01 00 00 00` at offset 0,
+which is `dump`'s `TS_TAPE`, before assuming a tape is all tar.
+
 **2.3 is not in this table, and cannot be.** The only thing under
 `ultrix/2.3` is `BB-LV81A-BE_Ultrix-32_2.3_UWS_1.2_88` — an update kit
 bundled with Worksystem Software, about 1 MB: 55 files, mostly patched kernel
