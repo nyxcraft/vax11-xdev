@@ -44,6 +44,7 @@ The counts are a floor, not a guarantee.
 | Ultrix-32 1.1 (1985) | plain 4.2BSD | **250 of 250** |
 | Ultrix-32M 1.2 (1986) | + System V IPC, `uname` | **114 of 114** † |
 | Ultrix-32 2.0 | + `getdirentries`, `getmnt` | **271 of 271** |
+| Ultrix-32 2.2 (1987) | + `exportfs` | **306 of 306** |
 | Ultrix-32 3.0 | + 4.3BSD features, POSIX | **336 of 336** |
 | Ultrix-32 4.5 | 4.3BSD | **205 of 209** |
 

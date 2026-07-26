@@ -53,6 +53,7 @@ vintage binaries include `rm`, `dd` and `newfs`.
 | Ultrix-32 1.1 | `usr/include/syscall.h` | bitsavers `ultrix/1.1`, `BB-FP05A-BE_ULT32_1.1_UPD85`; cross-checked against `ultrix-32_1.1_sys_sw_1of2` |
 | Ultrix-32M 1.2 | `usr/include/syscall.h` | bitsavers `ultrix/1.2`, the 38 RX50 floppy images — see [`extract/`](extract/) |
 | Ultrix-32 2.0 | `usr/include/syscall.h` | bitsavers `ultrix/2.0`, the SUPPORTED tape (`AQ-JU85B-BE`) — file 2 is a `dump(8)` root, files 3–20 are tar subsets, and **all** of them are needed |
+| Ultrix-32 2.2 | `usr/include/syscall.h` | bitsavers `ultrix/2.2`, the Supported tape (`BB-JU92C-BE`) — same shape as 2.0's |
 | Ultrix-32 3.0 | `usr/include/syscall.h` | bitsavers `ultrix/3.0`, `Ultrix-32_3.0_supp.tap.gz`, subset `ULTBASE030` |
 | Ultrix-32 4.5 | `usr/sys/h/syscall.h` | `Ultrix_VAX_4.5.img` (fsck.technology), setld subsets `ULTBASE450`/`ULTBIN450`; `/usr/include/syscall.h` there is a dangling symlink |
 | NetBSD 10/vax | `usr/include/sys/syscall.h` | the rescue sets, `tests/netbsd/fetch-sets.sh` |
@@ -69,11 +70,17 @@ Before 4.2BSD there is no `syscall.h` at all. Asking for "the header" for 3BSD
 or System III has no answer; the numbers live in libc's stubs and the kernel's
 dispatch table, and those are what is read here.
 
-Not every tape is worth extracting. `ultrix/2.0`'s **SA** tape
-(`AQ-JU00B-BE`) is the standalone bootstrap — `Ultrixload` plus a generic
-kernel, about 1 MB, with no userland on it at all. Its only use here is as a
-second witness to the release: the kernel identifies itself as `Ultrix V2.0-1
-System #4`, built the same day as the one on the supported tape.
+Not every tape is worth extracting. The **SA** tapes (`AQ-JU00B-BE` for 2.0,
+`AQ-JU00C-BE` for 2.2) are the standalone bootstrap — `Ultrixload` plus a
+generic kernel, around 1 MB, with no userland on them at all and not one tar
+member. Their only use here is as a second witness to the release: each
+carries a kernel built the same day as the one on its supported tape
+(`Ultrix V2.0-1 System #4`; `Ultrix V2.2 System #2`).
+
+The **Supported** tape is the one that matters, and it needs taking whole:
+file 2 is a `dump(8)` root filesystem and everything after it is tar subsets —
+twenty of them for 2.2. Extracting only the tars costs about a third of the
+userland.
 
 ## Gaps
 
@@ -129,6 +136,7 @@ in hand:
 | 1.0, 1.1 | 113 | nothing — Berkeley's `syscall.h 4.13 83/08/11`, verbatim |
 | **1.2** | 125 | System V IPC individually at 151–157, `uname` **158**, `shmsys`, `plock`, `lockf`, `ustat` |
 | 2.0 | 132 | `getmnt` 163, `getdirentries` 164, the NFS group 165–167, `get`/`setdomainname` 169/170 |
+| 2.2 | 133 | `exportfs` 168, and nothing else — the one number between 2.0 and 3.0 |
 | 3.0 | 138 | `getsysinfo` 256 |
 | 4.5 | 144 | no new VAX numbers over 3.0 |
 
