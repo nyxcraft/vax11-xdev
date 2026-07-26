@@ -265,6 +265,26 @@ _main:
 	cmpl	tv,$0x3b9aca00		/* tv_sec > 1e9 (year 2001 floor) */
 	jleq	fail
 
+	/* ---- 14: vadvise(72) is accepted ------------------------------
+	 * 4.2BSD's paging hint.  It is advice, so "accepted and ignored" is
+	 * the whole of a correct implementation -- but it must be ACCEPTED,
+	 * not refused: Ultrix 1.0's fp(1) calls it before doing anything, and
+	 * an ENOSYS there was the single miss across that release's 217
+	 * binaries.  VA_ANOM = 1; any param is equally advisory.
+	 */
+	movl	$14,r11
+	movl	$1,al
+	movl	$1,al+4			/* VA_ANOM */
+	chmk	$72
+	jcs	fail
+	tstl	r0
+	jneq	fail
+
+	movl	$1,al			/* VA_NORM, the other direction */
+	movl	$0,al+4
+	chmk	$72
+	jcs	fail
+
 	/* ---- cleanup: unlink both scratch files (best effort) --------- */
 	movl	$1,al
 	movab	path,al+4

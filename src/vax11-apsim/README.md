@@ -9,10 +9,10 @@ directory. It spans the `a.out` lineage — 32V and 3BSD through
 dynamically-linked **ELF32** binaries from **NetBSD 10/vax**, which share the
 same instruction set and `chmk` ABI.
 
-**Ultrix — works, across 2.0, 3.0 and 4.5.** Ultrix-32 is 4.2BSD-lineage: the
-same `a.out`, the same instruction set, and a syscall interface that is 4.2 with
-DEC's own additions bolted on above it. Five calls were missing, all of them DEC
-additions that Ultrix numbers for itself. They are implemented now under
+**Ultrix — works, across 1.0, 2.0, 3.0 and 4.5.** Ultrix-32 is 4.2BSD-lineage:
+the same `a.out`, the same instruction set, and a syscall interface that is 4.2
+with DEC's own additions bolted on above it. Five calls were missing, all of them
+DEC additions that Ultrix numbers for itself. They are implemented now under
 `APSIM_KERNEL=ultrix` — a 4.2BSD base plus this handful. The numbers are from
 each distribution's own `syscall.h`, not inferred:
 
@@ -34,11 +34,20 @@ guarantee.
 
 | release | base | result |
 |---|---|---|
-| Ultrix-32 2.0 | 4.2BSD | **166 of 166** |
-| Ultrix-32 3.0 | 4.2BSD + 4.3 features | **327 of 327** |
+| Ultrix-32 1.0 (1984) | plain 4.2BSD | **217 of 217** |
+| Ultrix-32 2.0 | 4.2BSD + DEC additions | **166 of 166** |
+| Ultrix-32 3.0 | + 4.3BSD features, POSIX | **327 of 327** |
 | Ultrix-32 4.5 | 4.3BSD | **203 of 207** |
 
 `uname` reports release `4.5`; set `APSIM_ULTRIX` to report another.
+
+1.0 is the useful control. Its `syscall.h` stops at 150 and defines none of the
+five above — no `uname`, no `getdirentries`, not even a `uname` binary in
+`/bin` — so it is plain 4.2BSD wearing DEC's name, and the additions arrived
+later than the personality's own documentation once implied. The only call it
+needed was `vadvise` (72), which is 4.2's own paging hint and not a DEC addition
+at all; its one caller is `fp`, the 1983 Backus FP interpreter, which now runs
+(`+:<2,3>` → `5`).
 
 The four remaining on 4.5 are where a user-mode simulator genuinely runs out of
 things to stand in for, not a to-do list. `startcpu` and `stopcpu` are the

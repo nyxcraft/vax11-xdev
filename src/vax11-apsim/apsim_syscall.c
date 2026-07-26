@@ -3411,6 +3411,27 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
+		case 72: /* vadvise(param) -- 4.2BSD's paging hint, which 4.3 already
+			  * called "old" and every later header still marks as such.
+			  * Accepted and ignored, and that is not a stub: the call is
+			  * ADVICE about reference patterns, free for a kernel to
+			  * disregard, and apsim has no page replacement to advise.
+			  * The one caller in the corpus is fp(1), the FP interpreter,
+			  * on Ultrix 1.0 -- the sole miss across its 217 binaries.
+			  *
+			  * Not gated on Kultrix: 72 is generic 4.2BSD, not a DEC
+			  * addition.  Gated away from the AT&T personalities, whose
+			  * numbering has no relationship to this one -- the same
+			  * reason 73/74/75 below are gated.
+			  */
+			if (Ksys3 || Ksvr2) {
+				e = EINVAL;
+				break;
+			}
+
+			rv = 0;
+			break;
+
 		case 73: { /* munmap(addr, len) -- release the private pages in the range */
 			uint32_t addr = sysarg(argbase, 0), len = sysarg(argbase, 1);
 
