@@ -55,6 +55,7 @@ vintage binaries include `rm`, `dd` and `newfs`.
 | Ultrix-32 2.0 | `usr/include/syscall.h` | bitsavers `ultrix/2.0`, the SUPPORTED tape (`AQ-JU85B-BE`) — file 2 is a `dump(8)` root, files 3–20 are tar subsets, and **all** of them are needed |
 | Ultrix-32 2.2 | `usr/include/syscall.h` | bitsavers `ultrix/2.2`, the Supported tape (`BB-JU92C-BE`) — same shape as 2.0's |
 | Ultrix-32 3.0 | `usr/include/syscall.h` | bitsavers `ultrix/3.0`, `Ultrix-32_3.0_supp.tap.gz`, subset `ULTBASE030` |
+| ULTRIX 4.0 | `usr/sys/h/syscall.h` | bitsavers `ultrix/4.0`, `Ultrix_4.0_Supported`; `/usr/include/syscall.h` is a symlink here too |
 | Ultrix-32 4.5 | `usr/sys/h/syscall.h` | `Ultrix_VAX_4.5.img` (fsck.technology), setld subsets `ULTBASE450`/`ULTBIN450`; `/usr/include/syscall.h` there is a dangling symlink |
 | NetBSD 10/vax | `usr/include/sys/syscall.h` | the rescue sets, `tests/netbsd/fetch-sets.sh` |
 
@@ -155,12 +156,21 @@ is gated on `Kultrix` for this reason, and the gate is not belt-and-braces.
 **Ultrix 4.x's header describes two machines.** DEC shipped one `syscall.h`
 covering the VAX and the MIPS DECstation, and the arms disagree — `uname` is
 158 on VAX and 179 on MIPS, `getdirentries` 164 and 159. The blocks sit
-adjacent behind `#ifdef __mips` with no release number in sight, so the MIPS
-set reads convincingly as a later revision of the VAX one. It is not. Adopting
-it would put `setdomainname` on VAX 4.x's `mount`. `collect.py` takes the VAX
-arm, and tracks conditional *nesting* to do it: the `__mips` block contains an
+adjacent with no release number in sight, so the MIPS set reads convincingly
+as a later revision of the VAX one. It is not. Adopting it would put
+`setdomainname` on VAX 4.x's `mount`. `collect.py` takes the VAX arm, and
+tracks conditional *nesting* to do it: the mips block contains an
 `#ifdef notdef`, and a reader that treats the first `#endif` as the end of the
 arm quietly collects the MIPS numbers as VAX ones.
+
+The guard is not even spelled the same way twice: 4.0 writes `#ifdef mips`
+with `#else vax`, 4.5 writes `#ifdef __mips`. `collect.py` matches either, and
+the check that it worked is `uname` — 158 on VAX, 179 on MIPS, so a collector
+that has silently taken the wrong arm says 179 and is caught immediately.
+
+The **UWS** tapes (`AQ-D7190-JS_UWS_4.0A`, and 2.3's) are DECwindows: X11
+binaries and libraries in `UDW`/`UDT`/`UDX` subsets, carrying no `syscall.h`.
+The base OS is the `Supported` tape.
 
 **Ultrix 1.0 and 1.1 are not Ultrix, numerically.** Their `syscall.h` is
 byte-identical to 4.2BSD's — one SHA-256 covering all three, 113 numbers,
@@ -178,7 +188,8 @@ in hand:
 | 2.0 | 132 | `getmnt` 163, `getdirentries` 164, the NFS group 165–167, `get`/`setdomainname` 169/170 |
 | 2.2 | 133 | `exportfs` 168, and nothing else — the one number between 2.0 and 3.0 |
 | 3.0 | 138 | `getsysinfo` 256 |
-| 4.5 | 144 | no new VAX numbers over 3.0 |
+| 4.0 | 142 | the audit subsystem `audcntl`/`audgen` 252/253 and the multiprocessor pair `startcpu`/`stopcpu` 254/255 |
+| 4.5 | 144 | `utc_gettime`/`utc_adjtime` 233/234, and nothing else over 4.0 |
 
 1.2's header is DEC's own — `@(#)syscall.h 1.3 (ULTRIX) 6/28/85` sitting above
 the Berkeley line it was derived from, which is the same Berkeley line 1.1

@@ -54,6 +54,7 @@ The counts are a floor, not a guarantee.
 | Ultrix-32 2.0 | + `getdirentries`, `getmnt` | **271 of 271** |
 | Ultrix-32 2.2 (1987) | + `exportfs` | **306 of 306** ‡ |
 | Ultrix-32 3.0 | + 4.3BSD features, POSIX | **337 of 337** |
+| ULTRIX 4.0 (1990) | + audit, multiprocessor calls | **404 of 404** |
 | Ultrix-32 4.5 | 4.3BSD | **209 of 209** § |
 
 § 4.5 reads 209 of 209 only because the four calls it used to miss are now
@@ -98,8 +99,8 @@ back out of a tape or disk image.
 that and reports anything that would fall through to a silent `ENOSYS`. Ten of
 the 31 are answered by *refusing*, on purpose, and that is not the same as
 implementing them: the NFS server group (165–168), the audit subsystem
-(252/253), the multiprocessor pair (254/255), and the two undocumented UTC
-calls (233/234). `startcpu` and `stopcpu` are the commands whose entire job is
+(252/253, new in 4.0), the multiprocessor pair (254/255, also 4.0), and the
+two undocumented UTC calls (233/234, the only numbers 4.5 adds over 4.0). `startcpu` and `stopcpu` are the commands whose entire job is
 the privileged call of the same name; apsim has no CPUs to start or stop, and
 pretending otherwise would be worse than the error. That is why `chfn`, `chsh`,
 `startcpu` and `stopcpu` still do not work on 4.5 — the calls are answered now,
