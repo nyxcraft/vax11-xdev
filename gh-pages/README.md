@@ -24,6 +24,34 @@ python3 gh-pages/check_links.py
 python3 -m http.server -d gh-pages/public 8000   # then open localhost:8000
 ```
 
+## Reading it locally over Apache
+
+This machine's shared development vhost serves the built site alongside the
+other projects' docs, at **<http://localhost/vax11-xdev/>** (and the same path
+over HTTPS, behind the self-signed cert). Plain HTTP is deliberate — it is the
+same arrangement `tappty` and `forterp` use, so reading the docs does not mean
+clicking through a certificate warning.
+
+The vhost points at `gh-pages/public/` **directly**, so it serves whatever was
+built last. After editing any Markdown, rebuild or the page will not change:
+
+```sh
+python3 gh-pages/build_site.py && python3 gh-pages/check_links.py
+```
+
+The wiring lives outside this repo, in two places:
+
+| File | Contains |
+|---|---|
+| `/etc/apache2/conf-available/vax11-xdev-repo.conf` | `Define VAX11_XDEV_REPO` — the path to this checkout |
+| `/etc/apache2/sites-available/botshield-dev.conf` | the `Alias`, `<Directory>` and `<Location>` blocks, on both vhosts |
+
+To set it up on another machine, write the `Define` file, `a2enconf
+vax11-xdev-repo`, add the four blocks to the vhost the way the neighbouring
+tools have them, then `apachectl configtest && systemctl reload apache2`. The
+vhost refuses to start with a named error if the `Define` is missing, rather
+than falling back to serving something unexpected.
+
 ## Adding a page
 
 Add an entry to `site.json`'s `docs` array:
