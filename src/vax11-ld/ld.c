@@ -45,6 +45,13 @@ static const char *Prog = "vax11-ld";
 static const char *Outname = "a.out";
 static const char *Entrysym;
 static int Sflag, Rflag, Errors;
+static uint32_t Omagic = 0407;
+
+/* The VAX page is 512 bytes, and that is what decides the data address for
+ * NMAGIC and ZMAGIC -- not the host's page size, which is a different number on
+ * every machine this cross-toolchain runs on.  Getting it from the host would
+ * produce a file that loads on the builder and nowhere else. */
+#define VAX_NBPG 512
 
 static void
 die(const char *fmt, ...)
@@ -467,7 +474,7 @@ load_file(const char *path)
 
 /* ------------------------------------------------------------- relocation */
 
-static uint32_t Tsize, Dsize, Bsize, Tbase;
+static uint32_t Tsize, Dsize, Bsize, Tbase, Dstart;
 
 /* Where a segment-relative reference in object `o' should now point.  Each
  * object's text moved by a different amount, and its data by another -- which
@@ -577,7 +584,11 @@ main(int argc, char **argv)
 		else if (!strcmp(a, "-r"))
 			Rflag = 1;
 		else if (!strcmp(a, "-N"))
-			; /* OMAGIC is all this writes so far */
+			Omagic = 0407; /* impure: data packed straight after text */
+		else if (!strcmp(a, "-n"))
+			Omagic = 0410; /* read-only text; data on the next page */
+		else if (!strcmp(a, "-z"))
+			Omagic = 0413; /* demand paged; text starts at file 1024 */
 		else if (!strncmp(a, "-L", 2) && nlib < 16)
 			snprintf(libdir[nlib++], 256, "%s", a[2] ? a + 2 : argv[++i]);
 		else if (!strncmp(a, "-l", 2)) {
@@ -616,13 +627,19 @@ main(int argc, char **argv)
 		Tsize += Obj[i].e.text;
 	}
 
+	/* Where data begins in ADDRESS space.  OMAGIC packs it against the text;
+	 * the other two round up to a page, and the gap is real -- a symbol in
+	 * data is at the rounded address, so relocation has to use it too. */
+	Dstart = (Omagic == 0407) ? Tbase + Tsize
+				  : (Tbase + Tsize + VAX_NBPG - 1) & ~(VAX_NBPG - 1u);
+
 	for (i = 0; i < Nobj; i++) {
-		Obj[i].dbase = Tbase + Tsize + Dsize;
+		Obj[i].dbase = Dstart + Dsize;
 		Dsize += Obj[i].e.data;
 	}
 
 	for (i = 0; i < Nobj; i++) {
-		Obj[i].bbase = Tbase + Tsize + Dsize + Bsize;
+		Obj[i].bbase = Dstart + Dsize + Bsize;
 		Bsize += Obj[i].e.bss;
 	}
 
@@ -660,7 +677,7 @@ main(int argc, char **argv)
 	/* Common blocks get storage after bss, in the order first seen. */
 	for (j = 0; j < Ngsym; j++)
 		if (!Gsym[j].defined && Gsym[j].common) {
-			Gsym[j].value = Tbase + Tsize + Dsize + Bsize;
+			Gsym[j].value = Dstart + Dsize + Bsize;
 			Bsize += (Gsym[j].size + 3) & ~3u;
 			Gsym[j].defined = 1;
 		}
@@ -737,7 +754,7 @@ main(int argc, char **argv)
 			strn = 0;
 
 		memset(h, 0, sizeof h);
-		ple32(h, 0407);
+		ple32(h, Omagic);
 		ple32(h + 4, Tsize);
 		ple32(h + 8, Dsize);
 		ple32(h + 12, Bsize);
@@ -750,6 +767,17 @@ main(int argc, char **argv)
 			die("%s: %s", Outname, strerror(errno));
 
 		fwrite(h, 1, sizeof h, out);
+
+		/* ZMAGIC puts the text at file offset 1024 so a page of the
+		 * file maps to a page of memory; the header sits in the hole
+		 * ahead of it. */
+		if (Omagic == 0413) {
+			long pad = 1024 - (long)sizeof h;
+
+			while (pad-- > 0)
+				fputc(0, out);
+		}
+
 		fwrite(text, 1, (size_t)Tsize, out);
 		fwrite(data, 1, (size_t)Dsize, out);
 

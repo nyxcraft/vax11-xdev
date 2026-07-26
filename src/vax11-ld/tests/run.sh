@@ -134,4 +134,34 @@ out=$(cd "$tmp" && "$SIM" p5 2>&1)
 	&& ok stale "a corrupt index is rejected and scanning still links it" \
 	|| bad stale "err=[$(cat "$tmp/e5")] out=[$out]"
 
+# ---- 12: all three output magics link, and all three RUN ----------------
+# The magic is not a label: it decides where data lives.  A linker that wrote
+# the byte and kept the OMAGIC layout produces a file that loads with its data
+# in the wrong place, which is why each one is executed rather than inspected.
+allran=yes
+for m in N n z; do
+	"$LD" -$m -o "$tmp/pg$m" -e _start "$tmp/m.o" "$tmp/h.o" 2>/dev/null
+	o=$(cd "$tmp" && "$SIM" "pg$m" 2>&1)
+	[ "$o" = "linked and running" ] || allran="-$m gave [$o]"
+done
+[ "$allran" = yes ] && ok magics "0407, 0410 and 0413 all link and run" \
+		    || bad magics "$allran"
+
+# ---- 13: and the data really moved for the paged ones -------------------
+# apsim rounds the data VA up to 512 for NMAGIC and ZMAGIC -- the VAX page, not
+# the host's.  So a data symbol must sit at the rounded address, and the same
+# rounding has to reach relocation, or the program links and reads the wrong
+# bytes.  Checked through the address of a symbol the running program uses.
+a=$("$NM" "$tmp/pgN" | awk '$3=="_msg"{print $1}')
+b=$("$NM" "$tmp/pgn" | awk '$3=="_msg"{print $1}')
+{ [ "$a" != "$b" ] && [ "$b" = "00000200" ]; } \
+	&& ok pagealign "data packed at $a for 0407, page-rounded to $b for 0410" \
+	|| bad pagealign "0407 $a, 0410 $b"
+
+# ---- 14: ZMAGIC puts the text at file offset 1024 -----------------------
+s407=$(stat -c%s "$tmp/pgN"); s413=$(stat -c%s "$tmp/pgz")
+[ "$((s413 - s407))" = 992 ] \
+	&& ok zmagic "0413 file is 992 bytes larger: the header pad to 1024" \
+	|| bad zmagic "difference is $((s413 - s407)), want 992"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

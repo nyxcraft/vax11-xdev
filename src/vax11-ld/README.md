@@ -66,10 +66,27 @@ whether selected by scanning or through the index; and a **deliberately
 corrupted `__.SYMDEF`** must be rejected with the link still succeeding by the
 scanning path.
 
+## Output magics
+
+    -N   0407  OMAGIC, data packed straight after text
+    -n   0410  NMAGIC, read-only text, data on the next page
+    -z   0413  ZMAGIC, demand paged, text at file offset 1024
+
+The magic is **not a label** — it decides where data lives. For `0410` and
+`0413` the data address is rounded up to **512**, the VAX page. Taking that
+from the host's page size instead would produce a file that loads on the
+machine that built it and nowhere else.
+
+The rounding has to reach relocation too, not just the header: a data symbol
+sits at the rounded address, so a linker that wrote the magic byte and kept the
+`0407` layout emits a program that links, loads, and reads the wrong bytes. The
+test checks a data symbol's address moves from `0x28` to `0x200`, and runs all
+three under the simulator.
+
 ## Not yet
 
-Only `0407` output — `-N` is accepted and is all it writes. `-r` and `-s` are
-parsed but relocation is not carried through to the output, so a relinkable
-result is not yet possible. Output is BSD-format regardless of the inputs'
-flavour; converting afterwards is [`vax11-objcopy`](../vax11-objcopy/)'s job.
-ELF linking is a different undertaking and is not attempted.
+`-r` and `-s` are parsed but relocation is not carried through to the output,
+so a relinkable result is not yet possible. Output is BSD-format regardless of
+the inputs' flavour; converting afterwards is
+[`vax11-objcopy`](../vax11-objcopy/)'s job. ELF linking is a different
+undertaking and is not attempted.
