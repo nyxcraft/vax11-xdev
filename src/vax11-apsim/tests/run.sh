@@ -523,7 +523,7 @@ printf '%-8s ' ultrix
 rc=0; out=$(cd "$here" && APSIM_KERNEL=ultrix APSIM_DOMAIN=apsim.test \
             timeout 20 "$APSIM" "$here/ultrix.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
-	echo "ok    Ultrix uname/getdirentries/getdomainname/getsysinfo, gated to the personality"
+	echo "ok    Ultrix uname/getdirentries/getdomainname/getsysinfo/getmnt, gated to the personality"
 else
 	echo "FAIL (rc=$rc)"; echo "$out" | sed 's/^/    /'; fail=1
 fi

@@ -1376,6 +1376,66 @@ put_guest_statvfs(uint32_t g, const char *hpath, int fd)
 	return 0;
 }
 
+/* Ultrix `struct fs_data' (<sys/mount.h>), what getmnt(2) hands back.  The
+ * header pins the size itself -- "13 * 4 + 2 * 1028 + 113 * 4 = 2560 bytes -
+ * KEEP IT THAT WAY - rr" -- and that arithmetic is what fixes the offsets: the
+ * thirteenth longword is dev_t and exroot sharing a word, because dev_t is a
+ * short on the VAX.  Sizes are in 1K blocks, not the filesystem's own.
+ *
+ * Same presentation as put_guest_statvfs above: one filesystem, the host one
+ * backing the guest's root.  apsim has no mount table to walk -- the guest sees
+ * a single namespace through hostpath() -- so reporting one entry is not a
+ * simplification of something richer, it is the whole truth about what is
+ * mounted from the guest's side.
+ */
+int
+put_ultrix_fs_data(uint32_t g, const char *hpath, int fd)
+{
+	struct statvfs sv;
+	struct stat st;
+	uint64_t frs, k;
+	uint32_t i;
+	int havedev;
+
+	if (fd >= 0 ? fstatvfs(fd, &sv) : statvfs(hpath ? hpath : "/", &sv))
+		return errno;
+
+	/* fd_dev has to be the SAME number the guest's stat(2) reports, because
+	 * that is how df(1) resolves a path argument: it stats the path and looks
+	 * for the mount entry whose device matches.  put_guest_stat42 hands the
+	 * guest the host st_dev truncated to 16 bits, so truncate identically
+	 * here -- agreeing with the host is not the requirement, agreeing with
+	 * the other syscall is.  Left 0 if the stat fails: a device that matches
+	 * nothing is better than one that matches the wrong filesystem.
+	 */
+	havedev = (fd >= 0 ? fstat(fd, &st) : stat(hpath ? hpath : "/", &st)) == 0;
+
+	for (i = 0; i < UL_FS_DATA_SZ; i += 4)
+		w32(g + i, 0);
+
+	frs = sv.f_frsize ? sv.f_frsize : (sv.f_bsize ? sv.f_bsize : 512);
+	k = frs / 1024 ? frs / 1024 : 1; /* blocks -> 1K units, never zero */
+
+	w32(g + 0, 0x0008);				       /* flags: M_LOCAL */
+	w32(g + 4, sv.f_bsize ? (uint32_t)sv.f_bsize : 8192);  /* mtsize */
+	w32(g + 8, sv.f_bsize ? (uint32_t)sv.f_bsize : 8192);  /* otsize */
+	w32(g + 12, sv.f_bsize ? (uint32_t)sv.f_bsize : 8192); /* bsize */
+	w32(g + 16, 0x01);				       /* fstype: GT_ULTRIX */
+	w32(g + 20, (uint32_t)sv.f_files);		       /* gtot  */
+	w32(g + 24, (uint32_t)sv.f_ffree);		       /* gfree */
+	w32(g + 28, (uint32_t)(sv.f_blocks * k));	       /* btot   */
+	w32(g + 32, (uint32_t)(sv.f_bfree * k));	       /* bfree  */
+	w32(g + 36, (uint32_t)(sv.f_bavail * k));	       /* bfreen */
+	/* pgthresh, uid and exroot stay 0 */
+
+	if (havedev)
+		w16(g + 48, (uint16_t)st.st_dev); /* dev; see put_guest_stat42 */
+
+	guest_write(g + 52, "/dev/ra0a", 10);   /* devname */
+	guest_write(g + 52 + 1028, "/", 2);	/* path -- the mount point */
+	return 0;
+}
+
 uint32_t load_aout(const char *path);
 uint32_t load_image(const char *path);
 uint32_t setup_stack(int argc, char **argv, char **envp);

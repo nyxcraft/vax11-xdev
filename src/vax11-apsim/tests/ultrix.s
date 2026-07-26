@@ -42,6 +42,18 @@
  *  10  its return value is a COUNT, so an operation apsim has nothing to say
  *      about answers 0 ("not available on this system") and NOT an error, which
  *      is what a caller would see on hardware lacking the feature
+ *  11  getmnt(STAT_MANY) reports the one filesystem apsim presents, advances
+ *      *start, and answers 0 on the next call -- the walk terminates
+ *  12  getmnt(STAT_ONE) on a path reports the same filesystem, and its fd_dev
+ *      equals the st_dev the guest's own stat(2) gives for that path.  df(1)
+ *      resolves a path argument by matching those two numbers, so they have to
+ *      come out of apsim agreeing with EACH OTHER; agreeing with the host is
+ *      neither necessary nor sufficient
+ *  13  a buffer smaller than one fs_data, and a mode that is not one of the
+ *      six, are both refused with EINVAL
+ *  14  mode 0 -- the call as it stood before 3.0 added the mode argument, which
+ *      2.0's df passes -- walks the table like STAT_MANY rather than being
+ *      rejected as an invalid mode
  *
  * 4.2 struct direct: d_ino(4) d_reclen(2) d_namlen(2) d_name[].
  * ENOTDIR 20, EINVAL 22.  4.2 numbering: exit=1 write=4 open=5 close=6 creat=8
@@ -265,6 +277,113 @@ _main:
 	tstl	r0
 	jneq	fail			/* ...with a count of zero */
 
+	/* --- 11: getmnt(STAT_MANY=2) walks, then terminates --- */
+	movl	$11,r11
+	clrl	mstart
+	pushab	dname			/* path, ignored for _MANY */
+	pushl	$2			/* STAT_MANY */
+	pushl	$2560			/* one struct fs_data */
+	pushab	fsd
+	pushab	mstart
+	pushl	$5
+	movl	sp,ap
+	chmk	$163
+	jcs	fail
+	cmpl	r0,$1			/* exactly one filesystem */
+	jneq	fail
+	tstl	mstart
+	jeql	fail			/* *start advanced */
+	cmpl	fsd+28,$0		/* btot: a filesystem with no blocks at
+					 * all would mean nothing was filled in */
+	jeql	fail
+	cmpb	fsd+52,$0x2f		/* devname begins "/" */
+	jneq	fail
+	cmpw	fsd+52+1028,$0x2f	/* path is "/" + NUL */
+	jneq	fail
+
+	pushab	dname			/* the next call ends the walk */
+	pushl	$2
+	pushl	$2560
+	pushab	fsd
+	pushab	mstart
+	pushl	$5
+	movl	sp,ap
+	chmk	$163
+	jcs	fail
+	tstl	r0
+	jneq	fail			/* 0 == done */
+
+	/* --- 12: getmnt(STAT_ONE=3) agrees with stat(2) about st_dev --- */
+	movl	$12,r11
+	pushab	sb			/* stat("ud.tmp", &sb) -- 4.2 stat=38 */
+	pushab	dname
+	pushl	$2
+	movl	sp,ap
+	chmk	$38
+	jcs	fail
+
+	clrl	mstart
+	pushab	dname
+	pushl	$3			/* STAT_ONE */
+	pushl	$2560
+	pushab	fsd
+	pushab	mstart
+	pushl	$5
+	movl	sp,ap
+	chmk	$163
+	jcs	fail
+	cmpl	r0,$1
+	jneq	fail
+	cmpw	fsd+48,sb		/* fd_dev == st_dev, both 16-bit */
+	jneq	fail
+
+	/* --- 13: a short buffer and a bad mode are both EINVAL --- */
+	movl	$13,r11
+	clrl	mstart
+	pushab	dname
+	pushl	$3
+	pushl	$2559			/* one byte short of a struct fs_data */
+	pushab	fsd
+	pushab	mstart
+	pushl	$5
+	movl	sp,ap
+	chmk	$163
+	jcc	fail
+	cmpl	r0,$22			/* EINVAL */
+	jneq	fail
+
+	pushab	dname
+	pushl	$7			/* no such mode; the six are 1..6 */
+	pushl	$2560
+	pushab	fsd
+	pushab	mstart
+	pushl	$5
+	movl	sp,ap
+	chmk	$163
+	jcc	fail
+	cmpl	r0,$22
+	jneq	fail
+
+	/* --- 14: mode 0, the pre-3.0 form, is the walk --- */
+	movl	$14,r11
+	clrl	mstart
+	clrl	fsd+28
+	pushl	$0			/* path */
+	pushl	$0			/* mode 0: no mode argument existed */
+	pushl	$2560
+	pushab	fsd
+	pushab	mstart
+	pushl	$5
+	movl	sp,ap
+	chmk	$163
+	jcs	fail
+	cmpl	r0,$1
+	jneq	fail
+	tstl	mstart
+	jeql	fail			/* advanced, like _MANY */
+	cmpl	fsd+28,$0
+	jeql	fail			/* and actually filled in */
+
 	jsb	cleanup
 	pushl	$3			/* write(1,"ok\n",3) */
 	pushab	okmsg
@@ -336,5 +455,8 @@ okmsg:	.byte	111,107,10
 	.align	2
 ub:	.space	168		/* 160-byte utsname + a 4-byte guard */
 gsi:	.long	0
+mstart:	.long	0
+sb:	.space	64		/* 4.2 struct stat; st_dev is the first word */
+fsd:	.space	2560		/* one Ultrix struct fs_data */
 dom:	.space	64
 dbuf:	.space	512

@@ -9,24 +9,43 @@ directory. It spans the `a.out` lineage — 32V and 3BSD through
 dynamically-linked **ELF32** binaries from **NetBSD 10/vax**, which share the
 same instruction set and `chmk` ABI.
 
-**Ultrix — works, 2.0 and 4.5.** Ultrix-32 is 4.2BSD-lineage: the same `a.out`,
-the same instruction set, and a syscall interface that is 4.2 with DEC's own
-additions bolted on above it. Measured against the Ultrix-32 2.0 base userland,
-**128 of 135** binaries ran without hitting an unimplemented call; four calls
-were missing, all of them DEC additions that Ultrix numbers for itself. They are
-implemented now under `APSIM_KERNEL=ultrix` — a 4.2BSD base plus this handful.
-The numbers are from each distribution's own `syscall.h`, not inferred:
+**Ultrix — works, across 2.0, 3.0 and 4.5.** Ultrix-32 is 4.2BSD-lineage: the
+same `a.out`, the same instruction set, and a syscall interface that is 4.2 with
+DEC's own additions bolted on above it. Five calls were missing, all of them DEC
+additions that Ultrix numbers for itself. They are implemented now under
+`APSIM_KERNEL=ultrix` — a 4.2BSD base plus this handful. The numbers are from
+each distribution's own `syscall.h`, not inferred:
 
 | | | |
 |---|---|---|
-| `uname` | 158 | the `utsname` struct, which Ultrix gives its own number instead of routing through System III's `utssys` |
+| `uname` | 158 | the `utsname` struct, which Ultrix gives its own number instead of routing through System III's `utssys`. Its five fields are `SYS_NMLN` = **32** bytes each, not the 9 of early System V |
+| `getmnt` | 163 | what `df` uses — 4.2BSD had no `statfs`, so DEC added this instead. Answers from the host `statvfs`, as one filesystem. 3.0 added a *mode* argument; mode 0 is the older call, which 2.0's `df` passes |
 | `getdirentries` | 164 | 4.2 read directories with `read()`; Ultrix added this call, and its `getwd()` uses it — which is why `pwd` was the first thing to fail |
 | `getdomainname` | 169 | answers from `APSIM_DOMAIN`; `setdomainname` (170) is accepted and discarded |
-| `getsysinfo` | 256 | 4.x's startup code asks for `GSI_PROG_ENV` before `main()`, so without it *every* 4.5 binary stops before doing anything |
+| `getsysinfo` | 256 | new in 3.0. By 4.x the startup code asks for `GSI_PROG_ENV` before `main()`, so without it *every* 4.5 binary stops before doing anything |
 
-With those, `echo`, `cat`, `date`, `pwd`, `ls`, `ls -l` and `uname` all produce
-correct output on both the 2.0 and the **4.5** userlands. `uname` reports
-release `4.5`; set `APSIM_ULTRIX` to report another.
+Measured by running every command binary in `/bin`, `/usr/bin`, `/usr/ucb` and
+`/etc` and counting the ones that hit an unimplemented call. It is worth being
+clear about what that number does *not* catch: a program that gets an answer it
+dislikes and exits politely counts as a pass. 2.0's `df` did exactly that —
+it called `getmnt` with a mode of 0, was refused, and printed "cannot get mount
+info" — and the sweep scored it clean. The counts below are a floor, not a
+guarantee.
+
+| release | base | result |
+|---|---|---|
+| Ultrix-32 2.0 | 4.2BSD | **166 of 166** |
+| Ultrix-32 3.0 | 4.2BSD + 4.3 features | **327 of 327** |
+| Ultrix-32 4.5 | 4.3BSD | **203 of 207** |
+
+`uname` reports release `4.5`; set `APSIM_ULTRIX` to report another.
+
+The four remaining on 4.5 are where a user-mode simulator genuinely runs out of
+things to stand in for, not a to-do list. `startcpu` and `stopcpu` are the
+commands whose entire job is the privileged call of the same name (254/255) on a
+multiprocessor — apsim has no CPUs to start or stop, and pretending otherwise
+would be worse than the error. `chfn` and `chsh` want the security auditing
+subsystem (`audcntl` 252, `audgen` 253) before they will edit a password file.
 
 The set is gated on the personality, because the range is **not** free
 elsewhere: NetBSD numbers 151–170 for its own calls, and Ultrix carries the

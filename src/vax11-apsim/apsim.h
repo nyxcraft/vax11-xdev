@@ -173,6 +173,7 @@ union semun_h {
 #define KQEV_MAX 32
 #define KP2_SZ 680	   /* struct kinfo_proc2 size (KERN_PROC2) */
 #define NB_STATVFS_SZ 3268 /* struct statvfs90 size */
+#define UL_FS_DATA_SZ 2560 /* Ultrix struct fs_data; its header pins the size */
 
 /* -- SysV IPC -- */
 #define SHMATT_MAX 16
@@ -379,6 +380,7 @@ int pt_is_internal(int fd);
 int pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long int *prv);
 int pt_wait(int wpid, int *hst, int opts, int *rpid);
 int put_guest_statvfs(uint32_t g, const char *hpath, int fd);
+int put_ultrix_fs_data(uint32_t g, const char *hpath, int fd);
 void mem_region_add(uint32_t lo, uint32_t hi); /* guest ranges touchable before first fault */
 void mem_region_reset(void);
 extern _Thread_local int InSyscall; /* suppress memory faults while marshalling

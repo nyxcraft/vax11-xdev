@@ -5005,16 +5005,88 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
+		case 163: { /* getmnt(start, buf, nbytes, mode, path) [Ultrix]
+				*
+				* What df(1) uses -- 4.2BSD had no statfs, so DEC
+				* added this instead, and it was the one call left
+				* unimplemented across a sweep of all 327 command
+				* binaries in the 3.0 userland.
+				*
+				* mode picks the question, not just the freshness:
+				* *_ONE names a path, *_FD names a descriptor, and
+				* *_MANY walks the mount table from *start, which the
+				* caller seeds with 0 and the kernel advances.  The
+				* NOSTAT_ forms promise not to block, which costs
+				* apsim nothing -- statvfs is a local call either way.
+				*
+				* mode 0 is the call as it stood BEFORE 3.0 added the
+				* argument -- 2.0 has no STAT_/NOSTAT_ constants at
+				* all, and its df passes 0 there and means "walk the
+				* table".  Reading that as an invalid mode is what made
+				* 2.0's df report "cannot get mount info" while 3.0's
+				* worked, so 0 is the walk.
+				*
+				* The return value is a COUNT of fs_data structures,
+				* and 0 is how *_MANY says the walk is finished.
+				*/
+			uint32_t sp = sysarg(argbase, 0), buf = sysarg(argbase, 1);
+			uint32_t n = sysarg(argbase, 2), mode = sysarg(argbase, 3);
+			uint32_t pa = sysarg(argbase, 4);
+			int many = (mode <= 2);		      /* NOSTAT/STAT_MANY, and
+						               * 0 == the pre-3.0 call */
+			int byfd = (mode == 5 || mode == 6);  /* NOSTAT/STAT_FD   */
+			int one = (mode == 3 || mode == 4);   /* NOSTAT/STAT_ONE  */
+
+			if (!Kultrix) {
+				e = ENOSYS;
+				break;
+			}
+
+			if ((!many && !byfd && !one) || n < UL_FS_DATA_SZ) {
+				e = EINVAL;
+				break;
+			}
+
+			if (many) {
+				/* apsim presents one filesystem, so the walk is
+				 * one entry long: report it when *start is 0 and
+				 * say "done" on the call after. */
+				if (sp && r32(sp)) {
+					rv = 0;
+					break;
+				}
+
+				e = put_ultrix_fs_data(buf, Root ? Root : "/", -1);
+
+				if (e)
+					break;
+
+				if (sp)
+					w32(sp, 1);
+			}
+			else {
+				e = byfd ? put_ultrix_fs_data(buf, 0, (int)pa)
+					 : put_ultrix_fs_data(buf, hostpath(pa), -1);
+
+				if (e)
+					break;
+			}
+
+			rv = 1;
+			break;
+		}
+
 		case 256: { /* getsysinfo(op, buffer, nbytes, start, arg) [Ultrix]
 				*
 				* DEC's own introspection call, in the "Ultrix
-				* Private" range above 250.  It arrived with the 4.x
-				* line -- 2.0 has nothing at 256 -- and 4.x's startup
-				* code asks it for GSI_PROG_ENV before main() runs,
-				* which is why every 4.5 binary, pwd and ls included,
-				* stopped here rather than somewhere more meaningful.
-				* Answering it for a 2.0 guest costs nothing: a 2.0
-				* binary never makes the call.
+				* Private" range above 250.  It arrived with 3.0 --
+				* 2.0's syscall.h stops at 170 and has no sysinfo of
+				* any kind -- and by 4.x the startup code asks it for
+				* GSI_PROG_ENV before main() runs, which is why every
+				* 4.5 binary, pwd and ls included, stopped here
+				* rather than somewhere more meaningful.  Answering
+				* it for a 2.0 guest costs nothing: a 2.0 binary
+				* never makes the call.
 				*
 				* The contract is a COUNT, not a status: 1 means the
 				* buffer was filled, 0 means "no such information on
