@@ -1,0 +1,111 @@
+# Syscall numbers, per personality
+
+apsim stands in for a kernel at the `chmk` boundary, so a number like 164 has no
+meaning until you say *whose* 164. This directory is the ground truth for that
+question: `numbers.tsv` holds every VAX syscall number and name for every
+personality apsim implements, extracted from each system's own authoritative
+file, with `MANIFEST.tsv` recording exactly which file and its checksum.
+
+It exists because guessing here is silent. A wrong number does not fail to
+compile or crash; it answers the wrong question convincingly, and the program
+carries on. Two defects found while adding the Ultrix personality were of
+exactly that shape, and both would have been visible at a glance in the table
+below.
+
+## Regenerating
+
+    python3 collect.py
+
+Reads the sources listed in `MANIFEST.tsv` and rewrites `numbers.tsv`. The
+vendor trees are **not** committed — the same convention the NetBSD rescue sets
+follow (`tests/netbsd/fetch-sets.sh`): the repository keeps the derived facts
+and the provenance, not the distributions. `collect.py` prints `MISSING` for any
+source it cannot find and carries on with the rest.
+
+What that convention costs is the ability to get the trees back, so
+[`extract/`](extract/) holds the tools that produce them from a downloaded
+tape or disk image — a SIMH `.tap` reader, a 4.2BSD `dump(8)` reader, and a
+read-only FFS reader. None of the three has an equivalent on a modern host.
+
+## Where each one comes from
+
+| personality | authoritative file | obtained from |
+|---|---|---|
+| 3BSD | `usr/include/sys.s` | TUHS |
+| 4.1BSD | `usr/include/sys.s` | TUHS |
+| System III | `usr/src/uts/vax/os/sysent.c` | TUHS — note this is the **VAX** table, not the PDP-11 one beside it |
+| 4.2BSD | `usr/include/syscall.h` | CSRG |
+| 4.3BSD | `usr/include/syscall.h` | CSRG |
+| Ultrix-32 1.0 | `usr/include/syscall.h` | bitsavers `ultrix/1.0`, `ultrix-32-V1-Bin-16MT-1of2`, tape file 4 (a tar of `/usr`) |
+| Ultrix-32 2.0 | `usr/include/syscall.h` | bitsavers `ultrix/2.0`, the SUPPORTED tape (`AQ-JU85B-BE`) |
+| Ultrix-32 3.0 | `usr/include/syscall.h` | bitsavers `ultrix/3.0`, `Ultrix-32_3.0_supp.tap.gz`, subset `ULTBASE030` |
+| Ultrix-32 4.5 | `usr/sys/h/syscall.h` | `Ultrix_VAX_4.5.img` (fsck.technology), setld subsets `ULTBASE450`/`ULTBIN450`; `/usr/include/syscall.h` there is a dangling symlink |
+| NetBSD 10/vax | `usr/include/sys/syscall.h` | the rescue sets, `tests/netbsd/fetch-sets.sh` |
+
+Four formats, because the answer moved as UNIX did — `collect.py` reads all
+four:
+
+- **`sysent`** — a kernel table with `/* N = name */` comments (System III)
+- **`set`** — libc's assembler stubs, `.set name,N` (3BSD, 4.1BSD)
+- **`equ`** — the same idea in PDP-11 notation, `name = N.`
+- **`define`** — an actual `<syscall.h>`, `#define SYS_name N` (4.2BSD onward)
+
+Before 4.2BSD there is no `syscall.h` at all. Asking for "the header" for 3BSD
+or System III has no answer; the numbers live in libc's stubs and the kernel's
+dispatch table, and those are what is read here.
+
+## Gaps
+
+No source on hand for **32V** or **System V R2**, both of which apsim has a
+personality for. Their numbers in the code rest on the reasoning recorded in
+`apsim_io.c` beside `Ksvr2` and in the syscall cases themselves, not on a
+vendor file that has been read. That is worth closing if either turns up.
+
+## The thing this table is for
+
+105 of the 468 distinct numbers mean different things in different
+personalities. A few that matter:
+
+| number | System III | 4.2/4.3BSD | Ultrix 2.0–4.5 | NetBSD 10 |
+|---|---|---|---|---|
+| 57 | `utssys` | `symlink` | `symlink` | `symlink` |
+| 151 | — | — | `msgctl` | — |
+| 158 | — | — | `uname` | `compat_20_fstatfs` |
+| 163 | — | — | `getmnt` | `compat_09_osetdomainname` |
+| 164 | — | — | `getdirentries` | **`compat_09_ouname`** |
+| 169 | — | — | `getdomainname` | `compat_10_osemsys` |
+| 170 | — | — | `setdomainname` | `compat_10_omsgsys` |
+| 256 | — | — | `getsysinfo` (3.0+) | `_ksem_timedwait` |
+
+164 is the one to look at twice. It is `getdirentries` on Ultrix and
+`ouname` on NetBSD — two different calls, neither of them the other, both
+plausible for a program to be making. Every Ultrix case in `apsim_syscall.c`
+is gated on `Kultrix` for this reason, and the gate is not belt-and-braces.
+
+## Two traps, both of which caught this project
+
+**Ultrix 4.x's header describes two machines.** DEC shipped one `syscall.h`
+covering the VAX and the MIPS DECstation, and the arms disagree — `uname` is
+158 on VAX and 179 on MIPS, `getdirentries` 164 and 159. The blocks sit
+adjacent behind `#ifdef __mips` with no release number in sight, so the MIPS
+set reads convincingly as a later revision of the VAX one. It is not. Adopting
+it would put `setdomainname` on VAX 4.x's `mount`. `collect.py` takes the VAX
+arm, and tracks conditional *nesting* to do it: the `__mips` block contains an
+`#ifdef notdef`, and a reader that treats the first `#endif` as the end of the
+arm quietly collects the MIPS numbers as VAX ones.
+
+**Ultrix 1.0 is not Ultrix, numerically.** Its `syscall.h` is byte-identical to
+4.2BSD's — same SHA-256, same 113 numbers, stopping at 150. None of DEC's five
+additions exist yet; there is not even a `uname` binary in `/bin`. The
+additions arrived with 2.0, `getsysinfo` with 3.0. Any claim about "what Ultrix
+does" needs a release attached to it.
+
+## Querying it
+
+    # what is 164, everywhere?
+    awk -F'\t' '$2==164' numbers.tsv
+
+    # everything Ultrix 3.0 added over 4.2BSD (bash: $'\t' is a real tab)
+    join -v1 -t$'\t' \
+      <(awk -F'\t' '$1=="ultrix-3.0"{print $2"\t"$3}' numbers.tsv | sort) \
+      <(awk -F'\t' '$1=="4.2bsd"{print $2}' numbers.tsv | sort)
