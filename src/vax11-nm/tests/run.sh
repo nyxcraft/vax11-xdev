@@ -67,5 +67,24 @@ for f in bsd-portable old-vax sysv-portable sysv1; do
 		       || bad "$f" "_alpha defined $got times"
 done
 
+# ---- 7: ELF32-VAX, checked against the host's own nm --------------------
+# The NetBSD sets are the only real ELF/VAX material here, and they are also
+# the strongest possible check: GNU nm reads the same file, so any difference
+# in value, type letter or ordering shows up immediately.  Skipped rather than
+# failed when the sets have not been fetched.
+E="$here/../../vax11-apsim/tests/netbsd/nbsets/root/usr/sbin/traceroute6"
+if [ -f "$E" ] && command -v nm >/dev/null 2>&1; then
+	"$NM" "$E" > "$tmp/mine" 2>/dev/null
+	nm "$E" > "$tmp/host" 2>/dev/null
+	if cmp -s "$tmp/mine" "$tmp/host" && [ -s "$tmp/mine" ]; then
+		ok elf "$(wc -l < "$tmp/mine" | tr -d ' ') symbols, identical to the host nm"
+	else
+		bad elf "differs from the host nm"
+	fi
+else
+	printf '%-11s skip  no NetBSD sets fetched
+' elf
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"
 exit $fail

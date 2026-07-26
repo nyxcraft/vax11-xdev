@@ -79,12 +79,6 @@ do_object(const unsigned char *d, long n, const char *file, const char *tag)
 		return;
 	}
 
-	if (e.fmt == VO_ELF32) {
-		fprintf(stderr, "%s: %s: ELF32 -- not decoded yet\n", Prog,
-			tag ? tag : file);
-		return;
-	}
-
 	ns = vo_nsyms(&e);
 	v = calloc((size_t)(ns ? ns : 1), sizeof *v);
 
@@ -97,15 +91,33 @@ do_object(const unsigned char *d, long n, const char *file, const char *tag)
 		if (!vo_sym_at(d, n, &e, i, &s))
 			continue;
 
-		if ((s.type & VO_N_STAB) && !Aflag)
-			continue; /* debugger entries only with -a */
+		if (e.fmt == VO_ELF32) {
+			int styp = s.type & 0xf, bind = (s.type >> 4) & 0xf;
 
-		if (!(s.type & VO_N_EXT) && Gflag)
-			continue;
+			/* SECTION and FILE entries name a section or the source
+			 * file, not a symbol; nm(1) leaves them out unless
+			 * asked for everything. */
+			if ((styp == 3 || styp == 4) && !Aflag)
+				continue;
 
-		v[k].t = vo_typechar(&s);
+			if (Gflag && bind == VO_STB_LOCAL)
+				continue;
+		}
+		else {
+			if ((s.type & VO_N_STAB) && !Aflag)
+				continue; /* debugger entries only with -a */
+
+			if (!(s.type & VO_N_EXT) && Gflag)
+				continue;
+		}
+
+		v[k].t = (e.fmt == VO_ELF32) ? vo_typechar_elf_sec(d, n, &e, &s)
+					     : vo_typechar(&s);
 		v[k].value = s.value;
-		v[k].defined = (v[k].t != 'U');
+		/* `w' is a weak UNDEFINED and has no value to show, the same as
+		 * `U'; `W' is a weak definition and does.  Printing a zero for
+		 * the undefined one reads as "defined at address 0". */
+		v[k].defined = (v[k].t != 'U' && v[k].t != 'w');
 
 		if (Uflag && v[k].defined)
 			continue;

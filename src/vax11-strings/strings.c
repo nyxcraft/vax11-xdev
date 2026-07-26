@@ -96,6 +96,64 @@ do_object(const unsigned char *d, long n, const char *file, const char *member)
 	struct region r[2];
 	int nr = 0, i;
 
+	/* Detect FIRST: e.fmt is not filled in until vo_detect has run, and
+	 * testing it before that reads an uninitialised field -- which is how
+	 * the ELF branch below silently never ran. */
+	if (!Aflag && vo_detect(d, n, &e) && e.fmt == VO_ELF32 && e.shnum > 0) {
+		/* ELF says which sections are loaded and which occupy no file
+		 * space, so the choice is read rather than inferred: SHF_ALLOC
+		 * and not SHT_NOBITS.  That excludes .symtab and .strtab, which
+		 * are the blocks of printable names a plain scan would report
+		 * as though the program contained them. */
+		long i;
+
+		for (i = 0; i < e.shnum; i++) {
+			long sh = e.shoff + i * e.shentsize;
+			uint32_t ty, fl, off, sz, nmo;
+			char sname[64];
+			long k = 0, stroff = 0;
+
+			if (sh + VO_SHDRSZ > n)
+				break;
+
+			ty = vo_le32(d + sh + 4);
+			fl = vo_le32(d + sh + 8);
+			off = vo_le32(d + sh + 16);
+			sz = vo_le32(d + sh + 20);
+
+			if (!(fl & VO_SHF_ALLOC) || ty == VO_SHT_NOBITS || !sz)
+				continue;
+
+			if (Dflag && (fl & VO_SHF_EXECINSTR))
+				continue;
+
+			if ((long)off + (long)sz > n)
+				continue;
+
+			/* name the section, so -f says where a string came from */
+			sname[0] = 0;
+
+			if (e.shstrndx > 0 && e.shstrndx < e.shnum) {
+				long ss = e.shoff + e.shstrndx * e.shentsize;
+
+				if (ss + VO_SHDRSZ <= n)
+					stroff = (long)vo_le32(d + ss + 16);
+			}
+
+			nmo = vo_le32(d + sh);
+
+			while (stroff && stroff + (long)nmo + k < n
+			       && d[stroff + nmo + k] && k < (long)sizeof sname - 1)
+				sname[k] = (char)d[stroff + nmo + k], k++;
+
+			sname[k] = 0;
+			scan(d, (long)off, (long)sz, sname[0] ? sname : "alloc",
+			     file, member);
+		}
+
+		return;
+	}
+
 	if (Aflag || !vo_detect(d, n, &e) || e.fmt == VO_ELF32) {
 		/* Unrecognised, or asked for wholesale: the plain scan.  Saying
 		 * so is better than reporting nothing from a file that clearly

@@ -29,8 +29,12 @@
  * plausible garbage rather than an error.  Hence obj_detect() below tests both
  * and refuses to guess when neither fits.
  *
- *   VO_ELF32      NetBSD 10/vax.  A different world; identified, not decoded
- *                 here.
+ *   VO_ELF32      NetBSD 10/vax.  A different world, and decoded here too: the
+ *                 section headers say where everything is, so the symbol table
+ *                 is found by TYPE (SHT_SYMTAB) rather than by arithmetic on
+ *                 the header the way a.out needs.  That is the substantive
+ *                 difference -- an a.out symbol table is wherever text, data
+ *                 and relocation leave it, and an ELF one says where it is.
  */
 #ifndef VAXOBJ_H
 #define VAXOBJ_H
@@ -46,6 +50,29 @@ enum vo_fmt {
 };
 
 #define VO_EXECSZ   32
+
+/* ELF32, little-endian, as NetBSD/vax writes it. */
+#define VO_EHDRSZ   52
+#define VO_SHDRSZ   40
+#define VO_PHDRSZ   32
+#define VO_ELFSYMSZ 16
+#define VO_EM_VAX   75
+
+#define VO_SHT_PROGBITS 1
+#define VO_SHT_SYMTAB	2
+#define VO_SHT_STRTAB	3
+#define VO_SHT_NOBITS	8
+#define VO_SHF_ALLOC	0x2
+#define VO_SHF_WRITE	0x1
+#define VO_SHF_EXECINSTR 0x4
+
+#define VO_SHN_UNDEF  0
+#define VO_SHN_ABS    0xfff1
+#define VO_SHN_COMMON 0xfff2
+
+#define VO_STB_LOCAL  0
+#define VO_STB_GLOBAL 1
+#define VO_STB_WEAK   2
 #define VO_NL_BSD   12
 #define VO_NL_SYS3  16
 #define VO_S3_NAMSZ 8
@@ -57,6 +84,13 @@ struct vo_exec {
 	uint32_t    stamp; /* System III only; 0 elsewhere */
 	uint32_t    text, data, bss, syms, entry, trsize, drsize;
 	long	    txtoff, symoff, stroff;
+
+	/* ELF only.  symoff/syms/stroff above are filled in for ELF as well,
+	 * from the SHT_SYMTAB section and the section it links to, so a caller
+	 * that only wants symbols need not know which format it has. */
+	uint32_t    machine;
+	long	    shoff, shnum, shentsize, shstrndx, phoff, phnum, phentsize;
+	long	    strsz;
 };
 
 /* one symbol, normalised */
@@ -109,7 +143,59 @@ vo_detect(const unsigned char *d, long n, struct vo_exec *e)
 	memset(e, 0, sizeof *e);
 
 	if (n >= 16 && d[0] == 0x7f && !memcmp(d + 1, "ELF", 3)) {
+		long i;
+
 		e->fmt = VO_ELF32;
+
+		/* ELFCLASS32 and ELFDATA2LSB.  Anything else is not what a VAX
+		 * wrote, and reading it with little-endian fetches would give
+		 * numbers rather than an error. */
+		if (n < VO_EHDRSZ || d[4] != 1 || d[5] != 1)
+			return 1;
+
+		e->machine = vo_le16(d + 18);
+		e->entry = vo_le32(d + 24);
+		e->phoff = (long)vo_le32(d + 28);
+		e->shoff = (long)vo_le32(d + 32);
+		e->phentsize = (long)vo_le16(d + 42);
+		e->phnum = (long)vo_le16(d + 44);
+		e->shentsize = (long)vo_le16(d + 46);
+		e->shnum = (long)vo_le16(d + 48);
+		e->shstrndx = (long)vo_le16(d + 50);
+
+		/* Find the symbol table by TYPE, and its names through the
+		 * section it links to -- not by position.  A stripped ELF
+		 * simply has no SHT_SYMTAB, which is why syms staying zero
+		 * here is a normal answer rather than a failure. */
+		if (e->shentsize >= VO_SHDRSZ && e->shoff > 0)
+			for (i = 0; i < e->shnum; i++) {
+				long sh = e->shoff + i * e->shentsize;
+				uint32_t ty, lnk;
+
+				if (sh + VO_SHDRSZ > n)
+					break;
+
+				ty = vo_le32(d + sh + 4);
+
+				if (ty != VO_SHT_SYMTAB)
+					continue;
+
+				e->symoff = (long)vo_le32(d + sh + 16);
+				e->syms = vo_le32(d + sh + 20);
+				lnk = vo_le32(d + sh + 24);
+
+				if ((long)lnk < e->shnum) {
+					long st = e->shoff + (long)lnk * e->shentsize;
+
+					if (st + VO_SHDRSZ <= n) {
+						e->stroff = (long)vo_le32(d + st + 16);
+						e->strsz = (long)vo_le32(d + st + 20);
+					}
+				}
+
+				break;
+			}
+
 		return 1;
 	}
 
@@ -210,12 +296,32 @@ static inline int
 vo_sym_at(const unsigned char *d, long n, const struct vo_exec *e, long i,
 	  struct vo_sym *s)
 {
-	int stride = (e->fmt == VO_AOUT_BSD) ? VO_NL_BSD : VO_NL_SYS3;
+	int stride = (e->fmt == VO_ELF32)      ? VO_ELFSYMSZ
+		     : (e->fmt == VO_AOUT_BSD) ? VO_NL_BSD
+					       : VO_NL_SYS3;
 	const unsigned char *p;
 	long off = e->symoff + i * stride;
 
 	if (i < 0 || off + stride > (long)(e->symoff + e->syms) || off + stride > n)
 		return 0;
+
+	if (e->fmt == VO_ELF32) {
+		uint32_t nm = vo_le32(d + off);
+		long k = 0;
+
+		memset(s, 0, sizeof *s);
+		s->value = vo_le32(d + off + 4);
+		s->type = (int)d[off + 12];  /* st_info: binding<<4 | type */
+		s->other = (int)d[off + 13];
+		s->desc = (int)vo_le16(d + off + 14); /* st_shndx */
+
+		while (e->stroff + (long)nm + k < n && k < (long)sizeof s->name - 1
+		       && d[e->stroff + nm + k])
+			s->name[k] = (char)d[e->stroff + nm + k], k++;
+
+		s->name[k] = 0;
+		return 1;
+	}
 
 	p = d + off;
 	memset(s, 0, sizeof *s);
@@ -266,9 +372,81 @@ vo_sym_at(const unsigned char *d, long n, const struct vo_exec *e, long i,
 static inline long
 vo_nsyms(const struct vo_exec *e)
 {
-	int stride = (e->fmt == VO_AOUT_BSD) ? VO_NL_BSD : VO_NL_SYS3;
+	int stride = (e->fmt == VO_ELF32)      ? VO_ELFSYMSZ
+		     : (e->fmt == VO_AOUT_BSD) ? VO_NL_BSD
+					       : VO_NL_SYS3;
 
 	return (long)e->syms / stride;
+}
+
+/* ELF says what a symbol IS in st_shndx and st_info, where a.out packs both
+ * into n_type.  Same letters out, read from different places -- which is the
+ * reason this lives here rather than in each tool. */
+static inline char
+vo_typechar_elf(const struct vo_sym *s)
+{
+	int bind = (s->type >> 4) & 0xf;
+	int shndx = s->desc;
+	char c;
+
+	/* Weak is tested BEFORE undefined: a weak undefined is `w', not `U'.
+	 * The two say different things -- a `U' must be satisfied at link time
+	 * and a `w' may simply stay zero -- so collapsing them loses the
+	 * distinction the binding exists to record. */
+	if (bind == VO_STB_WEAK)
+		return (shndx == VO_SHN_UNDEF) ? 'w' : 'W';
+
+	if (shndx == VO_SHN_UNDEF)
+		return 'U';
+
+	if (shndx == VO_SHN_COMMON)
+		return 'C';
+
+	if (shndx == VO_SHN_ABS)
+		c = 'a';
+	else
+		c = 't'; /* refined by the caller if it reads section flags */
+
+	return (bind == VO_STB_GLOBAL) ? (char)(c - 'a' + 'A') : c;
+}
+
+/* Which letter a defined ELF symbol deserves depends on the SECTION it lands
+ * in -- executable, writable, or occupying no file space -- so this needs the
+ * section headers, not just the entry. */
+static inline char
+vo_typechar_elf_sec(const unsigned char *d, long n, const struct vo_exec *e,
+		    const struct vo_sym *s)
+{
+	char base = vo_typechar_elf(s);
+	long sh;
+	uint32_t ty, fl;
+
+	if (base == 'U' || base == 'C' || base == 'W' || base == 'w')
+		return base;
+
+	if (s->desc == VO_SHN_ABS || s->desc <= 0 || s->desc >= e->shnum)
+		return base;
+
+	sh = e->shoff + (long)s->desc * e->shentsize;
+
+	if (sh + VO_SHDRSZ > n)
+		return base;
+
+	ty = vo_le32(d + sh + 4);
+	fl = vo_le32(d + sh + 8);
+
+	if (ty == VO_SHT_NOBITS)
+		base = 'b';
+	else if (fl & VO_SHF_EXECINSTR)
+		base = 't';
+	else if (fl & VO_SHF_WRITE)
+		base = 'd';
+	else
+		base = 'r'; /* allocated, read-only: rodata */
+
+	return (((s->type >> 4) & 0xf) == VO_STB_GLOBAL)
+		       ? (char)(base - 'a' + 'A')
+		       : base;
 }
 
 /* The letter nm(1) prints: upper case for a global, lower for a local. */

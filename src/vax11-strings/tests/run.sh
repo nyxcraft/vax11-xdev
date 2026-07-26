@@ -72,4 +72,21 @@ c=$("$ST" "$tmp/lib.a" | grep -c findmebysymbolname)
 [ "$c" = 0 ] && ok symdir "ranlib's index is skipped, not dumped" \
 	     || bad symdir "the symbol directory leaked $c names"
 
+# ---- 9: ELF sections, chosen by what the file says is loaded ------------
+# ELF records SHF_ALLOC and SHT_NOBITS, so the choice is read rather than
+# inferred -- and .symtab/.strtab are excluded by that rule rather than by
+# name.  The check is that the whole-file scan finds strictly more.
+E="$here/../../vax11-apsim/tests/netbsd/nbsets/root/usr/sbin/traceroute6"
+if [ -f "$E" ]; then
+	a=$("$ST" "$E" | wc -l); b=$("$ST" -a "$E" | wc -l)
+	c=$("$ST" -f "$E" | awk -F: '{print $2}' | sort -u | grep -c '^\.symtab$')
+	if [ "$a" -lt "$b" ] && [ "$c" = 0 ]; then
+		ok elf "$a from allocated sections, $b whole-file; .symtab excluded"
+	else
+		bad elf "$a vs $b, symtab hits $c"
+	fi
+else
+	printf '%-11s skip  no NetBSD sets fetched\n' elf
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail
