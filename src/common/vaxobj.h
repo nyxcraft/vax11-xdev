@@ -229,6 +229,38 @@ vo_detect(const unsigned char *d, long n, struct vo_exec *e)
 		    + (long)e->drsize;
 	e->stroff = e->symoff + (long)e->syms;
 
+	/* The string-table test, which is the only one that discriminates when
+	 * a_syms divides by BOTH strides -- 1536 bytes is 128 BSD entries or 96
+	 * System III ones, and 3BSD's kernel objects are full of such sizes.
+	 * A BSD object's string table opens with its own length, and that
+	 * length runs to the end of the file.  A System III object has no
+	 * string table at all, so what sits at that offset is whatever came
+	 * next, and it almost never looks like a plausible length. */
+	if (e->fmt == VO_AOUT_BSD && e->syms && !(e->syms % VO_NL_SYS3)
+	    && !vo_badmag(m16)) {
+		long so = txt + (long)e->text + (long)e->data + (long)e->trsize
+			  + (long)e->drsize + (long)e->syms;
+		int bsd_ok = 0;
+
+		if (so + 4 <= n) {
+			uint32_t sl = vo_le32(d + so);
+
+			bsd_ok = (sl >= 4 && so + (long)sl <= n
+				  && so + (long)sl >= n - 3);
+		}
+
+		if (!bsd_ok) {
+			e->fmt = VO_AOUT_SYS3;
+			e->magic = m16;
+			e->stamp = stamp;
+			txt = (e->magic == 0413) ? 1024 : VO_EXECSZ;
+			e->txtoff = txt;
+			e->symoff = txt + (long)e->text + (long)e->data
+				    + (long)e->trsize + (long)e->drsize;
+			e->stroff = e->symoff + (long)e->syms;
+		}
+	}
+
 	/* The size test.  A stride that does not divide the table, or a table
 	 * that does not fit the file, means the guess was wrong -- and with
 	 * a_stamp zero the guess is all there is, so try the other one. */
@@ -354,8 +386,18 @@ vo_sym_at(const unsigned char *d, long n, const struct vo_exec *e, long i,
 
 		strsz = vo_le32(d + e->stroff);
 
-		if (strx < 4 || strx >= strsz || e->stroff + (long)strsz > n)
+		if (e->stroff + (long)strsz > n)
 			return 0;
+
+		/* strx 0 means NO NAME, which is not an error: a stabs line
+		 * entry (N_SLINE) carries a line number and an address and
+		 * nothing else.  Rejecting it here made addr2line skip every
+		 * line record while the named entries around it read fine --
+		 * the debug information was present and invisible. */
+		if (strx < 4 || strx >= strsz) {
+			s->name[0] = 0;
+			return 1;
+		}
 
 		while (e->stroff + (long)strx + k < n
 		       && d[e->stroff + strx + k]
