@@ -82,6 +82,28 @@ file 2 is a `dump(8)` root filesystem and everything after it is tar subsets —
 twenty of them for 2.2. Extracting only the tars costs about a third of the
 userland.
 
+## What Ultrix asks for and apsim does not answer
+
+    python3 gaps.py
+
+Of the 31 numbers DEC added on top of BSD, apsim answers 8. The interesting
+part is not the count but the split, which `gaps.py` prints: **12 of the 23
+unanswered are already implemented**, reachable only from another
+personality's number. System V IPC is the clearest — apsim translates it to
+the host's, but only through SVR2's multiplexed `msgsys`/`semsys`/`shmsys` at
+49/53/52, so an Ultrix guest asking for `msgget` at 152 gets `ENOSYS` from
+machinery sitting right there. `setsid`, `sigpending`, `plock` and `ustat` are
+the same story at 172, 171, 160 and 162.
+
+That is this project's recurring trap seen from the other side: the numbering
+is per-personality, and a gate that correctly keeps NetBSD's 164 away from
+Ultrix's also keeps Ultrix away from work already done.
+
+7 more are deliberate refusals (the NFS server group, the audit subsystem,
+the multiprocessor pair) and 4 would be new work. A number missing there is
+not automatically worth doing — but it should be a decided answer rather than
+a silent `ENOSYS`, which is how `exportfs` got overlooked until someone asked.
+
 ## Gaps
 
 No source on hand for **32V** or **System V R2**, both of which apsim has a
