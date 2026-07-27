@@ -29,7 +29,7 @@
 #include "vaxobj.h"
 
 static const char *Prog = "vax11-readobj";
-static int Hf, Sf, Symf, Rf, Pf, Af;
+static int Hf, Sf, Symf, Rf, Pf, Af, Df;
 
 static const char *
 shtype(uint32_t t)
@@ -48,6 +48,64 @@ shtype(uint32_t t)
 	case 11: return "DYNSYM";
 	default: return "?";
 	}
+}
+
+/* The DT_ tags a VAX/NetBSD object actually carries.  Named rather than
+ * numbered because the whole point of this tool is to show what is there, and
+ * "DT_NEEDED libc.so.12" says something that "1 -> 0x2f" does not. */
+static const char *
+dtag(uint32_t t)
+{
+	switch (t) {
+	case 0:	 return "NULL";
+	case 1:	 return "NEEDED";
+	case 2:	 return "PLTRELSZ";
+	case 3:	 return "PLTGOT";
+	case 4:	 return "HASH";
+	case 5:	 return "STRTAB";
+	case 6:	 return "SYMTAB";
+	case 7:	 return "RELA";
+	case 8:	 return "RELASZ";
+	case 9:	 return "RELAENT";
+	case 10: return "STRSZ";
+	case 11: return "SYMENT";
+	case 12: return "INIT";
+	case 13: return "FINI";
+	case 14: return "SONAME";
+	case 15: return "RPATH";
+	case 16: return "SYMBOLIC";
+	case 17: return "REL";
+	case 18: return "RELSZ";
+	case 19: return "RELENT";
+	case 20: return "PLTREL";
+	case 21: return "DEBUG";
+	case 22: return "TEXTREL";
+	case 23: return "JMPREL";
+	case 24: return "BIND_NOW";
+	case 25: return "INIT_ARRAY";
+	case 26: return "FINI_ARRAY";
+	case 27: return "INIT_ARRAYSZ";
+	case 28: return "FINI_ARRAYSZ";
+	case 30: return "FLAGS";
+
+	/* The OS-specific range.  These are GNU extensions rather than base
+	 * ELF, and a VAX/NetBSD libc carries them, so a reader that stops at
+	 * the standard tags prints hex where every other tool prints a name. */
+	case 0x6ffffff0: return "VERSYM";
+	case 0x6ffffff9: return "RELACOUNT";
+	case 0x6ffffffa: return "RELCOUNT";
+	case 0x6ffffffb: return "FLAGS_1";
+	case 0x6ffffffe: return "VERNEED";
+	case 0x6fffffff: return "VERNEEDNUM";
+	default: return NULL;
+	}
+}
+
+/* A tag whose value is an index into DT_STRTAB rather than an address. */
+static int
+dtag_is_string(uint32_t t)
+{
+	return t == 1 || t == 14 || t == 15;
 }
 
 static const char *
@@ -166,6 +224,101 @@ elf_dump(const unsigned char *d, long n, const struct vo_exec *e)
 			       vo_le32(d + p + 12), vo_le32(d + p + 16),
 			       vo_le32(d + p + 20), vo_le32(d + p + 24),
 			       vo_le32(d + p + 28));
+		}
+	}
+
+	if (Df) {
+		long i2, dynoff = 0, dynsz = 0, strtab = 0;
+
+		/* Find .dynamic through the SECTION table when there is one and
+		 * through PT_DYNAMIC when there is not -- a stripped shared
+		 * library keeps its program headers and loses its section
+		 * headers, and the loader only ever reads the former. */
+		for (i2 = 0; i2 < e->shnum; i2++) {
+			long sh = e->shoff + i2 * e->shentsize;
+
+			if (sh + VO_SHDRSZ > n)
+				break;
+
+			if (vo_le32(d + sh + 4) == 6) { /* SHT_DYNAMIC */
+				dynoff = (long)vo_le32(d + sh + 16);
+				dynsz = (long)vo_le32(d + sh + 20);
+			}
+		}
+
+		if (!dynoff)
+			for (i2 = 0; i2 < e->phnum; i2++) {
+				long p = e->phoff + i2 * e->phentsize;
+
+				if (p + VO_PHDRSZ > n)
+					break;
+
+				if (vo_le32(d + p) == 2) { /* PT_DYNAMIC */
+					dynoff = (long)vo_le32(d + p + 4);
+					dynsz = (long)vo_le32(d + p + 16);
+				}
+			}
+
+		if (!dynoff) {
+			printf("\nno dynamic section: this is a static object\n");
+		}
+		else {
+			/* DT_STRTAB is an ADDRESS, and the strings have to be
+			 * read from the file -- so it is mapped back through
+			 * the PT_LOAD that contains it.  Assuming offset ==
+			 * address works for most files and silently produces
+			 * rubbish for the rest. */
+			for (i2 = 0; i2 * 8 + 8 <= dynsz; i2++) {
+				uint32_t tg = vo_le32(d + dynoff + i2 * 8);
+				uint32_t vl = vo_le32(d + dynoff + i2 * 8 + 4);
+				long k;
+
+				if (tg != 5)
+					continue;
+
+				for (k = 0; k < e->phnum; k++) {
+					long p = e->phoff + k * e->phentsize;
+					uint32_t va, off, sz;
+
+					if (p + VO_PHDRSZ > n)
+						break;
+
+					if (vo_le32(d + p) != 1)
+						continue;
+
+					off = vo_le32(d + p + 4);
+					va = vo_le32(d + p + 8);
+					sz = vo_le32(d + p + 16);
+
+					if (vl >= va && vl < va + sz)
+						strtab = (long)(off + (vl - va));
+				}
+			}
+
+			printf("\ndynamic section (%ld entries at %ld):\n",
+			       dynsz / 8, dynoff);
+
+			for (i2 = 0; i2 * 8 + 8 <= dynsz; i2++) {
+				uint32_t tg = vo_le32(d + dynoff + i2 * 8);
+				uint32_t vl = vo_le32(d + dynoff + i2 * 8 + 4);
+				const char *nm = dtag(tg);
+
+				printf("  ");
+
+				if (nm)
+					printf("DT_%-12s ", nm);
+				else
+					printf("0x%-11x ", tg);
+
+				if (dtag_is_string(tg) && strtab
+				    && strtab + (long)vl < n)
+					printf("%s\n", (const char *)d + strtab + vl);
+				else
+					printf("0x%08x\n", vl);
+
+				if (!tg)
+					break;
+			}
 		}
 	}
 
@@ -315,10 +468,19 @@ dump(const unsigned char *d, long n, const char *file, const char *member)
 
 	printf("  format    %s\n", vo_fmt_name(e.fmt));
 
-	if (e.fmt == VO_ELF32)
+	if (e.fmt == VO_ELF32) {
 		elf_dump(d, n, &e);
-	else
-		aout_dump(d, n, &e);
+		return;
+	}
+
+	/* -d on an a.out is not an error and not silence: the format has no
+	 * dynamic linking at all, which is a fact worth stating once rather
+	 * than leaving the reader to wonder whether the section was missed. */
+	if (Df)
+		printf("\n  a.out has no dynamic section: this is a static "
+		       "object\n");
+
+	aout_dump(d, n, &e);
 }
 
 int
@@ -336,21 +498,22 @@ main(int argc, char **argv)
 			case 's': Symf = 1; break;
 			case 'r': Rf = 1; break;
 			case 'p': Pf = 1; break;
+			case 'd': Df = 1; break;
 			case 'A': Af = 1; break;
-			case 'a': Hf = Sf = Symf = Rf = Pf = Af = 1; break;
+			case 'a': Hf = Sf = Symf = Rf = Pf = Af = Df = 1; break;
 			default:
 				fprintf(stderr,
-					"usage: %s [-hSsrpAa] file ...\n", Prog);
+					"usage: %s [-hSsrpdAa] file ...\n", Prog);
 				return 2;
 			}
 	}
 
 	if (i >= argc) {
-		fprintf(stderr, "usage: %s [-hSsrpAa] file ...\n", Prog);
+		fprintf(stderr, "usage: %s [-hSsrpdAa] file ...\n", Prog);
 		return 2;
 	}
 
-	if (!(Hf | Sf | Symf | Rf | Pf | Af))
+	if (!(Hf | Sf | Symf | Rf | Pf | Af | Df))
 		Hf = 1;
 
 	for (; i < argc; i++) {

@@ -58,4 +58,35 @@ fi
 "$RO" -A -h "$tmp/lib.a" | grep -q 'member s.o' \
 	&& ok archive "members listed and each one read" || bad archive "no members"
 
+# ---- 8: the dynamic section of a real shared library --------------------
+# First step toward dynamic linking: read what ld.elf_so reads.  libc.so.12 is
+# the target, and the host's readelf is the witness -- the tag NAMES must match
+# exactly, including the OS-specific ones a VAX/NetBSD libc carries.
+L="$here/../../vax11-apsim/tests/netbsd/nbsets/root/lib/libc.so.12"
+if [ -f "$L" ] && command -v readelf >/dev/null 2>&1; then
+	"$RO" -d "$L" | grep -oE 'DT_[A-Z_0-9]+' | sort > "$tmp/m"
+	readelf -d "$L" 2>/dev/null | grep -oE '\(([A-Z_0-9]+)\)' | tr -d '()' \
+		| sed 's/^/DT_/' | sort > "$tmp/h"
+	cmp -s "$tmp/m" "$tmp/h" \
+		&& ok dynamic "$(wc -l < "$tmp/m" | tr -d ' ') tags, identical to the host readelf" \
+		|| bad dynamic "tag sets differ"
+else
+	printf '%-11s skip  no NetBSD sets fetched\n' dynamic
+fi
+
+# ---- 9: DT_NEEDED resolves through DT_STRTAB ----------------------------
+# The string table is named by ADDRESS, so reading it means mapping back
+# through the PT_LOAD that contains it.  Assuming offset == address works on
+# many files and quietly produces rubbish on the rest, so this checks a name.
+E="$here/../../vax11-apsim/tests/netbsd/nbsets/root/usr/sbin/traceroute6"
+if [ -f "$E" ]; then
+	"$RO" -d "$E" | grep -q 'DT_NEEDED *libc.so.12' \
+		&& ok needed "DT_NEEDED resolved to libc.so.12" \
+		|| bad needed "the string table was not mapped"
+fi
+
+# ---- 10: a static object is reported as such, not as empty --------------
+"$RO" -d "$tmp/s.o" | grep -q 'static object' \
+	&& ok nodyn "a static object says so" || bad nodyn "no static-object note"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail
