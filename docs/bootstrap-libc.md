@@ -1,0 +1,111 @@
+# A mini libc for bootstrapping the native toolchain
+
+To build a native VAX toolchain we must first link `cpp`, `ccom` (pcc), `as` and
+`ld` as VAX executables. This is what they need underneath.
+
+The list is **measured, not guessed**: it is the undefined symbols of the four
+built tools, with the compiler's fortify wrappers (`__printf_chk` and friends)
+mapped back to the functions they stand for.
+
+    nm -uD bin/vax11-cpp bin/vax11-pcc bin/vax11-as bin/vax11-ld
+
+## The surface, by tool
+
+| | cpp | pcc | as | ld |
+|---|---|---|---|---|
+| distinct libc entries | 18 | 24 | 33 | 21 |
+
+The union is **47 functions**. `ccom` is the smallest of the four, which is
+convenient: it is also the one that must exist before anything else can be
+compiled.
+
+## What it comes to
+
+### System calls (10)
+
+Everything else is built on these. In 4.3BSD they are `.s` stubs around `chmk`,
+which `vax11-as` already assembles.
+
+    open close read write lseek creat unlink chmod stat sbrk
+
+Plus process control: `exit`, `signal`.
+
+`sbrk` is the one to implement first — `malloc` is written on top of it, and
+three of the four tools allocate before they do anything else.
+
+### stdio (19)
+
+    fopen freopen fdopen fclose fflush
+    fread fwrite fgetc getc ungetc fputc putc fputs puts putchar
+    printf fprintf sprintf vfprintf
+    setbuf fileno
+    stdin stdout stderr
+
+4.3BSD's own stdio is in `lib/libc/stdio` and already compiles with our
+toolchain — 34 files, all clean — so this is mostly a linking exercise rather
+than new code. It needs `filbuf`/`flsbuf` and the `_iob` array, which are in
+that same directory.
+
+### string and memory (11)
+
+    strcmp strncmp strcpy strncpy strlen strdup rindex
+    memcpy memcmp memset
+
+`strdup` is a host-port artifact in `ld` and can be dropped; the rest are in
+4.3's `lib/libc/gen` (as `.s` files for the VAX, hand-written for speed) and in
+`compat-4.1`.
+
+### stdlib (7)
+
+    malloc calloc realloc free
+    strtol strtod qsort abort
+
+`strtod` matters more than it looks: `ccom` uses it to fold floating constants,
+so its accuracy is the accuracy of every `double` literal the compiler sees.
+4.3's `atof.c` is the reference.
+
+### ctype (1 table)
+
+    isalpha isdigit isspace isupper islower isalnum ispunct
+
+A single 128-entry table plus macros, in `lib/libc/gen/ctype_.c`. Trivial, and
+`cpp` and `as` both need it.
+
+### setjmp (2)
+
+    setjmp longjmp
+
+Only `ccom` uses them, and they are **not optional**.  `trees.c` sets a jump
+buffer around constant folding and the `SIGFPE` handler longjmps back into it:
+the compiler folds floating constants using the HOST's arithmetic, so an
+overflow in the source being compiled arrives as a trap in the compiler, and
+this is how it recovers and reports it instead of dying.
+
+That makes the trio `signal` + `setjmp` + `longjmp` a single dependency, and it
+has to work before any source containing a large floating constant can be
+compiled.  The VAX versions are assembly and short.
+
+## What is NOT needed
+
+Worth stating because it is most of libc: no `printf` floating-point
+conversions beyond what `%g` in diagnostics needs, no networking, no `stdio`
+positioning beyond `lseek`, no locale, no `getenv`, no directory reading, no
+`fork`/`exec`. The tools are batch filters over files.
+
+## Order of work
+
+1. **`sbrk` and `malloc`** — nothing else starts without them.
+2. **`write` and the `_iob` write path** — enough for diagnostics, which is
+   enough to debug everything after.
+3. **string, memory, ctype** — small, and 4.3 has VAX assembly for most.
+4. **the rest of stdio** — the largest piece, but existing 4.3 source.
+5. **`strtod`** — last, and worth its own tests, since a wrong one miscompiles
+   floating constants silently.
+
+## The shortcut worth considering first
+
+`ccom` needs 24 entries and no file I/O beyond `stdin`/`stdout`. If the goal is
+to prove a native compiler runs at all, `ccom` alone against a hand-written
+`sbrk`/`malloc`/`write`/`ctype`/`string` core — perhaps 15 functions — gets
+there well before a complete stdio does, and `cpp` output can be fed in from
+the cross toolchain in the meantime.
