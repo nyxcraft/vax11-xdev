@@ -161,4 +161,21 @@ printf '#ifdef X\nunclosed\n' > "$tmp/in.c"
 printf '#define A 1\n/* caf\303\251 */\nA\n' > "$tmp/in.c"
 expect highbit "a high-bit byte in a comment preprocesses cleanly" '1'
 
+
+# ---- 13: the second filename is the OUTPUT file ------------------------
+# The documented interface is `cpp [options] [ifile [ofile]]'.  This worked by
+# testing "fout == stdout" in the argument loop, which the port broke by moving
+# the assignment of stdout to fout until AFTER that loop -- so fout was still
+# NULL, the test failed, and every second filename became "extraneous name".
+# Invisible to every caller that redirects stdout, which is all of these tests
+# and every hand invocation; cc(1) names the file, so the driver could not
+# preprocess anything at all.
+printf 'int x;\n' > "$tmp/in.c"; rm -f "$tmp/out.i"
+"$CPP" "$tmp/in.c" "$tmp/out.i" 2>"$tmp/err"
+if [ -s "$tmp/out.i" ] && grep -q 'int x;' "$tmp/out.i" && ! grep -q extraneous "$tmp/err"; then
+	ok ofile "a second filename names the output file"
+else
+	bad ofile "$(head -1 "$tmp/err")"
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

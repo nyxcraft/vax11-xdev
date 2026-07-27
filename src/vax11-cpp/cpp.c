@@ -1801,6 +1801,19 @@ main(int argc, char *argv[])
 	fnames[ifno = 0] = (char *)inquire(stdin, _FILENAME);
 	dirnams[0] = dirs[0] = trmdir(copy(fnames[0]));
 #endif
+	/* The documented interface is `cpp [options] [ifile [ofile]]', and the
+	 * second filename is recognised by the argument loop below testing
+	 * `fout == stdout' -- i.e. "no output file named yet".  The original
+	 * got that by initialising fout in its declaration; this port could
+	 * not, since stdout is not a constant expression, and moved the
+	 * assignment into main -- but AFTER this loop, where the test had
+	 * already run against a NULL fout and sent every second filename to
+	 * "extraneous name".  cpp still worked for every caller that redirects
+	 * stdout, which is why it went unnoticed; cc(1) names the file.
+	 */
+	if (fout == NULL)
+		fout = stdout;
+
 	for (i = 1; i < argc; i++) {
 		switch (argv[i][0]) {
 		case '-':
