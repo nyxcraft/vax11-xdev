@@ -28,9 +28,7 @@ extern eprint();
 # define NCVTR 010000
 
 #ifndef BUG1
-printact(t, acts)
-	NODE *t;
-	int acts;
+printact(NODE *t, int acts)
 {
 	static struct actions {
 		int	a_bit;
@@ -81,7 +79,8 @@ printact(t, acts)
 	*/
 
 NODE *
-buildtree( o, l, r ) register NODE *l, *r; {
+buildtree(int o, register NODE *l, register NODE *r)
+{
 	register NODE *p, *q;
 	register actions;
 	register opty;
@@ -595,7 +594,8 @@ int fpe_count = -1;
 jmp_buf gotfpe;
 
 void
-fpe() {
+fpe(void)
+{
 	if (fpe_count < 0)
 		cerror("floating point exception");
 	++fpe_count;
@@ -609,7 +609,8 @@ fpe() {
  * cast to double (to eliminate convert code).
  */
 NODE *
-fixargs( p ) register NODE *p;  {
+fixargs(register NODE *p)
+{
 	int o = p->in.op;
 
 	if( o == CM ){
@@ -628,7 +629,8 @@ fixargs( p ) register NODE *p;  {
 	return( p );
 	}
 
-chkstr( i, j, type ) TWORD type; {
+chkstr(int i, int j, TWORD type)
+{
 	/* is the MOS or MOU at stab[i] OK for strict reference by a ptr */
 	/* i has been checked to contain a MOS or MOU */
 	/* j is the index in dimtab of the members... */
@@ -673,7 +675,8 @@ chkstr( i, j, type ) TWORD type; {
 	return( 0 );
 	}
 
-conval( p, o, q ) register NODE *p, *q; {
+conval(register NODE *p, int o, register NODE *q)
+{
 	/* apply the op o to the lval part of p; if binary, rhs is val */
 	/* works only on integer constants */
 	NODE *r;
@@ -789,7 +792,8 @@ conval( p, o, q ) register NODE *p, *q; {
 	return(1);
 	}
 
-chkpun(p) register NODE *p; {
+chkpun(register NODE *p)
+{
 
 	/* checks p for the existance of a pun */
 
@@ -862,7 +866,8 @@ chkpun(p) register NODE *p; {
 	}
 
 NODE *
-stref( p ) register NODE *p; {
+stref(register NODE *p)
+{
 
 	TWORD t;
 	int d, s, dsc, align;
@@ -913,7 +918,8 @@ stref( p ) register NODE *p; {
 	return( clocal(p) );
 	}
 
-notlval(p) register NODE *p; {
+notlval(register NODE *p)
+{
 
 	/* return 0 if p an lvalue, 1 otherwise */
 
@@ -955,12 +961,14 @@ bcon( i ){ /* make a constant node with value i */
 	}
 
 NODE *
-bpsize(p) register NODE *p; {
+bpsize(register NODE *p)
+{
 	return( offcon( psize(p), p->in.type, p->fn.cdim, p->fn.csiz ) );
 	}
 
 OFFSZ
-psize( p ) NODE *p; {
+psize(NODE *p)
+{
 	/* p is a node of type pointer; psize returns the
 	   size of the thing pointed to */
 
@@ -973,7 +981,8 @@ psize( p ) NODE *p; {
 	}
 
 NODE *
-convert( p, f )  register NODE *p; {
+convert(register NODE *p, int f)
+{
 	/*  convert an operand of p
 	    f is either CVTL or CVTR
 	    operand has type int, and is converted by the size of the other side
@@ -995,7 +1004,8 @@ convert( p, f )  register NODE *p; {
 	}
 
 #ifndef econvert
-econvert( p ) register NODE *p; {
+econvert(register NODE *p)
+{
 
 	/* change enums to ints, or appropriate types */
 
@@ -1015,7 +1025,8 @@ econvert( p ) register NODE *p; {
 #endif
 
 NODE *
-pconvert( p ) register NODE *p; {
+pconvert(register NODE *p)
+{
 
 	/* if p should be changed into a pointer, do so */
 
@@ -1031,7 +1042,8 @@ pconvert( p ) register NODE *p; {
 	}
 
 NODE *
-oconvert(p) register NODE *p; {
+oconvert(register NODE *p)
+{
 	/* convert the result itself: used for pointer and unsigned */
 
 	switch(p->in.op) {
@@ -1056,7 +1068,8 @@ oconvert(p) register NODE *p; {
 	}
 
 NODE *
-ptmatch(p)  register NODE *p; {
+ptmatch(register NODE *p)
+{
 
 	/* makes the operands of p agree; they are
 	   either pointers or integers, by this time */
@@ -1126,7 +1139,8 @@ ptmatch(p)  register NODE *p; {
 int tdebug = 0;
 
 NODE *
-tymatch(p)  register NODE *p; {
+tymatch(register NODE *p)
+{
 
 	/* satisfy the types of various arithmetic binary ops */
 
@@ -1219,7 +1233,8 @@ tymatch(p)  register NODE *p; {
 	}
 
 NODE *
-makety( p, t, d, s ) register NODE *p; TWORD t; {
+makety(register NODE *p, TWORD t, int d, int s)
+{
 	/* make p into type t by inserting a conversion */
 
 	if( p->in.type == ENUMTY && p->in.op == ICON ) econvert(p);
@@ -1284,7 +1299,8 @@ makety( p, t, d, s ) register NODE *p; TWORD t; {
 	}
 
 NODE *
-block( o, l, r, t, d, s ) register NODE *l, *r; TWORD t; {
+block(int o, register NODE *l, register NODE *r, TWORD t, int d, int s)
+{
 
 	register NODE *p;
 
@@ -1298,7 +1314,8 @@ block( o, l, r, t, d, s ) register NODE *l, *r; TWORD t; {
 	return(p);
 	}
 
-icons(p) register NODE *p; {
+icons(register NODE *p)
+{
 	/* if p is an integer constant, return its value */
 	int val;
 
@@ -1349,7 +1366,8 @@ icons(p) register NODE *p; {
 # define MENU 040 /* enumeration variable or member */
 # define MVOID 0100000 /* void type */
 
-opact( p )  NODE *p; {
+opact(NODE *p)
+{
 
 	register mt12, mt1, mt2, o;
 
@@ -1520,7 +1538,8 @@ opact( p )  NODE *p; {
 	return( NCVT );
 	}
 
-moditype( ty ) TWORD ty; {
+moditype(TWORD ty)
+{
 
 	switch( ty ){
 
@@ -1554,7 +1573,8 @@ moditype( ty ) TWORD ty; {
 	}
 
 NODE *
-doszof( p )  register NODE *p; {
+doszof(register NODE *p)
+{
 	/* do sizeof p */
 	int i;
 
@@ -1567,7 +1587,8 @@ doszof( p )  register NODE *p; {
 	}
 
 # ifndef BUG2
-eprint( p, down, a, b ) register NODE *p; int *a, *b; {
+eprint(register NODE *p, int down, int *a, int *b)
+{
 	register ty;
 
 	*a = *b = down+1;
@@ -1590,7 +1611,8 @@ eprint( p, down, a, b ) register NODE *p; int *a, *b; {
 # endif
 
 #ifndef PRTDCON
-prtdcon( p ) register NODE *p; {
+prtdcon(register NODE *p)
+{
 	int o = p->in.op, i;
 
 	if( o == DCON || o == FCON ){
@@ -1611,7 +1633,8 @@ prtdcon( p ) register NODE *p; {
 
 
 int edebug = 0;
-ecomp( p ) register NODE *p; {
+ecomp(register NODE *p)
+{
 # ifndef BUG2
 	if( edebug ) fwalk( p, eprint, 0 );
 # endif
@@ -1629,7 +1652,8 @@ ecomp( p ) register NODE *p; {
 # ifdef STDPRTREE
 # ifndef ONEPASS
 
-prtree(p) register NODE *p; {
+prtree(register NODE *p)
+{
 
 	register struct symtab *q;
 	register ty;
@@ -1693,7 +1717,8 @@ prtree(p) register NODE *p; {
 
 # else
 
-p2tree(p) register NODE *p; {
+p2tree(register NODE *p)
+{
 	register ty;
 
 # ifdef MYP2TREE

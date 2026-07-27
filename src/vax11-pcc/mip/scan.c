@@ -280,7 +280,8 @@ struct lxdope {
 
 struct lxdope *lxcp[CSSZ+1];
 
-lxinit(){
+lxinit(void)
+{
 	register struct lxdope *p;
 	register i;
 	register char *cp;
@@ -456,7 +457,8 @@ lxstr(ct){
 	lxmatch = 0;	/* handshake with yylex() */
 	}
 
-lxcom(){
+lxcom(void)
+{
 	register c;
 	/* saw a /*: process a comment */
 
@@ -520,7 +522,8 @@ lxcom(){
 		}
 	}
 
-yylex(){
+yylex(void)
+{
 	double atof();
 
 	if (lxmatch != 0) {
@@ -927,7 +930,8 @@ struct lxrdope {
 	"",		0,	0,	/* to stop the search */
 	};
 
-lxres() {
+lxres(void)
+{
 	/* check to see of yytext is reserved; if so,
 	/* do the appropriate action and return */
 	/* otherwise, return -1 */
@@ -1051,7 +1055,8 @@ lxres() {
 
 extern int	labelno;
 
-lxtitle(){
+lxtitle(void)
+{
 	/* called after a newline; set linenumber and file name */
 
 	register c, val;
@@ -1212,8 +1217,7 @@ char	*calloc();
 char	*strncpy();
 
 char *
-savestr(cp)
-	register char *cp;
+savestr(register char *cp)
 {
 	register int len;
 
@@ -1245,8 +1249,7 @@ struct ht {
 } htab[MAXHASH];
 
 char *
-hash(s)
-	char *s;
+hash(char *s)
 {
 	register char **h;
 	register i;

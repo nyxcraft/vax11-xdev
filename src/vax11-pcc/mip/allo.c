@@ -33,7 +33,8 @@ allo0(){ /* free everything */
 # endif
 
 # ifndef ALLO
-allo( p, q ) NODE *p; struct optab *q; {
+allo(NODE *p, struct optab *q)
+{
 
 	register n, i, j;
 	int either;
@@ -264,7 +265,8 @@ ushare( p, f, r ) NODE *p; {
 	return(0);
 	}
 
-recl2( p ) register NODE *p; {
+recl2(register NODE *p)
+{
 	register r = p->tn.rval;
 #ifndef OLD
 	int op = p->in.op;
@@ -522,7 +524,8 @@ reclaim( p, rw, cookie ) NODE *p; {
 	}
 
 #ifndef ncopy
-ncopy( q, p ) NODE *p, *q; {
+ncopy(NODE *q, NODE *p)
+{
 	/* copy the contents of p into q, without any feeling for
 	   the contents */
 	/* this code assume that copying rval and lval does the job;
@@ -548,7 +551,8 @@ ncopy( q, p ) NODE *p, *q; {
 #endif
 
 NODE *
-tcopy( p ) register NODE *p; {
+tcopy(register NODE *p)
+{
 	/* make a fresh copy of p */
 
 	register NODE *q;
@@ -579,7 +583,8 @@ tcopy( p ) register NODE *p; {
 	return(q);
 	}
 
-allchk(){
+allchk(void)
+{
 	/* check to ensure that all register are free */
 
 	register i;

@@ -36,7 +36,8 @@ int stocook;
 OFFSZ baseoff = 0;
 OFFSZ maxtemp = 0;
 
-p2init( argc, argv ) char *argv[];{
+p2init(int argc, char *argv[])
+{
 	/* set the values of the pass 2 arguments */
 
 	register int c;
@@ -126,7 +127,8 @@ p2init( argc, argv ) char *argv[];{
 
 unsigned int caloff();
 unsigned int offsz;
-mainp2( argc, argv ) char *argv[]; {
+mainp2(int argc, char *argv[])
+{
 	register files;
 	register temp;
 	register c;
@@ -224,7 +226,8 @@ mainp2( argc, argv ) char *argv[]; {
 
 # ifdef ONEPASS
 
-p2compile( p ) NODE *p; {
+p2compile(NODE *p)
+{
 
 	if( lflag ) lineid( lineno, filename );
 	tmpoff = baseoff;  /* expression at top level reuses temps */
@@ -244,7 +247,8 @@ p2compile( p ) NODE *p; {
 	/* first pass will do it... */
 	}
 
-p2bbeg( aoff, myreg ) {
+p2bbeg(int aoff, int myreg)
+{
 	static int myftn = -1;
 
 	tmpoff = baseoff = (unsigned int) aoff;
@@ -261,7 +265,8 @@ p2bbeg( aoff, myreg ) {
 	setregs();
 	}
 
-p2bend(){
+p2bend(void)
+{
 	SETOFF( maxoff, ALSTACK );
 	eobl2();
 	}
@@ -271,7 +276,8 @@ p2bend(){
 NODE *deltrees[DELAYS];
 int deli;
 
-delay( p ) register NODE *p; {
+delay(register NODE *p)
+{
 	/* look in all legal places for COMOP's and ++ and -- ops to delay */
 	/* note; don't delay ++ and -- within calls or things like
 	/* getchar (in their macro forms) will start behaving strangely */
@@ -319,7 +325,8 @@ delay1( p ) register NODE *p; {  /* look for COMOPS */
 	return( delay1(p->in.left) || delay1(p->in.right ) );
 	}
 
-delay2( p ) register NODE *p; {
+delay2(register NODE *p)
+{
 
 	/* look for delayable ++ and -- operators */
 
@@ -370,7 +377,8 @@ delay2( p ) register NODE *p; {
 	if( ty != LTYPE ) delay2( p->in.left );
 	}
 
-codgen( p, cookie ) NODE *p; {
+codgen(NODE *p, int cookie)
+{
 
 	/* generate the code for p;
 	   order may call codgen recursively */
@@ -425,7 +433,8 @@ char *cnames[] = {
 	0,
 	};
 
-prcook( cookie ){
+prcook(int cookie)
+{
 
 	/* print a nice-looking description of cookie */
 
@@ -456,7 +465,8 @@ prcook( cookie ){
 
 int odebug = 0;
 
-order(p,cook) register NODE *p; {
+order(register NODE *p, int cook)
+{
 
 	register o, ty, m;
 	int m1;
@@ -770,7 +780,8 @@ order(p,cook) register NODE *p; {
 int callflag;
 int fregs;
 
-store( p ) register NODE *p; {
+store(register NODE *p)
+{
 
 	/* find a subtree of p which should be stored */
 
@@ -835,7 +846,8 @@ store( p ) register NODE *p; {
 	store( p->in.left );
 	}
 
-constore( p ) register NODE *p; {
+constore(register NODE *p)
+{
 
 	/* store conditional expressions */
 	/* the point is, avoid storing expressions in conditional
@@ -886,7 +898,8 @@ markcall( p ) register NODE *p; {  /* mark off calls below the current node */
 
 	}
 
-stoarg( p, calltype ) register NODE *p; {
+stoarg(register NODE *p, int calltype)
+{
 	/* arrange to store the args */
 
 	if( p->in.op == CM ){
@@ -914,7 +927,8 @@ stoarg( p, calltype ) register NODE *p; {
 
 int negrel[] = { NE, EQ, GT, GE, LT, LE, UGT, UGE, ULT, ULE } ;  /* negatives of relationals */
 
-cbranch( p, true, false ) NODE *p; {
+cbranch(NODE *p, int true, int false)
+{
 	/* evaluate p for truth value, and branch to true or false
 	/* accordingly: label <0 means fall through */
 
@@ -1053,7 +1067,8 @@ rcount(){ /* count recursions */
 	}
 
 # ifndef BUG4
-eprint( p, down, a, b ) NODE *p; int *a, *b; {
+eprint(NODE *p, int down, int *a, int *b)
+{
 
 	*a = *b = down+1;
 	while( down >= 2 ){
@@ -1102,7 +1117,8 @@ eprint( p, down, a, b ) NODE *p; int *a, *b; {
 
 # ifndef NOMAIN
 NODE *
-eread(){
+eread(void)
+{
 
 	/* call eread recursively to get subtrees, if any */
 
@@ -1158,7 +1174,8 @@ eread(){
 	}
 
 CONSZ
-rdin( base ){
+rdin(int base)
+{
 	register sign, c;
 	CONSZ val;
 
@@ -1194,7 +1211,8 @@ rdin( base ){
 #ifndef FIELDOPS
 	/* do this if there is no special hardware support for fields */
 
-ffld( p, down, down1, down2 ) NODE *p; int *down1, *down2; {
+ffld(NODE *p, int down, int *down1, int *down2)
+{
 	 /* look for fields that are not in an lvalue context, and rewrite them... */
 	register NODE *shp;
 	register s, o, v, ty;
@@ -1260,7 +1278,8 @@ ffld( p, down, down1, down2 ) NODE *p; int *down1, *down2; {
 	}
 #endif
 
-oreg2( p ) register NODE *p; {
+oreg2(register NODE *p)
+{
 
 	/* look for situations where we can turn * into OREG */
 
@@ -1329,7 +1348,8 @@ oreg2( p ) register NODE *p; {
 
 	}
 
-canon(p) NODE *p; {
+canon(NODE *p)
+{
 	/* put p in canonical form */
 	int oreg2(), sucomp();
 

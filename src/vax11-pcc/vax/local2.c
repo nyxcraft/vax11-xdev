@@ -15,17 +15,20 @@ int ftlab1, ftlab2;
 # define BITMASK(n) ((1L<<n)-1)
 
 /*ARGSUSED*/
-where(c){
+where(int c)
+{
 	fprintf( stderr, "%s, line %d: ", filename, lineno );
 	}
 
-lineid( l, fn ) char *fn; {
+lineid(int l, char *fn)
+{
 	/* identify line l and file fn */
 	printf( "#	line %d, file %s\n", l, fn );
 	}
 
 
-eobl2(){
+eobl2(void)
+{
 	register OFFSZ spoff;	/* offset from stack pointer */
 #ifndef FORT
 	extern int ftlab1, ftlab2;
@@ -65,7 +68,8 @@ struct hoptab { int opmask; char * opstring; } ioptab[] = {
 	AND,	"bic",
 	-1, ""    };
 
-hopcode( f, o ){
+hopcode(int f, int o)
+{
 	/* output the appropriate string from the above table */
 
 	register struct hoptab *q;
@@ -166,7 +170,8 @@ prtype(n) NODE *n;
 		}
 }
 
-zzzcode( p, c ) register NODE *p; {
+zzzcode(register NODE *p, int c)
+{
 	register int m;
 	int val;
 	switch( c ){
@@ -395,8 +400,7 @@ zzzcode( p, c ) register NODE *p; {
 		}
 	}
 
-stasg(p)
-	register NODE *p;
+stasg(register NODE *p)
 {
 	register NODE *l, *r;
 	register size;
@@ -477,7 +481,8 @@ NODE *makearg( ty ) int ty; {
 	return( p );
 	}
 
-sconv( p, forarg ) register NODE *p; {
+sconv(register NODE *p, int forarg)
+{
 	register NODE *l, *r;
 	int m, val;
 
@@ -782,8 +787,7 @@ cleanup:
  *	a register must always end up having type INT or UNSIGNED.
  */
 int
-collapsible(dest, src)
-NODE *dest, *src;
+collapsible(NODE *dest, NODE *src)
 {
 	int st = src->in.type;
 	int dt = dest->in.type;
@@ -819,7 +823,8 @@ NODE *dest, *src;
 	return (newt);
 	}
 
-rmove( rt, rs, t ) TWORD t; {
+rmove(int rt, int rs, TWORD t)
+{
 	printf( "	%s	%s,%s\n",
 #ifdef FORT
 		!Oflag ? (t==DOUBLE ? "movq" : "movl") :
@@ -842,16 +847,19 @@ setregs(){ /* set up temporary registers */
 	}
 
 /*ARGSUSED*/
-rewfld( p ) NODE *p; {
+rewfld(NODE *p)
+{
 	return(1);
 	}
 
 /*ARGSUSED*/
-callreg(p) NODE *p; {
+callreg(NODE *p)
+{
 	return( R0 );
 	}
 
-base( p ) register NODE *p; {
+base(register NODE *p)
+{
 	register int o = p->in.op;
 
 	if( o==ICON && p->tn.name[0] != '\0' ) return( 100 ); /* ie no base reg */
@@ -869,7 +877,8 @@ base( p ) register NODE *p; {
 	return( -1 );
 	}
 
-offset( p, tyl ) register NODE *p; int tyl; {
+offset(register NODE *p, int tyl)
+{
 
 	if( tyl==1 &&
 	    p->in.op==REG &&
@@ -892,7 +901,8 @@ offset( p, tyl ) register NODE *p; int tyl; {
 	return( -1 );
 	}
 
-makeor2( p, q, b, o) register NODE *p, *q; register int b, o; {
+makeor2(register NODE *p, register NODE *q, register int b, register int o)
+{
 	register NODE *t;
 	NODE *f;
 
@@ -945,14 +955,16 @@ makeor2( p, q, b, o) register NODE *p, *q; register int b, o; {
 	return;
 	}
 
-canaddr( p ) NODE *p; {
+canaddr(NODE *p)
+{
 	register int o = p->in.op;
 
 	if( o==NAME || o==REG || o==ICON || o==OREG || (o==UNARY MUL && shumul(p->in.left)) ) return(1);
 	return(0);
 	}
 
-flshape( p ) NODE *p; {
+flshape(NODE *p)
+{
 	register int o = p->in.op;
 
 	return( o == REG || o == NAME || o == ICON ||
@@ -960,7 +972,8 @@ flshape( p ) NODE *p; {
 	}
 
 /* INTEMP shapes must not contain any temporary registers */
-shtemp( p ) register NODE *p; {
+shtemp(register NODE *p)
+{
 	int r;
 
 	if( p->in.op == STARG ) p = p->in.left;
@@ -985,7 +998,8 @@ shtemp( p ) register NODE *p; {
 	return(1);
 	}
 
-shumul( p ) register NODE *p; {
+shumul(register NODE *p)
+{
 	register int o;
 	extern int xdebug;
 
@@ -1040,12 +1054,14 @@ shumul( p ) register NODE *p; {
 	return( 0 );
 	}
 
-adrcon( val ) CONSZ val; {
+adrcon(CONSZ val)
+{
 	putchar( '$' );
 	printf( CONFMT, val );
 	}
 
-conput( p ) register NODE *p; {
+conput(register NODE *p)
+{
 	switch( p->in.op ){
 
 	case ICON:
@@ -1062,11 +1078,13 @@ conput( p ) register NODE *p; {
 	}
 
 /*ARGSUSED*/
-insput( p ) NODE *p; {
+insput(NODE *p)
+{
 	cerror( "insput" );
 	}
 
-upput( p, size ) NODE *p; int size; {
+upput(NODE *p, int size)
+{
 	if( size == SZLONG && p->in.op == REG ) {
 		putstr( rnames[p->tn.rval + 1] );
 		return;
@@ -1074,7 +1092,8 @@ upput( p, size ) NODE *p; int size; {
 	cerror( "upput" );
 	}
 
-adrput( p ) register NODE *p; {
+adrput(register NODE *p)
+{
 	register int r;
 	/* output an address, with offsets, from p */
 
@@ -1173,7 +1192,8 @@ acon( p ) register NODE *p; { /* print out a constant */
 		}
 	}
 
-genscall( p, cookie ) register NODE *p; {
+genscall(register NODE *p, int cookie)
+{
 	/* structure valued call */
 	return( gencall( p, cookie ) );
 	}
@@ -1183,7 +1203,8 @@ int gc_numbytes;
 /* tbl */
 
 /*ARGSUSED*/
-gencall( p, cookie ) register NODE *p; {
+gencall(register NODE *p, int cookie)
+{
 	/* generate the call given by p */
 	register NODE *p1;
 	register int temp, temp1;
@@ -1258,7 +1279,8 @@ cbgen( o, lab, mode ) { /*   printf conditional and unconditional branches */
 	printf( "	j%s	L%d\n", o == 0 ? "br" : ccbranches[o-EQ], lab );
 	}
 
-nextcook( p, cookie ) NODE *p; {
+nextcook(NODE *p, int cookie)
+{
 	/* we have failed to match p with cookie; try another */
 	if( cookie == FORREW ) return( 0 );  /* hopeless! */
 	if( !(cookie&(INTAREG|INTBREG)) ) return( INTAREG|INTBREG );
@@ -1267,12 +1289,14 @@ nextcook( p, cookie ) NODE *p; {
 	}
 
 /*ARGSUSED*/
-lastchance( p, cook ) NODE *p; {
+lastchance(NODE *p, int cook)
+{
 	/* forget it! */
 	return(0);
 	}
 
-optim2( p ) register NODE *p; {
+optim2(register NODE *p)
+{
 	/* do local tree transformations and optimizations */
 
 	int o;
@@ -1552,7 +1576,8 @@ optim2( p ) register NODE *p; {
 		}
 	}
 
-degenerate(p) register NODE *p; {
+degenerate(register NODE *p)
+{
 	int o;
 	int result, i;
 	int lower, upper;
@@ -1669,7 +1694,8 @@ struct functbl {
 	ASG MOD,	TANY,	"aurem",
 	0,	0,	0 };
 
-hardops(p)  register NODE *p; {
+hardops(register NODE *p)
+{
 	/* change hard to do operators into function calls.  */
 	register NODE *q;
 	register struct functbl *f;
@@ -1791,7 +1817,8 @@ hardops(p)  register NODE *p; {
 
 	}
 
-zappost(p) NODE *p; {
+zappost(NODE *p)
+{
 	/* look for ++ and -- operators and remove them */
 
 	register int o, ty;
@@ -1815,7 +1842,8 @@ zappost(p) NODE *p; {
 	if( ty != LTYPE ) zappost( p->in.left );
 }
 
-fixpre(p) NODE *p; {
+fixpre(NODE *p)
+{
 
 	register int o, ty;
 	o = p->in.op;
@@ -1852,12 +1880,14 @@ NODE * addroreg(l) NODE *l;
 
 
 # ifndef ONEPASS
-main( argc, argv ) char *argv[]; {
+main(int argc, char *argv[])
+{
 	return( mainp2( argc, argv ) );
 	}
 # endif
 
-strip(p) register NODE *p; {
+strip(register NODE *p)
+{
 	NODE *q;
 
 	/* strip nodes off the top when no side effects occur */
@@ -1875,7 +1905,8 @@ strip(p) register NODE *p; {
 		}
 	}
 
-myreader(p) register NODE *p; {
+myreader(register NODE *p)
+{
 	strip( p );		/* strip off operations with no side effects */
 	canon( p );		/* expands r-vals for fields */
 	walkf( p, hardops );	/* convert ops to function calls */

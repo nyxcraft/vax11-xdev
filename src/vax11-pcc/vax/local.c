@@ -7,7 +7,8 @@ static char *sccsid ="@(#)local.c	1.17 (Berkeley) 5/11/88";
 /*	this file contains code which is dependent on the target machine */
 
 NODE *
-clocal(p) register NODE *p; {
+clocal(register NODE *p)
+{
 
 	/* this is called to do local transformations on
 	   an expression tree preparitory to its being
@@ -196,7 +197,8 @@ clocal(p) register NODE *p; {
 	}
 
 /*ARGSUSED*/
-andable( p ) NODE *p; {
+andable(NODE *p)
+{
 	return(1);  /* all names can have & taken on them */
 	}
 
@@ -322,7 +324,8 @@ vfdzero( n ){ /* define n bits of zeros in a vfd */
 	}
 
 char *
-exname( p ) char *p; {
+exname(char *p)
+{
 	/* make a name look like an external name in the local machine */
 
 #ifndef FLEXNAMES
@@ -383,8 +386,7 @@ commdec( id ){ /* make a common declaration for id, if reasonable */
 	putchar( '\n' );
 	}
 
-prtdcon(p)
-	register NODE *p;
+prtdcon(register NODE *p)
 {
 	register int o = p->in.op;
 	int i;
@@ -414,7 +416,8 @@ prtdcon(p)
 	p->in.op = NAME;
 }
 
-ecode( p ) NODE *p; {
+ecode(NODE *p)
+{
 
 	/* walk the tree and write out the nodes.. */
 

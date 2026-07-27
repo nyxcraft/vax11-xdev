@@ -18,7 +18,8 @@ int labelno;
 
 # define putstr(s)	fputs((s), stdout)
 
-branch( n ){
+branch(int n)
+{
 	/* output a branch to label n */
 	/* exception is an ordinary function branching to retlab: then, return */
 	if( nerrors ) return;
@@ -33,13 +34,15 @@ int lastloc = { -1 };
 short log2tab[] = {0, 0, 1, 2, 2, 3, 3, 3, 3};
 #define LOG2SZ 9
 
-defalign(n) {
+defalign(int n)
+{
 	/* cause the alignment to become a multiple of n */
 	n /= SZCHAR;
 	if( lastloc != PROG && n > 1 ) printf( "	.align	%d\n", n >= 0 && n < LOG2SZ ? log2tab[n] : 0 );
 	}
 
-locctr( l ){
+locctr(int l)
+{
 	register temp;
 	/* l is PROG, ADATA, DATA, STRNG, ISTRNG, or STAB */
 
@@ -78,7 +81,8 @@ locctr( l ){
 	return( temp );
 	}
 
-deflab( n ){
+deflab(int n)
+{
 	/* output something to define the current position as label n */
 	if (nerrors) return;
 	printf( "L%d:\n", n );
@@ -86,7 +90,8 @@ deflab( n ){
 
 int crslab = 10;
 
-getlab(){
+getlab(void)
+{
 	/* return a number usable for a label */
 	return( ++crslab );
 	}
@@ -97,7 +102,8 @@ int ent_mask[] = {
 
 int reg_use = 11;
 
-efcode(){
+efcode(void)
+{
 	/* code for the end of a function */
 
 	if( strftn ){  /* copy output (in R2) to caller */
@@ -158,7 +164,8 @@ efcode(){
 
 int ftlab1, ftlab2;
 
-bfcode( a, n ) int a[]; {
+bfcode(int a[], int n)
+{
 	/* code for the beginning of a function; a is an array of
 		indices in stab for the arguments; n is the number */
 	register i;
@@ -246,31 +253,36 @@ bccode(){ /* called just before the first executable statment */
 	}
 
 /*ARGSUSED*/
-ejobcode( flag ){
+ejobcode(int flag)
+{
 	/* called just before final exit */
 	/* flag is 1 if errors, 0 if none */
 	}
 
 #ifndef aobeg
-aobeg(){
+aobeg(void)
+{
 	/* called before removing automatics from stab */
 	}
 #endif aobeg
 
 #ifndef aocode
 /*ARGSUSED*/
-aocode(p) struct symtab *p; {
+aocode(struct symtab *p)
+{
 	/* called when automatic p removed from stab */
 	}
 #endif aocode
 
 #ifndef aoend
-aoend(){
+aoend(void)
+{
 	/* called after removing all automatics from stab */
 	}
 #endif aoend
 
-defnam( p ) register struct symtab *p; {
+defnam(register struct symtab *p)
+{
 	/* define the current location as the name p->sname */
 
 	if( p->sclass == EXTDEF ){
@@ -281,7 +293,8 @@ defnam( p ) register struct symtab *p; {
 
 	}
 
-bycode( t, i ){
+bycode(int t, int i)
+{
 #ifdef ASSTRINGS
 static	int	lastoctal = 0;
 #endif
@@ -341,7 +354,8 @@ static	int	lastoctal = 0;
 #endif
 	}
 
-zecode( n ){
+zecode(int n)
+{
 	/* n integer words of zeros */
 	OFFSZ temp;
 	if( n <= 0 ) return;
@@ -401,7 +415,8 @@ char
 #endif
 
 
-main( argc, argv ) char *argv[]; {
+main(int argc, char *argv[])
+{
 #ifdef BUFSTDERR
 	char errbuf[BUFSIZ];
 	setbuf(stderr, errbuf);
@@ -411,7 +426,8 @@ main( argc, argv ) char *argv[]; {
 
 struct sw heapsw[SWITSZ];	/* heap for switches */
 
-genswitch(p,n) register struct sw *p;{
+genswitch(register struct sw *p, int n)
+{
 	/*	p points to an array of structures, each consisting
 		of a constant value and a label.
 		The first is >=0 if there is a default label;
@@ -477,8 +493,7 @@ genswitch(p,n) register struct sw *p;{
 	if( p->slab>=0 ) branch( p->slab );
 	}
 
-makeheap(p, m, n)
-register struct sw *p;
+makeheap(register struct sw *p, int m, int n)
 {
 	register int q;
 
@@ -488,7 +503,8 @@ register struct sw *p;
 	if( q<m ) makeheap(p+q, m-q, 2*n+1);
 }
 
-selectheap(m) {
+selectheap(int m)
+{
 	register int l,i,k;
 
 	for(i=1; ; i*=2)
@@ -497,7 +513,7 @@ selectheap(m) {
 	return( l + (m-k < l ? m-k : l));
 }
 
-walkheap(start, limit)
+walkheap(int start, int limit)
 {
 	int label;
 

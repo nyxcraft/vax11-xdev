@@ -18,7 +18,8 @@ static char *sccsid ="@(#)optim.c	4.7 (Berkeley) 1/8/86";
 int oflag = 0;
 
 NODE *
-fortarg( p ) NODE *p; {
+fortarg(NODE *p)
+{
 	/* fortran function arguments */
 
 	if( p->in.op == CM ){
@@ -36,7 +37,8 @@ fortarg( p ) NODE *p; {
 	/* mapping relationals when the sides are reversed */
 short revrel[] ={ EQ, NE, GE, GT, LE, LT, UGE, UGT, ULE, ULT };
 NODE *
-optim(p) register NODE *p; {
+optim(register NODE *p)
+{
 	/* local optimizations, most of which are probably machine independent */
 
 	register o, ty;
@@ -268,7 +270,8 @@ optim(p) register NODE *p; {
 	return(p);
 	}
 
-ispow2( c ) CONSZ c; {
+ispow2(CONSZ c)
+{
 	register i;
 	if( c <= 0 || (c&(c-1)) ) return(-1);
 	for( i=0; c>1; ++i) c >>= 1;

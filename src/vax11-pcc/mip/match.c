@@ -223,7 +223,8 @@ struct optab *rwtable;
 
 struct optab *opptr[DSIZE];
 
-setrew(){
+setrew(void)
+{
 	/* set rwtable to first value which allows rewrite */
 	register struct optab *q;
 	register int i;
@@ -512,7 +513,8 @@ int *mlsp; /* pointing into mlstack */
 NODE * ststack[MLSZ];
 NODE **stp; /* pointing into ststack */
 
-mlinit(){
+mlinit(void)
+{
 	union mltemplate **lastlink;
 	register union mltemplate *n;
 	register mlop;
@@ -574,7 +576,8 @@ mlinit(){
 # endif
 	}
 
-mlmatch( subtree, target, subtarget ) NODE * subtree; int target,subtarget;{
+mlmatch(NODE * subtree, int target, int subtarget)
+{
 	/*
 	 * does subtree match a multi-level tree with
 	 * tag "target"?  Return zero on failure,

@@ -71,8 +71,7 @@ int oldway = false;
  * since the types are read later.
  */
 
-fixarg(p)
-struct symtab *p;
+fixarg(struct symtab *p)
 {
     if (oldway) {
 	old_fixarg(p);
@@ -116,8 +115,7 @@ register struct symtab *p;
  * Generate debugging info for a given symbol.
  */
 
-outstab(sym)
-struct symtab *sym;
+outstab(struct symtab *sym)
 {
     register struct symtab *p;
     char *classname;
@@ -546,8 +544,7 @@ register struct symtab *p;
  */
 
 /*ARGSUSED*/
-outstruct(szindex, paramindex)
-int szindex, paramindex;
+outstruct(int szindex, int paramindex)
 {
     register Typeid typeid;
     register struct symtab *p;
@@ -572,9 +569,7 @@ int szindex, paramindex;
     }
 }
 
-pstab(name, type)
-char *name;
-int type;
+pstab(char *name, int type)
 {
 #ifndef ASSTRINGS
     register int i;
@@ -607,9 +602,7 @@ int type;
 }
 
 #ifdef STABDOT
-pstabdot(type, value)
-int type;
-int value;
+pstabdot(int type, int value)
 {
     if ( ! gdebug) {
 	return;
@@ -629,7 +622,7 @@ extern char NULLNAME[8];
 extern int  labelno;
 extern int  fdefflag;
 
-psline()
+psline(void)
 {
     static int lastlineno;
     register char *cp, *cq;
@@ -682,8 +675,7 @@ eq: if (lineno == lastlineno) return;
     }
 }
     
-plcstab(level)
-int level;
+plcstab(int level)
 {
     if (!gdebug) {
 	return;
@@ -700,8 +692,7 @@ int level;
 #endif
 }
     
-prcstab(level)
-int level;
+prcstab(int level)
 {
     if (!gdebug) {
 	return;
@@ -718,8 +709,7 @@ int level;
 #endif
 }
     
-pfstab(sname) 
-char *sname;
+pfstab(char *sname)
 {
     register struct symtab *p;
 

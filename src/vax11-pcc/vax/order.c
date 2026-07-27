@@ -13,13 +13,15 @@ stoasg( p, o ) NODE *p; {
 	   (or the left, if o==UNARY MUL) */
 	}
 
-deltest( p ) register NODE *p; {
+deltest(register NODE *p)
+{
 	/* should we delay the INCR or DECR operation p */
 	p = p->in.left;
 	return( p->in.op == REG || p->in.op == NAME || p->in.op == OREG );
 	}
 
-autoincr( p ) NODE *p; {
+autoincr(NODE *p)
+{
 	register NODE *q = p->in.left;
 	register TWORD t;
 
@@ -40,7 +42,8 @@ autoincr( p ) NODE *p; {
 	return(1);
 	}
 
-mkadrs(p) register NODE *p; {
+mkadrs(register NODE *p)
+{
 	register int o;
 
 	o = p->in.op;
@@ -80,7 +83,8 @@ notoff( t, r, off, cp) TWORD t; CONSZ off; char *cp; {
 
 # define max(x,y) ((x)<(y)?(y):(x))
 
-sucomp( p ) register NODE *p; {
+sucomp(register NODE *p)
+{
 
 	/* set the su field in the node to the sethi-ullman
 	   number, or local equivalent */
@@ -262,7 +266,8 @@ rallo( p, down ) NODE *p; {
 
 	}
 
-offstar( p ) register NODE *p; {
+offstar(register NODE *p)
+{
 	if( p->in.op == PLUS ) {
 		/* try to create index expressions */
 		if( p->in.left->in.op==LS && 
@@ -320,7 +325,8 @@ offstar( p ) register NODE *p; {
 	order( p, INTAREG|INAREG );
 	}
 
-setincr( p ) register NODE *p; {
+setincr(register NODE *p)
+{
 	p = p->in.left;
 	if( p->in.op == UNARY MUL ){
 		offstar( p->in.left );
@@ -329,7 +335,8 @@ setincr( p ) register NODE *p; {
 	return( 0 );
 	}
 
-setbin( p ) register NODE *p; {
+setbin(register NODE *p)
+{
 	register int ro, rt;
 
 	rt = p->in.right->in.type;
@@ -377,7 +384,8 @@ setstr( p ) register NODE *p; { /* structure assignment */
 	return( 0 );
 	}
 
-setasg( p ) register NODE *p; {
+setasg(register NODE *p)
+{
 	/* setup for assignment operator */
 
 	if( !canaddr(p->in.right) ) {
@@ -404,7 +412,8 @@ setasg( p ) register NODE *p; {
 	return(0);
 	}
 
-setasop( p ) register NODE *p; {
+setasop(register NODE *p)
+{
 	/* setup for =ops */
 	register int rt, ro;
 
@@ -450,7 +459,8 @@ setasop( p ) register NODE *p; {
 
 int crslab = 99999;  /* VAX */
 
-getlab(){
+getlab(void)
+{
 	return( crslab-- );
 	}
 
@@ -459,7 +469,8 @@ deflab( l ){
 	printf( "L%d:\n", l );
 	}
 
-genargs( p ) register NODE *p; {
+genargs(register NODE *p)
+{
 	register NODE *pasg;
 	register int align;
 	register int size;
@@ -509,7 +520,8 @@ genargs( p ) register NODE *p; {
 	order( p, FORARG );
 	}
 
-argsize( p ) register NODE *p; {
+argsize(register NODE *p)
+{
 	register int t;
 	t = 0;
 	if( p->in.op == CM ){

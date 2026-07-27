@@ -120,7 +120,8 @@ tinit(){ /* initialize expression tree search */
 # define TNEXT(p) (p== &node[TREESZ-1]?node:p+1)
 
 NODE *
-talloc(){
+talloc(void)
+{
 	register NODE *p, *q;
 
 	q = lastfree;
@@ -145,7 +146,8 @@ tcheck(){ /* ensure that all nodes have been freed */
 	freetstr();
 #endif
 	}
-tfree( p )  NODE *p; {
+tfree(NODE *p)
+{
 	/* free the tree p */
 	extern tfree1();
 
@@ -153,7 +155,8 @@ tfree( p )  NODE *p; {
 
 	}
 
-tfree1(p)  NODE *p; {
+tfree1(NODE *p)
+{
 	if( p == 0 ) cerror( "freeing blank tree!");
 	else p->in.op = FREE;
 	}
@@ -324,7 +327,8 @@ struct dopest { int dopeop; char opst[8]; int dopeval; } indope[] = {
 	-1,	"",	0
 };
 
-mkdope(){
+mkdope(void)
+{
 	register struct dopest *q;
 
 	for( q = indope; q->dopeop >= 0; ++q ){
@@ -379,8 +383,7 @@ char	*malloc();
 char	*strcpy();
 
 char *
-tstr(cp)
-	register char *cp;
+tstr(register char *cp)
 {
 	register int i = strlen(cp);
 	register char *dp;

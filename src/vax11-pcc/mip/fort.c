@@ -40,7 +40,7 @@ FILE * lrd;  /* for default reading routines */
 
 # if !defined(NOLNREAD) && defined(FLEXNAMES)
 char *
-lnread()
+lnread(void)
 {
 	char buf[BUFSIZ];
 	register char *cp = buf;
@@ -68,7 +68,8 @@ long lread(){
 # endif
 
 # ifndef NOLOPEN
-lopen( s ) char *s; {
+lopen(char *s)
+{
 	/* if null, opens the standard input */
 	if( *s ){
 		lrd = fopen( s, "r" );

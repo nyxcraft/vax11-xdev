@@ -33,7 +33,8 @@ int ddebug = 0;
 
 struct symtab * mknonuniq();
 
-defid( q, class ) register NODE *q; register int class; {
+defid(register NODE *q, register int class)
+{
 	register struct symtab *p;
 	int idp;
 	register TWORD type;
@@ -392,7 +393,8 @@ defid( q, class ) register NODE *q; register int class; {
 
 	}
 
-psave( i ){
+psave(int i)
+{
 	if( paramno >= PARAMSZ ){
 		cerror( "parameter stack overflow");
 		}
@@ -424,7 +426,8 @@ ftnend(){ /* end of function */
 	(void) locctr(DATA);
 	}
 
-dclargs(){
+dclargs(void)
+{
 	register i, j;
 	register struct symtab *p;
 	register NODE *q;
@@ -490,7 +493,8 @@ rstruct( idn, soru ){ /* reference to a structure or union, with no definition *
 	return( mkty( p->stype, 0, p->sizoff ) );
 	}
 
-moedef( idn ){
+moedef(int idn)
+{
 	register NODE *q;
 
 	q = block( FREE, NIL, NIL, MOETY, 0, 0 );
@@ -530,7 +534,8 @@ bstruct( idn, soru ){ /* begining of structure or union declaration */
 	}
 
 NODE *
-dclstruct( oparam ){
+dclstruct(int oparam)
+{
 	register struct symtab *p;
 	register i, al, sa, j, sz, szindex;
 	register TWORD temp;
@@ -653,11 +658,13 @@ yyerror( s ) char *s; { /* error printing routine in parser */
 
 	}
 
-yyaccpt(){
+yyaccpt(void)
+{
 	ftnend();
 	}
 
-ftnarg( idn ) {
+ftnarg(int idn)
+{
 	switch( stab[idn].stype ){
 
 	case UNDEF:
@@ -686,7 +693,8 @@ ftnarg( idn ) {
 	psave( idn );
 	}
 
-talign( ty, s) register unsigned ty; register s; {
+talign(int ty, int s)
+{
 	/* compute the alignment of an object with type ty, sizeoff index s */
 
 	register i;
@@ -738,7 +746,8 @@ talign( ty, s) register unsigned ty; register s; {
 	}
 
 OFFSZ
-tsize( ty, d, s )  TWORD ty; {
+tsize(TWORD ty, int d, int s)
+{
 	/* compute the size associated with type ty,
 	    dimoff d, and sizoff s */
 	/* BETTER NOT BE CALLED WHEN t, d, and s REFER TO A BIT FIELD... */
@@ -835,7 +844,8 @@ int iclass;  /* storage class of thing being initialized */
 
 int ilocctr = 0;  /* location counter for current initialization */
 
-beginit(curid){
+beginit(int curid)
+{
 	/* beginning of initilization; set location ctr and set type */
 	register struct symtab *p;
 
@@ -876,7 +886,8 @@ beginit(curid){
 
 	}
 
-instk( id, t, d, s, off ) OFFSZ off; TWORD t; {
+instk(int id, TWORD t, int d, int s, OFFSZ off)
+{
 	/* make a new entry on the parameter stack to initialize id */
 
 	register struct symtab *p;
@@ -982,7 +993,8 @@ putbyte( v ){ /* simulate byte v appearing in a list of integer values */
 	gotscal();
 	}
 
-endinit(){
+endinit(void)
+{
 	register TWORD t;
 	register d, s, n, d1;
 
@@ -1037,7 +1049,8 @@ endinit(){
 
 	}
 
-fixinit(){
+fixinit(void)
+{
 	/* called from the grammar if we must punt during initialization */
 	/* stolen from endinit() */
 	pstk = instack;
@@ -1047,7 +1060,8 @@ fixinit(){
 	iclass = SNULL;
 	}
 
-doinit( p ) register NODE *p; {
+doinit(register NODE *p)
+{
 
 	/* take care of generating a value for the initializer p */
 	/* inoff has the current offset (last bit written)
@@ -1143,7 +1157,8 @@ doinit( p ) register NODE *p; {
 	tfree(p);
 	}
 
-gotscal(){
+gotscal(void)
+{
 	register t, ix;
 	register n, id;
 	struct symtab *p;
@@ -1209,7 +1224,8 @@ ilbrace(){ /* process an initializer's left brace */
 	pstk = temp;
 	}
 
-irbrace(){
+irbrace(void)
+{
 	/* called when a '}' is seen */
 
 # ifndef BUG1
@@ -1253,7 +1269,8 @@ upoff( size, alignment, poff ) register alignment, *poff; {
 	return( off );
 	}
 
-oalloc( p, poff ) register struct symtab *p; register *poff; {
+oalloc(register struct symtab *p, register *poff)
+{
 	/* allocate p with offset *poff, and update *poff */
 	register al, off, tsz;
 	int noff;
@@ -1290,7 +1307,8 @@ oalloc( p, poff ) register struct symtab *p; register *poff; {
 	return(0);
 	}
 
-falloc( p, w, new, pty )  register struct symtab *p; NODE *pty; {
+falloc(register struct symtab *p, int w, int new, NODE *pty)
+{
 	/* allocate a field of width w */
 	/* new is 0 if new entry, 1 if redefinition, -1 if alignment */
 
@@ -1436,7 +1454,8 @@ nidcl( p ) NODE *p; { /* handle unitialized declarations */
 	}
 
 TWORD
-types( t1, t2, t3 ) TWORD t1, t2, t3; {
+types(TWORD t1, TWORD t2, TWORD t3)
+{
 	/* return a basic type from basic types t1, t2, and t3 */
 
 	TWORD t[3], noun, adj, unsg;
@@ -1496,7 +1515,8 @@ types( t1, t2, t3 ) TWORD t1, t2, t3; {
 	}
 
 NODE *
-tymerge( typ, idp ) NODE *typ, *idp; {
+tymerge(NODE *typ, NODE *idp)
+{
 	/* merge type typ with identifier idp  */
 
 	register unsigned t;
@@ -1530,7 +1550,8 @@ tymerge( typ, idp ) NODE *typ, *idp; {
 	return( idp );
 	}
 
-tyreduce( p ) register NODE *p; {
+tyreduce(register NODE *p)
+{
 
 	/* build a type, and stash away dimensions, from a parse tree of the declaration */
 	/* the type is build top down, the dimensions bottom up */
@@ -1562,7 +1583,8 @@ tyreduce( p ) register NODE *p; {
 
 	}
 
-fixtype( p, class ) register NODE *p; {
+fixtype(register NODE *p, int class)
+{
 	register unsigned t, type;
 	register mod1, mod2;
 	/* fix up the types, and check for legality */
@@ -1614,7 +1636,8 @@ fixtype( p, class ) register NODE *p; {
 	p->in.type = type;
 	}
 
-uclass( class ) register class; {
+uclass(int class)
+{
 	/* give undefined version of class */
 	if( class == SNULL ) return( EXTERN );
 	else if( class == STATIC ) return( USTATIC );
@@ -1622,7 +1645,8 @@ uclass( class ) register class; {
 	else return( class );
 	}
 
-fixclass( class, type ) TWORD type; {
+fixclass(int class, TWORD type)
+{
 
 	/* first, fix null class */
 
@@ -1761,7 +1785,8 @@ mknonuniq(idindex) int *idindex; {/* locate a symbol table entry for */
 	return ( sp );
 	}
 
-lookup( name, s) char *name; { 
+lookup(char *name, int s)
+{
 	/* look up name: must agree with s w.r.t. STAG, SMOS and SHIDDEN */
 
 	register char *p, *q;
@@ -1841,7 +1866,8 @@ lookup( name, s) char *name; {
 
 #ifndef checkst
 /* if not debugging, make checkst a macro */
-checkst(lev){
+checkst(int lev)
+{
 	register int s, i, j;
 	register struct symtab *p, *q;
 
@@ -1887,7 +1913,8 @@ relook(p) register struct symtab *p; {  /* look up p again, and see where it lie
 	return(q);
 	}
 
-clearst( lev ) register int lev; {
+clearst(register int lev)
+{
 	register struct symtab *p, *q;
 	register int temp;
 	struct symtab *clist = 0;
@@ -1961,7 +1988,8 @@ clearst( lev ) register int lev; {
 	aoend();
 	}
 
-hide( p ) register struct symtab *p; {
+hide(register struct symtab *p)
+{
 	register struct symtab *q;
 	for( q=p+1; ; ++q ){
 		if( q >= &stab[SYMTSZ] ) q = stab;
@@ -1982,7 +2010,8 @@ hide( p ) register struct symtab *p; {
 	return( idname = q-stab );
 	}
 
-unhide( p ) register struct symtab *p; {
+unhide(register struct symtab *p)
+{
 	register struct symtab *q;
 	register s;
 
