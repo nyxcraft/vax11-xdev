@@ -41,7 +41,7 @@ optim(register NODE *p)
 {
 	/* local optimizations, most of which are probably machine independent */
 
-	register o, ty;
+	register int o, ty;
 	NODE *sp;
 	int i;
 	TWORD t;
@@ -273,7 +273,7 @@ optim(register NODE *p)
 int
 ispow2(CONSZ c)
 {
-	register i;
+	register int i;
 	if( c <= 0 || (c&(c-1)) ) return(-1);
 	for( i=0; c>1; ++i) c >>= 1;
 	return(i);

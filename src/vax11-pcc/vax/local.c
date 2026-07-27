@@ -203,7 +203,8 @@ andable(NODE *p)
 	return(1);  /* all names can have & taken on them */
 	}
 
-cendarg(){ /* at the end of the arguments of a ftn, set the automatic offset */
+cendarg(void)
+{ /* at the end of the arguments of a ftn, set the automatic offset */
 	autooff = AUTOINIT;
 	}
 
@@ -321,7 +322,8 @@ cinit(NODE *p, int sz)
 	inoff += sz;
 	}
 
-vfdzero( n ){ /* define n bits of zeros in a vfd */
+vfdzero(int n)
+{ /* define n bits of zeros in a vfd */
 
 	if( n <= 0 ) return;
 
@@ -385,7 +387,8 @@ noinit() { /* curid is a variable which is defined but
 
 	}
 
-commdec( id ){ /* make a common declaration for id, if reasonable */
+commdec(int id)
+{ /* make a common declaration for id, if reasonable */
 	register struct symtab *q;
 	OFFSZ off, tsize();
 

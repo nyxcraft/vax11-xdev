@@ -94,7 +94,7 @@ lcread(char *cp, int n)
 int
 lccopy(int n)
 {
-	register i;
+	register int i;
 	static char fbuf[BUFSIZ];
 	if( n > 0 ){
 		if( n > BUFSIZ/4 ) cerror( "lccopy asked to copy too much" );

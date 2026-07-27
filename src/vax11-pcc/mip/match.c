@@ -46,7 +46,7 @@ tshape(NODE *p, int shape)
 {
 	/* return true if shape is appropriate for the node p
 	   side effect for SFLD is to set up fldsz,etc */
-	register o, mask;
+	register int o, mask;
 
 	o = p->in.op;
 
@@ -266,7 +266,7 @@ setrew(void)
 					if( q->op==i ) break;
 					}
 				else {
-					register opmtemp;
+					register int opmtemp;
 					if((opmtemp=mamask[q->op - OPSIMP])&SPFLG){
 						if( i==NAME || i==ICON || i==OREG ) break;
 						else if( shltype( i, NIL ) ) break;
@@ -323,7 +323,7 @@ match(NODE *p, int cookie)
 			if( q->op!=p->in.op ) CMS(ms.ms_opsimp)
 			}
 		else {
-			register opmtemp;
+			register int opmtemp;
 			if((opmtemp=mamask[q->op - OPSIMP])&SPFLG){
 				if( p->in.op!=NAME && p->in.op!=ICON && p->in.op!= OREG &&
 					! shltype( p->in.op, p ) ) CMS(ms.ms_opglob)
@@ -528,7 +528,7 @@ mlinit(void)
 {
 	union mltemplate **lastlink;
 	register union mltemplate *n;
-	register mlop;
+	register int mlop;
 
 	lastlink = &(mltree[0].nexthead);
 	n = &mltree[0];
@@ -631,7 +631,7 @@ mlmatch(NODE * subtree, int target, int subtarget)
 				if( st->op != n->op )break;
 				}
 			else {
-				register opmtemp;
+				register int opmtemp;
 				if((opmtemp=mamask[n->op-OPSIMP])&SPFLG){
 					if(st->op!=NAME && st->op!=ICON && st->op!=OREG && 
 						! shltype(st->op,st)) break;

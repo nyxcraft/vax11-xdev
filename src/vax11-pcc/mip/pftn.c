@@ -403,7 +403,8 @@ psave(int i)
 	paramstk[ paramno++ ] = i;
 	}
 
-ftnend(){ /* end of function */
+ftnend(void)
+{ /* end of function */
 	if( retlab != NOLAB && nerrors == 0 ){ /* inside a real function */
 		efcode();
 		}
@@ -431,7 +432,7 @@ ftnend(){ /* end of function */
 int
 dclargs(void)
 {
-	register i, j;
+	register int i, j;
 	register struct symtab *p;
 	register NODE *q;
 	argoff = ARGINIT;
@@ -465,7 +466,8 @@ dclargs(void)
 	}
 
 NODE *
-rstruct( idn, soru ){ /* reference to a structure or union, with no definition */
+rstruct(int idn, int soru)
+{ /* reference to a structure or union, with no definition */
 	register struct symtab *p;
 	register NODE *q;
 	p = &stab[idn];
@@ -506,7 +508,8 @@ moedef(int idn)
 	if( idn>=0 ) defid( q, MOE );
 	}
 
-bstruct( idn, soru ){ /* begining of structure or union declaration */
+bstruct(int idn, int soru)
+{ /* begining of structure or union declaration */
 	register NODE *q;
 
 	psave( instruct );
@@ -541,9 +544,9 @@ NODE *
 dclstruct(int oparam)
 {
 	register struct symtab *p;
-	register i, al, sa, j, sz, szindex;
+	register int i, al, sa, j, sz, szindex;
 	register TWORD temp;
-	register high, low;
+	register int high, low;
 
 	/* paramstk contains:
 		paramstk[ oparam ] = previous instruct
@@ -707,7 +710,7 @@ talign(int ty, int s)
 {
 	/* compute the alignment of an object with type ty, sizeoff index s */
 
-	register i;
+	register int i;
 	if( s<0 && ty!=INT && ty!=CHAR && ty!=SHORT && ty!=UNSIGNED && ty!=UCHAR && ty!=USHORT 
 #ifdef LONGFIELDS
 		&& ty!=LONG && ty!=ULONG
@@ -801,7 +804,7 @@ inforce(OFFSZ n)
 	/* force inoff to have the value n */
 	/* inoff is updated to have the value n */
 	OFFSZ wb;
-	register rest;
+	register int rest;
 	/* rest is used to do a lot of conversion to ints... */
 
 	if( inoff == n ) return;
@@ -838,7 +841,8 @@ inforce(OFFSZ n)
 
 	}
 
-vfdalign( n ){ /* make inoff have the offset the next alignment of n */
+vfdalign(int n)
+{ /* make inoff have the offset the next alignment of n */
 	OFFSZ m;
 
 	m = inoff;
@@ -967,9 +971,10 @@ instk(int id, TWORD t, int d, int s, OFFSZ off)
 	}
 
 NODE *
-getstr(){ /* decide if the string is external or an initializer, and get the contents accordingly */
+getstr(void)
+{ /* decide if the string is external or an initializer, and get the contents accordingly */
 
-	register l, temp;
+	register int l, temp;
 	register NODE *p;
 
 	if( (iclass==EXTDEF||iclass==STATIC) && (pstk->in_t == CHAR || pstk->in_t == UCHAR) &&
@@ -1000,7 +1005,8 @@ getstr(){ /* decide if the string is external or an initializer, and get the con
 		}
 	}
 
-putbyte( v ){ /* simulate byte v appearing in a list of integer values */
+putbyte(int v)
+{ /* simulate byte v appearing in a list of integer values */
 	register NODE *p;
 	p = bcon(v);
 	incode( p, SZCHAR );
@@ -1012,7 +1018,7 @@ int
 endinit(void)
 {
 	register TWORD t;
-	register d, s, n, d1;
+	register int d, s, n, d1;
 
 # ifndef BUG1
 	if( idebug ) printf( "endinit(), inoff = %d\n", inoff );
@@ -1085,7 +1091,7 @@ doinit(register NODE *p)
 	/* inoff has the current offset (last bit written)
 		in the current word being generated */
 
-	register sz, d, s;
+	register int sz, d, s;
 	register TWORD t;
 	int o;
 
@@ -1178,8 +1184,8 @@ doinit(register NODE *p)
 int
 gotscal(void)
 {
-	register t, ix;
-	register n, id;
+	register int t, ix;
+	register int n, id;
 	struct symtab *p;
 	OFFSZ temp;
 
@@ -1217,8 +1223,9 @@ gotscal(void)
 	ifull = 1;
 	}
 
-ilbrace(){ /* process an initializer's left brace */
-	register t;
+ilbrace(void)
+{ /* process an initializer's left brace */
+	register int t;
 	struct instk *temp;
 
 	temp = pstk;
@@ -1279,7 +1286,7 @@ upoff(int size, register int alignment, register int *poff)
 	/* offset of a value of size `size', alignment `alignment',
 	/* given that off is increasing */
 
-	register off;
+	register int off;
 
 	off = *poff;
 	SETOFF( off, alignment );
@@ -1292,10 +1299,10 @@ upoff(int size, register int alignment, register int *poff)
 	}
 
 int
-oalloc(register struct symtab *p, register *poff)
+oalloc(register struct symtab *p, register int *poff)
 {
 	/* allocate p with offset *poff, and update *poff */
-	register al, off, tsz;
+	register int al, off, tsz;
 	int noff;
 
 	al = talign( p->stype, p->sizoff );
@@ -1336,7 +1343,7 @@ falloc(register struct symtab *p, int w, int new, NODE *pty)
 	/* allocate a field of width w */
 	/* new is 0 if new entry, 1 if redefinition, -1 if alignment */
 
-	register al,sz,type;
+	register int al,sz,type;
 
 	type = (new<0)? pty->in.type : p->stype;
 
@@ -1426,7 +1433,7 @@ nidcl(NODE *p)
 {
 	/* handle unitialized declarations */
 	/* assumed to be not functions */
-	register class;
+	register int class;
 	register commflag;  /* flag for labelled common declarations */
 
 	commflag = 0;
@@ -1486,7 +1493,7 @@ types(TWORD t1, TWORD t2, TWORD t3)
 	/* return a basic type from basic types t1, t2, and t3 */
 
 	TWORD t[3], noun, adj, unsg;
-	register i;
+	register int i;
 
 	t[0] = t1;
 	t[1] = t2;
@@ -1547,7 +1554,7 @@ tymerge(NODE *typ, NODE *idp)
 	/* merge type typ with identifier idp  */
 
 	register unsigned t;
-	register i;
+	register int i;
 	extern int eprint();
 
 	if( typ->in.op != TYPE ) cerror( "tymerge: arg 1" );
@@ -1583,7 +1590,7 @@ tyreduce(register NODE *p)
 
 	/* build a type, and stash away dimensions, from a parse tree of the declaration */
 	/* the type is build top down, the dimensions bottom up */
-	register o, temp;
+	register int o, temp;
 	register unsigned t;
 
 	o = p->in.op;
@@ -1615,7 +1622,7 @@ int
 fixtype(register NODE *p, int class)
 {
 	register unsigned t, type;
-	register mod1, mod2;
+	register int mod1, mod2;
 	/* fix up the types, and check for legality */
 
 	if( (type = p->in.type) == UNDEF ) return;
@@ -1783,7 +1790,7 @@ mknonuniq(int *idindex)
 	/* locate a symbol table entry for */
 	/* an occurrence of a nonunique structure member name */
 	/* or field */
-	register i;
+	register int i;
 	register struct symtab * sp;
 	char *q;
 
@@ -2053,7 +2060,7 @@ int
 unhide(register struct symtab *p)
 {
 	register struct symtab *q;
-	register s;
+	register int s;
 
 	s = p->sflags & (SMOS|STAG);
 	q = p;
@@ -2067,7 +2074,7 @@ unhide(register struct symtab *p)
 
 		if( (q->sflags&(SMOS|STAG)) == s ){
 #ifndef FLEXNAMES
-			register j;
+			register int j;
 			for( j =0; j<NCHNAM; ++j ) if( p->sname[j] != q->sname[j] ) break;
 			if( j == NCHNAM ){ /* found the name */
 #else

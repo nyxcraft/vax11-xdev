@@ -46,7 +46,7 @@ defalign(int n)
 int
 locctr(int l)
 {
-	register temp;
+	register int temp;
 	/* l is PROG, ADATA, DATA, STRNG, ISTRNG, or STAB */
 
 	if( l == lastloc ) return(l);
@@ -175,8 +175,8 @@ bfcode(int a[], int n)
 {
 	/* code for the beginning of a function; a is an array of
 		indices in stab for the arguments; n is the number */
-	register i;
-	register temp;
+	register int i;
+	register int temp;
 	register struct symtab *p;
 	int off;
 #ifdef TRUST_REG_CHAR_AND_REG_SHORT
@@ -251,7 +251,8 @@ bfcode(int a[], int n)
 	fdefflag = 1;
 	}
 
-bccode(){ /* called just before the first executable statment */
+bccode(void)
+{ /* called just before the first executable statment */
 		/* by now, the automatics and register variables are allocated */
 	SETOFF( autooff, SZINT );
 	/* set aside store area offset */
@@ -396,7 +397,8 @@ fldty(struct symtab *p)
 	}
 
 /*ARGSUSED*/
-where(c){ /* print location of error  */
+where(int c)
+{ /* print location of error  */
 	/* c is either 'u', 'c', or 'w' */
 	/* GCOS version */
 	fprintf( stderr, "%s, line %d: ", ftitle, lineno );
@@ -456,9 +458,9 @@ genswitch(register struct sw *p, int n)
 		its value is the label number
 		The entries p[1] to p[n] are the nontrivial cases
 		*/
-	register i;
+	register int i;
 	register CONSZ j, range;
-	register dlab, swlab;
+	register int dlab, swlab;
 
 	if( nerrors ) return;
 	range = p[n].sval-p[1].sval;

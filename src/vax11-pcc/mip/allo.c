@@ -11,9 +11,10 @@ int busy[REGSZ];
 int maxa, mina, maxb, minb;
 
 # ifndef ALLO0
-allo0(){ /* free everything */
+allo0(void)
+{ /* free everything */
 
-	register i;
+	register int i;
 
 	maxa = maxb = -1;
 	mina = minb = 0;
@@ -37,7 +38,7 @@ int
 allo(NODE *p, struct optab *q)
 {
 
-	register n, i, j;
+	register int n, i, j;
 	int either;
 
 	n = q->needs;
@@ -121,7 +122,8 @@ allo(NODE *p, struct optab *q)
 # endif
 
 extern unsigned int offsz;
-freetemp( k ){ /* allocate k integers worth of temp space */
+freetemp(int k)
+{ /* allocate k integers worth of temp space */
 	/* we also make the convention that, if the number of words is more than 1,
 	/* it must be aligned for storing doubles... */
 
@@ -159,7 +161,7 @@ freereg(NODE *p, int n)
 	/* allocate a register of type n */
 	/* p gives the type, if floating */
 
-	register j;
+	register int j;
 
 	/* not general; means that only one register (the result) OK for call */
 	if( callop(p->in.op) ){
@@ -366,8 +368,9 @@ rbusy(int r, TWORD t)
 # endif
 
 # ifndef BUG3
-rwprint( rw ){ /* print rewriting rule */
-	register i, flag;
+rwprint(int rw)
+{ /* print rewriting rule */
+	register int i, flag;
 	static char * rwnames[] = {
 
 		"RLEFT",
@@ -404,7 +407,7 @@ reclaim(NODE *p, int rw, int cookie)
 {
 	register NODE **qq;
 	register NODE *q;
-	register i;
+	register int i;
 	NODE *recres[5];
 	struct respref *r;
 
@@ -548,7 +551,7 @@ ncopy(NODE *q, NODE *p)
 	/* this code assume that copying rval and lval does the job;
 	   in general, it might be necessary to special case the
 	   operator types */
-	register i;
+	register int i;
 
 	q->in.op = p->in.op;
 	q->in.rall = p->in.rall;
@@ -573,7 +576,7 @@ tcopy(register NODE *p)
 	/* make a fresh copy of p */
 
 	register NODE *q;
-	register r;
+	register int r;
 
 	ncopy( q=talloc(), p );
 
@@ -605,7 +608,7 @@ allchk(void)
 {
 	/* check to ensure that all register are free */
 
-	register i;
+	register int i;
 
 	REGLOOP(i){
 		if( istreg(i) && busy[i] ){

@@ -79,7 +79,7 @@ mainp1(int argc, char *argv[])
 {
 	/* control multiple files */
 
-	register i;
+	register int i;
 	register char *cp;
 	extern int idebug, bdebug, tdebug, edebug;
 	extern int ddebug, xdebug, gdebug, adebug;
@@ -216,7 +216,7 @@ int
 lxenter(register char *s, int m)
 {
 	/* enter a mask into lxmask */
-	register c;
+	register int c;
 
 	while( c= *s++ ) lxmask[c+1] |= m;
 
@@ -290,7 +290,7 @@ int
 lxinit(void)
 {
 	register struct lxdope *p;
-	register i;
+	register int i;
 	register char *cp;
 	/* set up character classes */
 
@@ -342,9 +342,9 @@ lxstr(int ct)
 {
 	/* match a string or character constant, up to lxmatch */
 
-	register c;
-	register val;
-	register i;
+	register int c;
+	register int val;
+	register int i;
 
 	i=0;
 	while( (c=getchar()) != lxmatch ){
@@ -469,7 +469,7 @@ lxstr(int ct)
 int
 lxcom(void)
 {
-	register c;
+	register int c;
 	/* saw a /*: process a comment */
 
 	for(;;){
@@ -544,7 +544,7 @@ yylex(void)
 	}
 	for(;;){
 
-		register lxchar;
+		register int lxchar;
 		register struct lxdope *p;
 		register struct symtab *sp;
 		int id;
@@ -728,7 +728,7 @@ yylex(void)
 #ifdef gcos
 		case A_BCD:
 			{
-				register i;
+				register int i;
 				int j;
 				for( i=0; i<LXTSZ; ++i ){
 					if( ( j = getchar() ) == '`' ) break;
@@ -948,7 +948,7 @@ lxres(void)
 	/* do the appropriate action and return */
 	/* otherwise, return -1 */
 
-	register c, ch;
+	register int c, ch;
 	register struct lxrdope *p;
 
 	ch = yytext[0];
@@ -1072,7 +1072,7 @@ lxtitle(void)
 {
 	/* called after a newline; set linenumber and file name */
 
-	register c, val;
+	register int c, val;
 	register char *cp, *cq;
 
 	for(;;){  /* might be several such lines in a row */
@@ -1264,7 +1264,7 @@ char *
 hash(char *s)
 {
 	register char **h;
-	register i;
+	register int i;
 	register char *cp;
 	struct ht *htp;
 	int sh;

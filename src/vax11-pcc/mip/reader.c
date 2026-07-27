@@ -43,7 +43,7 @@ p2init(int argc, char *argv[])
 
 	register int c;
 	register char *cp;
-	register files;
+	register int files;
 
 	allo0();  /* free all regs */
 	files = 0;
@@ -131,9 +131,9 @@ unsigned int offsz;
 int
 mainp2(int argc, char *argv[])
 {
-	register files;
-	register temp;
-	register c;
+	register int files;
+	register int temp;
+	register int c;
 	register char *cp;
 	register NODE *p;
 
@@ -287,7 +287,7 @@ delay(register NODE *p)
 	/* look in all legal places for COMOP's and ++ and -- ops to delay */
 	/* note; don't delay ++ and -- within calls or things like
 	/* getchar (in their macro forms) will start behaving strangely */
-	register i;
+	register int i;
 
 	/* look for visible COMOPS, and rewrite repeatedly */
 
@@ -305,7 +305,7 @@ int
 delay1(register NODE *p)
 {
 	/* look for COMOPS */
-	register o, ty;
+	register int o, ty;
 
 	o = p->in.op;
 	ty = optype( o );
@@ -340,7 +340,7 @@ delay2(register NODE *p)
 
 	/* look for delayable ++ and -- operators */
 
-	register o, ty;
+	register int o, ty;
 	o = p->in.op;
 	ty = optype( o );
 
@@ -481,7 +481,7 @@ int
 order(register NODE *p, int cook)
 {
 
-	register o, ty, m;
+	register int o, ty, m;
 	int m1;
 	int cookie;
 	register NODE *p1, *p2;
@@ -799,7 +799,7 @@ store(register NODE *p)
 
 	/* find a subtree of p which should be stored */
 
-	register o, ty;
+	register int o, ty;
 
 	o = p->in.op;
 	ty = optype(o);
@@ -952,7 +952,7 @@ cbranch(NODE *p, int true, int false)
 	/* evaluate p for truth value, and branch to true or false
 	/* accordingly: label <0 means fall through */
 
-	register o, lab, flab, tlab;
+	register int o, lab, flab, tlab;
 
 	lab = -1;
 
@@ -1079,7 +1079,8 @@ cbranch(NODE *p, int true, int false)
 
 	}
 
-rcount(){ /* count recursions */
+rcount(void)
+{ /* count recursions */
 	if( ++nrecur > NRECUR ){
 		cerror( "expression causes compiler loop: try simplifying" );
 		}
@@ -1144,9 +1145,9 @@ eread(void)
 	/* call eread recursively to get subtrees, if any */
 
 	register NODE *p;
-	register i, c;
+	register int i, c;
 	register char *pc;
-	register j;
+	register int j;
 
 	i = rdin( 10 );
 
@@ -1197,7 +1198,7 @@ eread(void)
 CONSZ
 rdin(int base)
 {
-	register sign, c;
+	register int sign, c;
 	CONSZ val;
 
 	sign = 1;
@@ -1237,7 +1238,7 @@ ffld(NODE *p, int down, int *down1, int *down2)
 {
 	 /* look for fields that are not in an lvalue context, and rewrite them... */
 	register NODE *shp;
-	register s, o, v, ty;
+	register int s, o, v, ty;
 
 	*down1 =  asgop( p->in.op );
 	*down2 = 0;
@@ -1307,8 +1308,8 @@ oreg2(register NODE *p)
 	/* look for situations where we can turn * into OREG */
 
 	NODE *q;
-	register i;
-	register r;
+	register int i;
+	register int r;
 	register char *cp;
 	register NODE *ql, *qr;
 	CONSZ temp;

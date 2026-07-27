@@ -412,7 +412,7 @@ int
 stasg(register NODE *p)
 {
 	register NODE *l, *r;
-	register size;
+	register int size;
 
 	if( p->in.op == STASG ){
 		l = p->in.left;
@@ -853,7 +853,8 @@ respref[] = {
 	INTEMP,	INTAREG|INAREG|INTBREG|INBREG|SOREG|STARREG|STARNM,
 	0,	0 };
 
-setregs(){ /* set up temporary registers */
+setregs(void)
+{ /* set up temporary registers */
 	fregs = 6;	/* tbl- 6 free regs on VAX (0-5) */
 	}
 
@@ -1734,7 +1735,7 @@ hardops(register NODE *p)
 	/* change hard to do operators into function calls.  */
 	register NODE *q;
 	register struct functbl *f;
-	register o;
+	register int o;
 	NODE *old,*temp;
 
 	o = p->in.op;

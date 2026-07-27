@@ -36,7 +36,7 @@ int nerrors = 0;  /* number of errors */
 extern unsigned int offsz;
 
 unsigned caloff(){
-	register i;
+	register int i;
 	unsigned int temp;
 	unsigned int off;
 	temp = 1;
@@ -108,7 +108,8 @@ werror( char *s, ... ) {  /* warning */
 #endif
 	}
 
-tinit(){ /* initialize expression tree search */
+tinit(void)
+{ /* initialize expression tree search */
 
 	register NODE *p;
 
@@ -133,7 +134,8 @@ talloc(void)
 	/* NOTREACHED */
 	}
 
-tcheck(){ /* ensure that all nodes have been freed */
+tcheck(void)
+{ /* ensure that all nodes have been freed */
 
 	register NODE *p;
 
@@ -194,7 +196,7 @@ fwalk(register NODE *t, int (*f)(), int down)
 int
 walkf(register NODE *t, int (*f)())
 {
-	register opty;
+	register int opty;
 
 	opty = optype(t->in.op);
 

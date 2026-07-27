@@ -83,8 +83,8 @@ NODE *
 buildtree(int o, register NODE *l, register NODE *r)
 {
 	register NODE *p, *q;
-	register actions;
-	register opty;
+	register int actions;
+	register int opty;
 	register struct symtab *sp;
 	register NODE *lr, *ll;
 	int i;
@@ -393,7 +393,7 @@ buildtree(int o, register NODE *l, register NODE *r)
 # endif
 					if( stab[memi].sflags & SNONUNIQ ){
 #ifndef FLEXNAMES
-						register k;
+						register int k;
 						for( k=0; k<NCHNAM; ++k ){
 							if(*memnam++!=*tabnam)
 								goto next;
@@ -417,7 +417,7 @@ buildtree(int o, register NODE *l, register NODE *r)
 						stab[i].sname);
 				}
 			else {
-				register j;
+				register int j;
 				if( l->in.type != PTR+STRTY && l->in.type != PTR+UNIONTY ){
 					if( stab[i].sflags & SNONUNIQ ){
 						uerror( "nonunique name demands struct/union or struct/union pointer" );
@@ -520,7 +520,7 @@ buildtree(int o, register NODE *l, register NODE *r)
 
 			{
 				register TWORD t;
-				register d, s;
+				register int d, s;
 
 				if( l->fn.csiz != r->fn.csiz ) uerror( "assignment of different structures" );
 
@@ -810,8 +810,8 @@ chkpun(register NODE *p)
 	/* this falls out, because the LHS is never 0 */
 
 	register NODE *q;
-	register t1, t2;
-	register d1, d2;
+	register int t1, t2;
+	register int d1, d2;
 	int ref1, ref2;
 
 	t1 = p->in.left->in.type;
@@ -955,7 +955,8 @@ notlval(register NODE *p)
 	}
 
 NODE *
-bcon( i ){ /* make a constant node with value i */
+bcon(int i)
+{ /* make a constant node with value i */
 	register NODE *p;
 
 	p = block( ICON, NIL, NIL, INT, 0, INT );
@@ -1158,7 +1159,7 @@ tymatch(register NODE *p)
 	*/
 
 	register TWORD t1, t2, t, tu;
-	register o, u;
+	register int o, u;
 
 	o = p->in.op;
 
@@ -1376,7 +1377,7 @@ int
 opact(NODE *p)
 {
 
-	register mt12, mt1, mt2, o;
+	register int mt12, mt1, mt2, o;
 
 	mt1 = mt2 = mt12 = 0;
 
@@ -1598,7 +1599,7 @@ doszof(register NODE *p)
 int
 eprint(register NODE *p, int down, int *a, int *b)
 {
-	register ty;
+	register int ty;
 
 	*a = *b = down+1;
 	while( down > 1 ){
@@ -1668,7 +1669,7 @@ prtree(register NODE *p)
 {
 
 	register struct symtab *q;
-	register ty;
+	register int ty;
 
 # ifdef MYPRTREE
 	MYPRTREE(p);  /* local action can be taken here; then return... */
@@ -1732,7 +1733,7 @@ prtree(register NODE *p)
 int
 p2tree(register NODE *p)
 {
-	register ty;
+	register int ty;
 
 # ifdef MYP2TREE
 	MYP2TREE(p);  /* local action can be taken here; then return... */
@@ -1754,7 +1755,7 @@ p2tree(register NODE *p)
 			cp = exname( stab[p->tn.rval].sname );
 #ifndef FLEXNAMES
 			{
-				register i;
+				register int i;
 				for( i=0; i<NCHNAM; ++i )
 					p->in.name[i] = *cp++;
 			}

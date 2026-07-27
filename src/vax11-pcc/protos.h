@@ -159,7 +159,7 @@ int nextcook(NODE *p, int cookie);
 int nidcl(NODE *p);
 int notlval(register NODE *p);
 int notoff(TWORD t, int r, CONSZ off, char *cp);
-int oalloc(register struct symtab *p, register *poff);
+int oalloc(register struct symtab *p, register int *poff);
 int offset(register NODE *p, int tyl);
 int offstar(register NODE *p);
 int opact(NODE *p);

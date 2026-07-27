@@ -78,5 +78,9 @@ typedef	long	OFFSZ;		/* size in which offsets are kept */
 #define aoend()
 
 #define	PRTDCON			/* use machine-specific prtdcon routine */
-extern	prtdcon();
+/* Declared where NODE is not yet a type -- macdefs.h is included before the
+ * typedef.  union ndu IS what NODE names, so saying it that way needs nothing
+ * declared first, and the two agree. */
+union ndu;
+extern int prtdcon(union ndu *p);
 #endif
