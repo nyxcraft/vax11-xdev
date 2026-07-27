@@ -711,7 +711,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 	 * through to the canonical switch unchanged -- 92 of the 137 entries.
 	 */
 
-	if (K44) {
+	if (K44 || Knet2) {
 		switch (code) {
 			/* sockets: 4.4 put these where V7 kept alarm/fstat/pause/
 			 * utime/stty/gtty.  Same destinations NetBSD uses, because
@@ -726,17 +726,38 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			/* moved up to carry the 96-byte struct stat.  Same operation
 			 * as 38/40/62, different marshalling -- hence a flag rather
-			 * than three more cases.
+			 * than three more cases.  Net/2 predates the move and keeps
+			 * all of these at their 4.3 numbers with the 4.3 shapes.
 			 */
-			case 188: code = 38; K44stat = 1; break; /* stat  */
-			case 189: code = 62; K44stat = 1; break; /* fstat */
-			case 190: code = 40; K44stat = 1; break; /* lstat */
+			case 188: if (Knet2) break; code = 38; K44stat = 1; break; /* stat  */
+			case 189: if (Knet2) break; code = 62; K44stat = 1; break; /* fstat */
+			case 190: if (Knet2) break; code = 40; K44stat = 1; break; /* lstat */
 
 			/* ...and these to carry a quad length where 129/130 took a
 			 * long.  Only the argument fetch differs.
 			 */
-			case 200: code = 129; K44quad = 1; break; /* truncate  */
-			case 201: code = 130; K44quad = 1; break; /* ftruncate */
+			case 200: if (Knet2) break; code = 129; K44quad = 1; break; /* truncate  */
+			case 201: if (Knet2) break; code = 130; K44quad = 1; break; /* ftruncate */
+
+			/* Net/2 only.  getdirentries had not yet moved to 196, and
+			 * 156 is the number Ultrix spends on semget; getkerninfo is
+			 * 4.3-Reno's sysctl precursor, which 4.4 replaced outright.
+			 */
+			case 63:  /* getkerninfo (SysIII 63 = ulimit)   */
+			case 71:  /* mmap -- 6 args and a 32-bit offset */
+			case 156: /* getdirentries (Ultrix 156 = semget) */
+			case 160: /* async_daemon [NFS]                 */
+				if (!Knet2)
+					break;
+
+				/* 197's body reads addr/len/prot/flags/fd and
+				 * never the offset, so Net/2's six arguments
+				 * line up with it exactly. */
+				code = code == 63    ? B44(63)
+				       : code == 71  ? 197
+				       : code == 156 ? 164
+						     : B44(160);
+				break;
 
 			/* reinstated on numbers 4.3 had retired as "old".  apsim
 			 * keeps one uid and one gid, so the effective ids are the
@@ -746,9 +767,9 @@ do_syscall(uint32_t code, uint32_t argbase)
 			case 43: code = 47; break; /* getegid (4.3 43 = times)     */
 
 			/* moved, unchanged in shape */
-			case 194: code = 144; break; /* getrlimit */
-			case 195: code = 145; break; /* setrlimit */
-			case 196: code = 164; break; /* getdirentries -- 164 already
+			case 194: if (Knet2) break; code = 144; break; /* getrlimit */
+			case 195: if (Knet2) break; code = 145; break; /* setrlimit */
+			case 196: if (Knet2) break; code = 164; break; /* getdirentries -- 164 already
 						      * serves the snapshot with a
 						      * basep, the same contract */
 			case 49:  code = NBSYS(49); break; /* getlogin: the call
@@ -1500,7 +1521,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 		case 39: /* getppid [4.4, NetBSD] vs old-4.1 setpgrp -- the number was reused.
 			  * 4.4 is where getppid took it; NetBSD inherited that. */
-			if (Knetbsd || K44) {
+			if (Knetbsd || K44 || Knet2) {
 				rv = getppid(); /* guest pids are host pids (real fork) */
 				break;
 			}
@@ -1985,7 +2006,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			/* Under K44 the only way to reach 52 is the remap from
 			 * 4.4-Lite1's shmsys(171); Lite1 multiplexes it exactly
 			 * as SVR2 does, so the same body serves both. */
-			if (code == 52 ? (!Ksvr2 && !K44) : !Kultrix) {
+			if (code == 52 ? (!Ksvr2 && !K44 && !Knet2) : !Kultrix) {
 				e = code == 52 ? EINVAL : ENOSYS;
 				break;
 			}
@@ -3486,14 +3507,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 			uint32_t addr = sysarg(argbase, 0), len = sysarg(argbase, 1);
 			int flags = (int)sysarg(argbase, 3), fd = (int)sysarg(argbase, 4);
 
-			uint32_t alog = ((uint32_t)flags >> 24) & 0xff; /* NetBSD MAP_ALIGNED(n): align to 1<<n.
+			uint32_t alog = Knetbsd ? ((uint32_t)flags >> 24) & 0xff : 0; /* NetBSD MAP_ALIGNED(n): align to 1<<n.
 									* jemalloc requires chunk-aligned chunks and computes
 									* every pointer->metadata lookup by masking with the
 									* chunk alignment -- ignoring this corrupts the heap.
 									*/
 
-			if (!Knetbsd && !K44) { /* 4.4 mmap has the same 6-arg+pad
-						 * shape; NetBSD inherited it */
+			if (!Knetbsd && !K44 && !Knet2) { /* 4.4 and Net/2 pass the
+						 * same first five arguments */
 				e = EINVAL;
 				break;
 			}
@@ -5147,7 +5168,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			struct dirsnap *ds;
 			long avail;
 
-			if (!Kultrix && !K44) { /* 4.4 reaches this from 196 */
+			if (!Kultrix && !K44 && !Knet2) { /* 4.4 arrives from 196, Net/2 from 156 */
 				e = ENOSYS;
 				break;
 			}
@@ -7170,6 +7191,8 @@ lockf_done:
 			rv = 0;
 			break;
 
+		case B44(63):  /* getkerninfo -- 4.3-Reno's sysctl precursor  */
+		case B44(160): /* async_daemon -- the NFS block-I/O daemon    */
 		case B44(45):  /* ktrace   -- kernel trace facility */
 		case B44(148): /* quotactl -- disk quotas          */
 		case B44(155): /* nfssvc   -- NFS server           */

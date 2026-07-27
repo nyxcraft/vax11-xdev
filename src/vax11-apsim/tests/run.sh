@@ -119,6 +119,33 @@ else
 	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
 fi
 
+# BSD Net/2 sits between 4.3 and 4.4: it already has 4.4's LOW numbering
+# (sockets 27-32, sigaction 46, sigpending 52) but predates the migration that
+# moved stat/lseek/mmap/getrlimit into 188-204, so those keep 4.3's numbers AND
+# 4.3's shapes -- a 64-byte struct stat and u_short d_namlen.  It must pass
+# under net2 and fail under BOTH neighbours, which is what makes it a
+# personality of its own rather than an alias.
+"$AS" -o "$here/net2.out" "$here/net2.s"
+printf '%-8s ' net2
+n2=ok
+for k in net2 reno; do
+	out=$(APSIM_KERNEL=$k timeout 15 "$APSIM" "$here/net2.out" 2>&1)
+	[ "$out" = "ok" ] || { n2="FAIL under APSIM_KERNEL=$k: $out"; break; }
+done
+if [ "$n2" = ok ]; then
+	for k in 4.3 4.4 netbsd ultrix; do
+		out=$(APSIM_KERNEL=$k timeout 15 "$APSIM" "$here/net2.out" 2>&1 || true)
+		case $out in
+		*ok*) n2="FAIL: Net/2 numbering honoured under APSIM_KERNEL=$k"; break;;
+		esac
+	done
+fi
+if [ "$n2" = ok ]; then
+	echo "ok    Net/2 + Reno: 4.4's low numbering on 4.3's shapes"
+else
+	echo "FAIL"; echo "$n2" | sed 's/^/    /'; fail=1
+fi
+
 # Guest-driven allocation cap: an oversized SysV semop nsops (~1.6 GiB of
 # sembuf) must be rejected with a prompt EINVAL by the gbuf_n guard, BEFORE the
 # bare malloc + 268M-iteration guest-read fill loop the unfixed path took.

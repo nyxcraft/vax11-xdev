@@ -1,4 +1,58 @@
-# The 4.4BSD personality (`APSIM_KERNEL=4.4`)
+# The 4.4BSD and Net/2 personalities
+
+`APSIM_KERNEL=4.4` (also `lite1`, `lite2`, `44`) and `APSIM_KERNEL=net2` (also
+`reno`).  Two personalities, because the renumbering that separates 4.3 from
+4.4 happened in two steps and there are binaries from between them.
+
+## Net/1 is not one of them
+
+Net/1 (1989) is the *networking* release: the socket layer (`uipc_*.c`,
+`sys_socket.c`), the resolver, the network headers and the network programs.
+It ships no `sys/syscall.h`, no `sysent[]`, and no syscall stubs -- its
+`lib/libc` is `inet`, `net` and `ns`, none of which contain a `chmk`.  It was
+meant to drop onto a 4.3BSD system, so a Net/1 binary's numbering *is* 4.3's
+and `APSIM_KERNEL=4.3` is the right answer for one.  There is nothing to add.
+
+## Reno and Net/2 are one personality
+
+4.3-Reno (1990) already has the whole low renumbering.  Net/2 (1991) is Reno's
+table less `execv` (11) and `quota` (149), with 82 respelled from `setpgrp` to
+`setpgid` -- and apsim serves 11 and 149 canonically already, so `reno` is an
+alias rather than a second personality.  The two agree on every shape as well:
+`dev_t` short, `off_t` long, `st_flags`/`st_gen` occupying 4.2's spares, and a
+`u_short d_namlen`.
+
+## Where the three sit
+
+Net/2 and 4.4 **never disagree about a number they share** -- across all 136 of
+Net/2's entries there is not one name mismatch with 4.4.  The difference is
+entirely that 4.4 *moved* a set of calls up into 188-204 to carry a quad
+`off_t` and a 96-byte `struct stat`, and retired the old numbers:
+
+    call            4.3    Net/2 / Reno    4.4
+    lseek            19        19          199  (quad offset)
+    stat             38        38          188  (96-byte struct)
+    lstat            40        40          190
+    fstat            62        62          189
+    mmap             71        71 (6 args) 197  (8 args, pad + quad)
+    truncate        129       129          200  (quad length)
+    ftruncate       130       130          201
+    getrlimit       144       144          194
+    setrlimit       145       145          195
+    getdirentries   156       156          196
+
+So Net/2 is 4.4's low numbering on 4.3's shapes, and that is exactly what the
+`net2` personality is: the same remap table as 4.4 for everything below 188,
+`Dir42` rather than `Dir44`, `put_guest_stat42` rather than `put_guest_stat44`,
+and no quad arguments anywhere.
+
+Net/2 needs four remaps 4.4 does not: `getkerninfo` 63 (Reno's `sysctl`
+precursor, which 4.4 replaced outright), `mmap` 71, `getdirentries` 156 -- a
+number Ultrix spends on `semget` -- and `async_daemon` 160.  `mmap` routes to
+apsim's 197 handler because that body reads `addr`/`len`/`prot`/`flags`/`fd`
+and never the offset, so Net/2's six arguments line up with it exactly.
+
+# The 4.4BSD numbering in detail
 
 4.4 renumbered the system call table more heavily than any release since V7,
 and the numbers it reused are the problem.  A 4.4 binary run under the 4.3
@@ -6,9 +60,8 @@ personality does not fail cleanly: syscall 46 is `sigaction` to the binary and
 `setgid` to the kernel, so installing a signal handler quietly changes the
 process group id and reports success.
 
-`APSIM_KERNEL=4.4` (also `lite1`, `lite2`, `44`) selects the 4.4 numbering.
-Nothing about it is inferred at load time -- an a.out header carries no era, and
-a wrong guess here is worse than no guess.
+Nothing about the era is inferred at load time -- an a.out header carries no
+era, and a wrong guess here is worse than no guess.
 
 ## What the three trees define
 
@@ -79,8 +132,12 @@ directory, reported successfully.  `Dir44` selects the split.
 
 ## Coverage
 
-    4.4BSD / Lite1   130 of 137 served
+    Net/2 / Reno     133 of 136 served
+    4.4BSD / Lite1   130 of 137
     4.4BSD-Lite2     129 of 141
+
+Net/2's three are `sstk` 70, `vtrace` 115 and `resuba` 119 -- the same three
+4.4 does not implement, for the same reasons.
 
 The seven left in Lite1 are the seven 4.4 does not implement either:
 
@@ -111,3 +168,11 @@ not: the failure mode being guarded against is a wrong success, not an error.
 `lseek`/`ftruncate` with a quad offset whose high longword is set.  Both are
 things that pass by accident if half-implemented; forcing `Dir44` off was
 checked to make this test print `bad`.
+
+`tests/net2.s` -- `fstat` on 62 filling the 64-byte struct (`st_size` at 20,
+where 4.4 puts `st_rdev`), `getdirentries` on 156 with a `u_short d_namlen`,
+`lseek` on 19 with a plain long, and `sigaction`/`sigpending` working.  It must
+pass under `net2` and `reno` and fail under BOTH neighbours: under 4.3 because
+the signal calls are not there, under 4.4 because 156 is not `getdirentries`.
+That two-sided failure is what makes Net/2 a personality rather than an alias
+of either.

@@ -305,6 +305,7 @@ extern int Guid, Ggid;
 extern int Kern, KernAuto, DirfmtExplicit;
 extern int K44;	     /* APSIM_KERNEL=4.4: the 4.4BSD renumbering (see apsim_syscall.c) */
 extern int K44lite2; /* ...specifically Lite2, which respells shmsys and adds undelete */
+extern int Knet2;    /* APSIM_KERNEL=net2: 4.4's numbering before the 188-204 move */
 extern int Knetbsd;
 extern int Ksvr2;
 extern int Kultrix; /* APSIM_KERNEL=ultrix: 4.2BSD + DEC's own additions */

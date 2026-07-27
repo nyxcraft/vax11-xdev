@@ -95,6 +95,21 @@ main(int argc, char **argv)
 	} /* System V R2 = sys3 core + SysV IPC */
 	else if (strstr(k, "sys3") || strstr(k, "iii") || strstr(k, "s3"))
 		Ksys3 = 1; /* System III */
+	else if (strstr(k, "net2") || strstr(k, "net/2") || strstr(k, "reno")) {
+		Knet2 = 1;
+		Kern = 43;
+	} /* Net/2, and 4.3-Reno with it: Net/2 IS Reno's table less execv(11)
+	   * and quota(149), with 82 respelled setpgid -- and both are already
+	   * canonical here, so one personality serves both.  The two releases
+	   * agree on every shape as well: dev_t short, off_t long, st_flags and
+	   * st_gen in 4.2's spares, u_short d_namlen.
+	   *
+	   * Net/1 is deliberately NOT a personality.  It is the networking
+	   * release: the socket layer (uipc_*.c), the resolver and the network
+	   * programs, with no sys/syscall.h, no sysent[] and no syscall stubs
+	   * of its own.  It runs on a 4.3BSD kernel, so its numbering is 4.3's
+	   * and APSIM_KERNEL=4.3 is the right answer for a Net/1 binary.
+	   */
 	else if (strstr(k, "4.4") || strstr(k, "44") || strstr(k, "lite")) {
 		K44 = 1;
 		Kern = 44;

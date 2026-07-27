@@ -167,6 +167,10 @@ int Dir44; /* 4.2 record shape, but d_namlen split into d_type + d_namlen */
 
 int Kern = 41, KernAuto, DirfmtExplicit;
 int K44;      /* 4.4BSD: renumbered syscalls, 96-byte stat, d_type in dirent */
+int Knet2;    /* BSD Net/2: 4.4's low numbering, but before stat/lseek/mmap and
+	       * friends moved into 188-204 -- so 4.3's shapes at 4.3's numbers
+	       * for those, and 4.2's struct stat and struct direct throughout.
+	       */
 int K44lite2; /* Lite2 respells shmsys 171 as shmat/shmctl/shmdt/shmget
 	       * 228-231 and adds undelete 205; nothing else moved.
 	       */
