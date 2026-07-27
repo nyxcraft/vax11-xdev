@@ -68,6 +68,7 @@ long lread(){
 # endif
 
 # ifndef NOLOPEN
+int
 lopen(char *s)
 {
 	/* if null, opens the standard input */
@@ -80,6 +81,7 @@ lopen(char *s)
 # endif
 
 # ifndef NOLCREAD
+int
 lcread(char *cp, int n)
 {
 	if( n > 0 ){
@@ -89,6 +91,7 @@ lcread(char *cp, int n)
 # endif
 
 # ifndef NOLCCOPY
+int
 lccopy(int n)
 {
 	register i;
@@ -113,6 +116,7 @@ NODE ** fsp;  /* points to next free position on the stack */
 
 unsigned int offsz;
 unsigned int caloff();
+int
 mainp2(int argc, char *argv[])
 {
 	int files;

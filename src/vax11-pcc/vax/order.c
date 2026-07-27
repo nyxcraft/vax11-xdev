@@ -7,6 +7,7 @@ static char *sccsid ="@(#)order.c	1.20 (Berkeley) 5/31/88";
 int maxargs = { -1 };
 
 /*ARGSUSED*/
+int
 stoasg(NODE *p, int o)
 {
 	/* should the assignment op p be stored,
@@ -14,6 +15,7 @@ stoasg(NODE *p, int o)
 	   (or the left, if o==UNARY MUL) */
 	}
 
+int
 deltest(register NODE *p)
 {
 	/* should we delay the INCR or DECR operation p */
@@ -21,6 +23,7 @@ deltest(register NODE *p)
 	return( p->in.op == REG || p->in.op == NAME || p->in.op == OREG );
 	}
 
+int
 autoincr(NODE *p)
 {
 	register NODE *q = p->in.left;
@@ -43,6 +46,7 @@ autoincr(NODE *p)
 	return(1);
 	}
 
+int
 mkadrs(register NODE *p)
 {
 	register int o;
@@ -74,6 +78,7 @@ mkadrs(register NODE *p)
 	}
 
 /*ARGSUSED*/
+int
 notoff(TWORD t, int r, CONSZ off, char *cp)
 {
 	/* is it legal to make an OREG or NAME entry which has an
@@ -85,6 +90,7 @@ notoff(TWORD t, int r, CONSZ off, char *cp)
 
 # define max(x,y) ((x)<(y)?(y):(x))
 
+int
 sucomp(register NODE *p)
 {
 
@@ -226,6 +232,7 @@ sucomp(register NODE *p)
 
 int radebug = 0;
 
+int
 rallo(NODE *p, int down)
 {
 	/* do register allocation */
@@ -269,6 +276,7 @@ rallo(NODE *p, int down)
 
 	}
 
+int
 offstar(register NODE *p)
 {
 	if( p->in.op == PLUS ) {
@@ -328,6 +336,7 @@ offstar(register NODE *p)
 	order( p, INTAREG|INAREG );
 	}
 
+int
 setincr(register NODE *p)
 {
 	p = p->in.left;
@@ -338,6 +347,7 @@ setincr(register NODE *p)
 	return( 0 );
 	}
 
+int
 setbin(register NODE *p)
 {
 	register int ro, rt;
@@ -388,6 +398,7 @@ setstr(register NODE *p)
 	return( 0 );
 	}
 
+int
 setasg(register NODE *p)
 {
 	/* setup for assignment operator */
@@ -416,6 +427,7 @@ setasg(register NODE *p)
 	return(0);
 	}
 
+int
 setasop(register NODE *p)
 {
 	/* setup for =ops */
@@ -463,17 +475,20 @@ setasop(register NODE *p)
 
 int crslab = 99999;  /* VAX */
 
+int
 getlab(void)
 {
 	return( crslab-- );
 	}
 
+int
 deflab(int l)
 {
 	if (nerrors) return;
 	printf( "L%d:\n", l );
 	}
 
+int
 genargs(register NODE *p)
 {
 	register NODE *pasg;
@@ -525,6 +540,7 @@ genargs(register NODE *p)
 	order( p, FORARG );
 	}
 
+int
 argsize(register NODE *p)
 {
 	register int t;

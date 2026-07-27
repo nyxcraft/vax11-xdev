@@ -41,6 +41,7 @@ static int mamask[] = { /* masks for matching dope with shapes */
 
 int sdebug = 0;
 
+int
 tshape(NODE *p, int shape)
 {
 	/* return true if shape is appropriate for the node p
@@ -168,6 +169,7 @@ tshape(NODE *p, int shape)
 
 int tdebug = 0;
 
+int
 ttype(TWORD t, int tword)
 {
 	/* does the type t match tword */
@@ -225,6 +227,7 @@ struct optab *rwtable;
 
 struct optab *opptr[DSIZE];
 
+int
 setrew(void)
 {
 	/* set rwtable to first value which allows rewrite */
@@ -294,6 +297,7 @@ struct matchstats {
 #define CMS(x) continue;
 #endif
 
+int
 match(NODE *p, int cookie)
 {
 	/* called by: order, gencall
@@ -366,6 +370,7 @@ match(NODE *p, int cookie)
 
 int rtyflg = 0;
 
+int
 expand(NODE *p, int cookie, register char *cp)
 {
 	/* generate code by interpreting table entry */
@@ -518,6 +523,7 @@ int *mlsp; /* pointing into mlstack */
 NODE * ststack[MLSZ];
 NODE **stp; /* pointing into ststack */
 
+int
 mlinit(void)
 {
 	union mltemplate **lastlink;
@@ -581,6 +587,7 @@ mlinit(void)
 # endif
 	}
 
+int
 mlmatch(NODE * subtree, int target, int subtarget)
 {
 	/*

@@ -28,6 +28,7 @@ extern eprint();
 # define NCVTR 010000
 
 #ifndef BUG1
+int
 printact(NODE *t, int acts)
 {
 	static struct actions {
@@ -629,6 +630,7 @@ fixargs(register NODE *p)
 	return( p );
 	}
 
+int
 chkstr(int i, int j, TWORD type)
 {
 	/* is the MOS or MOU at stab[i] OK for strict reference by a ptr */
@@ -675,6 +677,7 @@ chkstr(int i, int j, TWORD type)
 	return( 0 );
 	}
 
+int
 conval(register NODE *p, int o, register NODE *q)
 {
 	/* apply the op o to the lval part of p; if binary, rhs is val */
@@ -792,6 +795,7 @@ conval(register NODE *p, int o, register NODE *q)
 	return(1);
 	}
 
+int
 chkpun(register NODE *p)
 {
 
@@ -918,6 +922,7 @@ stref(register NODE *p)
 	return( clocal(p) );
 	}
 
+int
 notlval(register NODE *p)
 {
 
@@ -1004,6 +1009,7 @@ convert(register NODE *p, int f)
 	}
 
 #ifndef econvert
+int
 econvert(register NODE *p)
 {
 
@@ -1314,6 +1320,7 @@ block(int o, register NODE *l, register NODE *r, TWORD t, int d, int s)
 	return(p);
 	}
 
+int
 icons(register NODE *p)
 {
 	/* if p is an integer constant, return its value */
@@ -1366,6 +1373,7 @@ icons(register NODE *p)
 # define MENU 040 /* enumeration variable or member */
 # define MVOID 0100000 /* void type */
 
+int
 opact(NODE *p)
 {
 
@@ -1538,6 +1546,7 @@ opact(NODE *p)
 	return( NCVT );
 	}
 
+int
 moditype(TWORD ty)
 {
 
@@ -1587,6 +1596,7 @@ doszof(register NODE *p)
 	}
 
 # ifndef BUG2
+int
 eprint(register NODE *p, int down, int *a, int *b)
 {
 	register ty;
@@ -1611,6 +1621,7 @@ eprint(register NODE *p, int down, int *a, int *b)
 # endif
 
 #ifndef PRTDCON
+int
 prtdcon(register NODE *p)
 {
 	int o = p->in.op, i;
@@ -1633,6 +1644,7 @@ prtdcon(register NODE *p)
 
 
 int edebug = 0;
+int
 ecomp(register NODE *p)
 {
 # ifndef BUG2
@@ -1652,6 +1664,7 @@ ecomp(register NODE *p)
 # ifdef STDPRTREE
 # ifndef ONEPASS
 
+int
 prtree(register NODE *p)
 {
 
@@ -1717,6 +1730,7 @@ prtree(register NODE *p)
 
 # else
 
+int
 p2tree(register NODE *p)
 {
 	register ty;

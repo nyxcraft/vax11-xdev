@@ -197,6 +197,7 @@ clocal(register NODE *p)
 	}
 
 /*ARGSUSED*/
+int
 andable(NODE *p)
 {
 	return(1);  /* all names can have & taken on them */
@@ -247,6 +248,7 @@ offcon(OFFSZ off, TWORD t, int d, int s)
 static inwd	/* current bit offsed in word */;
 static CONSZ word	/* word being built from fields */;
 
+int
 incode(register NODE *p, int sz)
 {
 
@@ -267,6 +269,7 @@ incode(register NODE *p, int sz)
 		}
 	}
 
+int
 fincode(double d, int sz)
 {
 	/* output code to initialize space of size sz to the value d */
@@ -281,6 +284,7 @@ fincode(double d, int sz)
 	inoff += sz;
 	}
 
+int
 cinit(NODE *p, int sz)
 {
 	NODE *l;
@@ -391,6 +395,7 @@ commdec( id ){ /* make a common declaration for id, if reasonable */
 	putchar( '\n' );
 	}
 
+int
 prtdcon(register NODE *p)
 {
 	register int o = p->in.op;
@@ -421,6 +426,7 @@ prtdcon(register NODE *p)
 	p->in.op = NAME;
 }
 
+int
 ecode(NODE *p)
 {
 
@@ -432,6 +438,7 @@ ecode(NODE *p)
 	}
 
 #ifndef ONEPASS
+int
 tlen(NODE *p)
 {
 	switch(p->in.type) {

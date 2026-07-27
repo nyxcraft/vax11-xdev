@@ -18,6 +18,7 @@ int labelno;
 
 # define putstr(s)	fputs((s), stdout)
 
+int
 branch(int n)
 {
 	/* output a branch to label n */
@@ -34,6 +35,7 @@ int lastloc = { -1 };
 short log2tab[] = {0, 0, 1, 2, 2, 3, 3, 3, 3};
 #define LOG2SZ 9
 
+int
 defalign(int n)
 {
 	/* cause the alignment to become a multiple of n */
@@ -41,6 +43,7 @@ defalign(int n)
 	if( lastloc != PROG && n > 1 ) printf( "	.align	%d\n", n >= 0 && n < LOG2SZ ? log2tab[n] : 0 );
 	}
 
+int
 locctr(int l)
 {
 	register temp;
@@ -81,6 +84,7 @@ locctr(int l)
 	return( temp );
 	}
 
+int
 deflab(int n)
 {
 	/* output something to define the current position as label n */
@@ -90,6 +94,7 @@ deflab(int n)
 
 int crslab = 10;
 
+int
 getlab(void)
 {
 	/* return a number usable for a label */
@@ -102,6 +107,7 @@ int ent_mask[] = {
 
 int reg_use = 11;
 
+int
 efcode(void)
 {
 	/* code for the end of a function */
@@ -164,6 +170,7 @@ efcode(void)
 
 int ftlab1, ftlab2;
 
+int
 bfcode(int a[], int n)
 {
 	/* code for the beginning of a function; a is an array of
@@ -253,6 +260,7 @@ bccode(){ /* called just before the first executable statment */
 	}
 
 /*ARGSUSED*/
+int
 ejobcode(int flag)
 {
 	/* called just before final exit */
@@ -260,6 +268,7 @@ ejobcode(int flag)
 	}
 
 #ifndef aobeg
+int
 aobeg(void)
 {
 	/* called before removing automatics from stab */
@@ -268,6 +277,7 @@ aobeg(void)
 
 #ifndef aocode
 /*ARGSUSED*/
+int
 aocode(struct symtab *p)
 {
 	/* called when automatic p removed from stab */
@@ -275,12 +285,14 @@ aocode(struct symtab *p)
 #endif aocode
 
 #ifndef aoend
+int
 aoend(void)
 {
 	/* called after removing all automatics from stab */
 	}
 #endif aoend
 
+int
 defnam(register struct symtab *p)
 {
 	/* define the current location as the name p->sname */
@@ -293,6 +305,7 @@ defnam(register struct symtab *p)
 
 	}
 
+int
 bycode(int t, int i)
 {
 #ifdef ASSTRINGS
@@ -354,6 +367,7 @@ static	int	lastoctal = 0;
 #endif
 	}
 
+int
 zecode(int n)
 {
 	/* n integer words of zeros */
@@ -417,6 +431,7 @@ char
 #endif
 
 
+int
 main(int argc, char *argv[])
 {
 #ifdef BUFSTDERR
@@ -428,6 +443,7 @@ main(int argc, char *argv[])
 
 struct sw heapsw[SWITSZ];	/* heap for switches */
 
+int
 genswitch(register struct sw *p, int n)
 {
 	/*	p points to an array of structures, each consisting
@@ -495,6 +511,7 @@ genswitch(register struct sw *p, int n)
 	if( p->slab>=0 ) branch( p->slab );
 	}
 
+int
 makeheap(register struct sw *p, int m, int n)
 {
 	register int q;
@@ -505,6 +522,7 @@ makeheap(register struct sw *p, int m, int n)
 	if( q<m ) makeheap(p+q, m-q, 2*n+1);
 }
 
+int
 selectheap(int m)
 {
 	register int l,i,k;
@@ -515,6 +533,7 @@ selectheap(int m)
 	return( l + (m-k < l ? m-k : l));
 }
 
+int
 walkheap(int start, int limit)
 {
 	int label;

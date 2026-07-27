@@ -211,6 +211,7 @@ mainp1(int argc, char *argv[])
 
 short lxmask[CSSZ+1];
 
+int
 lxenter(register char *s, int m)
 {
 	/* enter a mask into lxmask */
@@ -223,6 +224,7 @@ lxenter(register char *s, int m)
 
 # define lxget(c,m) (lxgcp=yytext,lxmore(c,m))
 
+int
 lxmore(register int c, register int m)
 {
 	register char *cp;
@@ -283,6 +285,7 @@ struct lxdope {
 
 struct lxdope *lxcp[CSSZ+1];
 
+int
 lxinit(void)
 {
 	register struct lxdope *p;
@@ -333,6 +336,7 @@ lxinit(void)
 
 int lxmatch = 0;  /* character to be matched in char or string constant */
 
+int
 lxstr(int ct)
 {
 	/* match a string or character constant, up to lxmatch */
@@ -461,6 +465,7 @@ lxstr(int ct)
 	lxmatch = 0;	/* handshake with yylex() */
 	}
 
+int
 lxcom(void)
 {
 	register c;
@@ -526,6 +531,7 @@ lxcom(void)
 		}
 	}
 
+int
 yylex(void)
 {
 	double atof();
@@ -934,6 +940,7 @@ struct lxrdope {
 	"",		0,	0,	/* to stop the search */
 	};
 
+int
 lxres(void)
 {
 	/* check to see of yytext is reserved; if so,
@@ -1059,6 +1066,7 @@ lxres(void)
 
 extern int	labelno;
 
+int
 lxtitle(void)
 {
 	/* called after a newline; set linenumber and file name */

@@ -33,6 +33,7 @@ int ddebug = 0;
 
 struct symtab * mknonuniq();
 
+int
 defid(register NODE *q, register int class)
 {
 	register struct symtab *p;
@@ -393,6 +394,7 @@ defid(register NODE *q, register int class)
 
 	}
 
+int
 psave(int i)
 {
 	if( paramno >= PARAMSZ ){
@@ -426,6 +428,7 @@ ftnend(){ /* end of function */
 	(void) locctr(DATA);
 	}
 
+int
 dclargs(void)
 {
 	register i, j;
@@ -493,6 +496,7 @@ rstruct( idn, soru ){ /* reference to a structure or union, with no definition *
 	return( mkty( p->stype, 0, p->sizoff ) );
 	}
 
+int
 moedef(int idn)
 {
 	register NODE *q;
@@ -659,11 +663,13 @@ yyerror(char *s)
 
 	}
 
+int
 yyaccpt(void)
 {
 	ftnend();
 	}
 
+int
 ftnarg(int idn)
 {
 	switch( stab[idn].stype ){
@@ -694,6 +700,7 @@ ftnarg(int idn)
 	psave( idn );
 	}
 
+int
 talign(int ty, int s)
 {
 	/* compute the alignment of an object with type ty, sizeoff index s */
@@ -846,6 +853,7 @@ int iclass;  /* storage class of thing being initialized */
 
 int ilocctr = 0;  /* location counter for current initialization */
 
+int
 beginit(int curid)
 {
 	/* beginning of initilization; set location ctr and set type */
@@ -888,6 +896,7 @@ beginit(int curid)
 
 	}
 
+int
 instk(int id, TWORD t, int d, int s, OFFSZ off)
 {
 	/* make a new entry on the parameter stack to initialize id */
@@ -995,6 +1004,7 @@ putbyte( v ){ /* simulate byte v appearing in a list of integer values */
 	gotscal();
 	}
 
+int
 endinit(void)
 {
 	register TWORD t;
@@ -1051,6 +1061,7 @@ endinit(void)
 
 	}
 
+int
 fixinit(void)
 {
 	/* called from the grammar if we must punt during initialization */
@@ -1062,6 +1073,7 @@ fixinit(void)
 	iclass = SNULL;
 	}
 
+int
 doinit(register NODE *p)
 {
 
@@ -1159,6 +1171,7 @@ doinit(register NODE *p)
 	tfree(p);
 	}
 
+int
 gotscal(void)
 {
 	register t, ix;
@@ -1226,6 +1239,7 @@ ilbrace(){ /* process an initializer's left brace */
 	pstk = temp;
 	}
 
+int
 irbrace(void)
 {
 	/* called when a '}' is seen */
@@ -1254,6 +1268,7 @@ irbrace(void)
 
 	}
 
+int
 upoff(int size, register int alignment, register int *poff)
 {
 	/* update the offset pointed to by poff; return the
@@ -1272,6 +1287,7 @@ upoff(int size, register int alignment, register int *poff)
 	return( off );
 	}
 
+int
 oalloc(register struct symtab *p, register *poff)
 {
 	/* allocate p with offset *poff, and update *poff */
@@ -1310,6 +1326,7 @@ oalloc(register struct symtab *p, register *poff)
 	return(0);
 	}
 
+int
 falloc(register struct symtab *p, int w, int new, NODE *pty)
 {
 	/* allocate a field of width w */
@@ -1554,6 +1571,7 @@ tymerge(NODE *typ, NODE *idp)
 	return( idp );
 	}
 
+int
 tyreduce(register NODE *p)
 {
 
@@ -1587,6 +1605,7 @@ tyreduce(register NODE *p)
 
 	}
 
+int
 fixtype(register NODE *p, int class)
 {
 	register unsigned t, type;
@@ -1640,6 +1659,7 @@ fixtype(register NODE *p, int class)
 	p->in.type = type;
 	}
 
+int
 uclass(int class)
 {
 	/* give undefined version of class */
@@ -1649,6 +1669,7 @@ uclass(int class)
 	else return( class );
 	}
 
+int
 fixclass(int class, TWORD type)
 {
 
@@ -1790,6 +1811,7 @@ mknonuniq(int *idindex)
 	return ( sp );
 	}
 
+int
 lookup(char *name, int s)
 {
 	/* look up name: must agree with s w.r.t. STAG, SMOS and SHIDDEN */
@@ -1871,6 +1893,7 @@ lookup(char *name, int s)
 
 #ifndef checkst
 /* if not debugging, make checkst a macro */
+int
 checkst(int lev)
 {
 	register int s, i, j;
@@ -1919,6 +1942,7 @@ relook(register struct symtab *p)
 	return(q);
 	}
 
+int
 clearst(register int lev)
 {
 	register struct symtab *p, *q;
@@ -1994,6 +2018,7 @@ clearst(register int lev)
 	aoend();
 	}
 
+int
 hide(register struct symtab *p)
 {
 	register struct symtab *q;
@@ -2016,6 +2041,7 @@ hide(register struct symtab *p)
 	return( idname = q-stab );
 	}
 
+int
 unhide(register struct symtab *p)
 {
 	register struct symtab *q;

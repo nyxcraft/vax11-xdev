@@ -33,6 +33,7 @@ allo0(){ /* free everything */
 # endif
 
 # ifndef ALLO
+int
 allo(NODE *p, struct optab *q)
 {
 
@@ -152,6 +153,7 @@ freetemp( k ){ /* allocate k integers worth of temp space */
 # endif
 	}
 
+int
 freereg(NODE *p, int n)
 {
 	/* allocate a register of type n */
@@ -188,6 +190,7 @@ freereg(NODE *p, int n)
 	}
 
 # ifndef USABLE
+int
 usable(NODE *p, int n, int r)
 {
 	/* decide if register r is usable in tree p to satisfy need n */
@@ -242,6 +245,7 @@ usable(NODE *p, int n, int r)
 	}
 # endif
 
+int
 shareit(NODE *p, int r, int n)
 {
 	/* can we make register r available by sharing from p
@@ -251,6 +255,7 @@ shareit(NODE *p, int r, int n)
 	return(0);
 	}
 
+int
 ushare(NODE *p, int f, int r)
 {
 	/* can we find a register r to share on the left or right
@@ -269,6 +274,7 @@ ushare(NODE *p, int f, int r)
 	return(0);
 	}
 
+int
 recl2(register NODE *p)
 {
 	register r = p->tn.rval;
@@ -303,6 +309,7 @@ recl2(register NODE *p)
 int rdebug = 0;
 
 # ifndef RFREE
+int
 rfree(int r, TWORD t)
 {
 	/* mark register r free, if it is legal to do so */
@@ -331,6 +338,7 @@ rfree(int r, TWORD t)
 # endif
 
 # ifndef RBUSY
+int
 rbusy(int r, TWORD t)
 {
 	/* mark register r busy */
@@ -391,6 +399,7 @@ rwprint( rw ){ /* print rewriting rule */
 	}
 # endif
 
+int
 reclaim(NODE *p, int rw, int cookie)
 {
 	register NODE **qq;
@@ -531,6 +540,7 @@ reclaim(NODE *p, int rw, int cookie)
 	}
 
 #ifndef ncopy
+int
 ncopy(NODE *q, NODE *p)
 {
 	/* copy the contents of p into q, without any feeling for
@@ -590,6 +600,7 @@ tcopy(register NODE *p)
 	return(q);
 	}
 
+int
 allchk(void)
 {
 	/* check to ensure that all register are free */

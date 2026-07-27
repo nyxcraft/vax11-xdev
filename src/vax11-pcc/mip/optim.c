@@ -270,6 +270,7 @@ optim(register NODE *p)
 	return(p);
 	}
 
+int
 ispow2(CONSZ c)
 {
 	register i;

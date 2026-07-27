@@ -36,6 +36,7 @@ int stocook;
 OFFSZ baseoff = 0;
 OFFSZ maxtemp = 0;
 
+int
 p2init(int argc, char *argv[])
 {
 	/* set the values of the pass 2 arguments */
@@ -127,6 +128,7 @@ p2init(int argc, char *argv[])
 
 unsigned int caloff();
 unsigned int offsz;
+int
 mainp2(int argc, char *argv[])
 {
 	register files;
@@ -226,6 +228,7 @@ mainp2(int argc, char *argv[])
 
 # ifdef ONEPASS
 
+int
 p2compile(NODE *p)
 {
 
@@ -247,6 +250,7 @@ p2compile(NODE *p)
 	/* first pass will do it... */
 	}
 
+int
 p2bbeg(int aoff, int myreg)
 {
 	static int myftn = -1;
@@ -265,6 +269,7 @@ p2bbeg(int aoff, int myreg)
 	setregs();
 	}
 
+int
 p2bend(void)
 {
 	SETOFF( maxoff, ALSTACK );
@@ -276,6 +281,7 @@ p2bend(void)
 NODE *deltrees[DELAYS];
 int deli;
 
+int
 delay(register NODE *p)
 {
 	/* look in all legal places for COMOP's and ++ and -- ops to delay */
@@ -326,6 +332,7 @@ delay1(register NODE *p)
 	return( delay1(p->in.left) || delay1(p->in.right ) );
 	}
 
+int
 delay2(register NODE *p)
 {
 
@@ -378,6 +385,7 @@ delay2(register NODE *p)
 	if( ty != LTYPE ) delay2( p->in.left );
 	}
 
+int
 codgen(NODE *p, int cookie)
 {
 
@@ -434,6 +442,7 @@ char *cnames[] = {
 	0,
 	};
 
+int
 prcook(int cookie)
 {
 
@@ -466,6 +475,7 @@ prcook(int cookie)
 
 int odebug = 0;
 
+int
 order(register NODE *p, int cook)
 {
 
@@ -781,6 +791,7 @@ order(register NODE *p, int cook)
 int callflag;
 int fregs;
 
+int
 store(register NODE *p)
 {
 
@@ -847,6 +858,7 @@ store(register NODE *p)
 	store( p->in.left );
 	}
 
+int
 constore(register NODE *p)
 {
 
@@ -900,6 +912,7 @@ markcall(register NODE *p)
 
 	}
 
+int
 stoarg(register NODE *p, int calltype)
 {
 	/* arrange to store the args */
@@ -929,6 +942,7 @@ stoarg(register NODE *p, int calltype)
 
 int negrel[] = { NE, EQ, GT, GE, LT, LE, UGT, UGE, ULT, ULE } ;  /* negatives of relationals */
 
+int
 cbranch(NODE *p, int true, int false)
 {
 	/* evaluate p for truth value, and branch to true or false
@@ -1069,6 +1083,7 @@ rcount(){ /* count recursions */
 	}
 
 # ifndef BUG4
+int
 eprint(NODE *p, int down, int *a, int *b)
 {
 
@@ -1213,6 +1228,7 @@ rdin(int base)
 #ifndef FIELDOPS
 	/* do this if there is no special hardware support for fields */
 
+int
 ffld(NODE *p, int down, int *down1, int *down2)
 {
 	 /* look for fields that are not in an lvalue context, and rewrite them... */
@@ -1280,6 +1296,7 @@ ffld(NODE *p, int down, int *down1, int *down2)
 	}
 #endif
 
+int
 oreg2(register NODE *p)
 {
 
@@ -1350,6 +1367,7 @@ oreg2(register NODE *p)
 
 	}
 
+int
 canon(NODE *p)
 {
 	/* put p in canonical form */

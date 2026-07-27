@@ -146,6 +146,7 @@ tcheck(){ /* ensure that all nodes have been freed */
 	freetstr();
 #endif
 	}
+int
 tfree(NODE *p)
 {
 	/* free the tree p */
@@ -155,12 +156,14 @@ tfree(NODE *p)
 
 	}
 
+int
 tfree1(NODE *p)
 {
 	if( p == 0 ) cerror( "freeing blank tree!");
 	else p->in.op = FREE;
 	}
 
+int
 fwalk(register NODE *t, int (*f)(), int down)
 {
 
@@ -188,6 +191,7 @@ fwalk(register NODE *t, int (*f)(), int down)
 	}
 
 #ifndef vax
+int
 walkf(register NODE *t, int (*f)())
 {
 	register opty;
@@ -205,6 +209,7 @@ walkf(register NODE *t, int (*f)())
  * Deliberately avoids recursion -- use this version on machines with
  * expensive procedure calls.
  */
+int
 walkf(register NODE *t, register int (*f)())
 {
 	NODE *Aat[NR];
@@ -327,6 +332,7 @@ struct dopest { int dopeop; char opst[8]; int dopeval; } indope[] = {
 	-1,	"",	0
 };
 
+int
 mkdope(void)
 {
 	register struct dopest *q;
