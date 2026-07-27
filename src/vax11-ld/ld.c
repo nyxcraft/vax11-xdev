@@ -57,6 +57,7 @@ static int Sflag, Rflag, Errors;
  * fails inside the loader -- the exact failure mode this decomposition avoids. */
 static char *Needed[32];
 static int   Nneeded;
+static const char *Interp;	/* -dynamic-linker: the PT_INTERP string */
 static uint32_t Omagic = 0407;
 
 /* The VAX page is 512 bytes, and that is what decides the data address for
@@ -745,7 +746,13 @@ struct dynimg {
 	long stroff, strsz;	/* offsets are from the start of the image:  */
 	long symoff, symn;	/* add base for an address, fileoff for a    */
 	long hashoff, hashsz;	/* file position                             */
+	long relaoff, relan;	/* .rela.plt: one R_VAX_JMP_SLOT per import  */
+	long pltoff, pltn;	/* PLT0 plus one entry per import            */
+	long gotoff, gotn;	/* three reserved slots, then one per import */
+	long intoff, intsz;	/* the PT_INTERP string, inside the segment  */
 	long dynoff, dynn;
+	int  got[8192];		/* by global index: GOT slot, or -1          */
+	int  nimp;
 };
 
 /* The System V hash, unchanged since the gABI.  This is the function ld.elf_so
@@ -779,11 +786,44 @@ dyn_str(char *str, long *strn, const char *name)
 
 #define DALIGN(n) (((n) + 3L) & ~3L)
 
+/* The VAX PLT and GOT, as read off NetBSD 10/vax /bin/echo rather than from
+ * memory.  Every number below was decoded from that file's bytes and checked
+ * against what its own .rela.plt says.
+ *
+ * PLT0 (12 bytes):
+ *	dd ef <d32>	pushl L^(GOT+4)   -- the loader's object pointer
+ *	17 ff <d32>	jmp @L^(GOT+8)	  -- the binder
+ *
+ * PLTn (12 bytes):
+ *	fc 0f		.word 0x0ffc	  -- a VAX ENTRY MASK, saving r2-r11
+ *	16 ef <d32>	jsb PLT0
+ *	<d32>		this entry's byte offset into .rela.plt
+ *
+ * The entry mask is the part that explains the whole design.  A call site does
+ * not jump to the PLT entry, it CALLS it: `fb <n> ff <d32>' -- calls $n,
+ * @L^(GOT slot).  calls reads a two-byte register mask at its target, so a PLT
+ * entry has to look like an ordinary procedure.  The GOT slot starts out
+ * holding the address of the PLT entry, so the first call lands in the stub,
+ * jsb's to PLT0, and reaches the binder with a return address that points at
+ * the .rela.plt offset in the last four bytes.  The binder resolves, writes the
+ * real address into the GOT slot, and every later call goes straight there --
+ * the stub is bypassed rather than rewritten.
+ *
+ * GOT[0] is &_DYNAMIC, GOT[1] and GOT[2] are the loader's to fill in. */
+#define PLT_ENTSZ 12
+#define GOT_RESV  3		/* _DYNAMIC, object, binder */
+#define R_VAX_GLOB_DAT 20	/* observed: 0x14 in .rela.dyn */
+#define R_VAX_JMP_SLOT 21	/* observed: 0x15 in .rela.plt */
+#define R_VAX_COPY     19	/* observed: 0x13 */
+
 static void
 build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 {
 	int	  i, k, nsym = 1, nbucket;
 	long	  strn = 1, ndyn = 0, needoff[32];
+	int	  impsym[4096], impg[4096];
+	unsigned char *rela, *plt, *got;
+	uint32_t  gotaddr, pltaddr;
 	char	 *str;
 	uint32_t *bucket, *chain;
 	unsigned char *sym, *hash, *dyn;
@@ -797,6 +837,32 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 
 	if (!str || !sym)
 		die("out of memory");
+
+	for (i = 0; i < Ngsym; i++)
+		d->got[i] = -1;
+
+	/* Imports first, so their dynsym indices are small and stable: the
+	 * .rela.plt entries name them by index, and putting them ahead of the
+	 * exports keeps that numbering independent of how much this image
+	 * happens to define. */
+	for (i = 0; i < Ngsym; i++) {
+		unsigned char *e;
+
+		if (Gsym[i].defined || Gsym[i].common)
+			continue;
+
+		e = sym + (long)nsym * VO_ELFSYMSZ;
+		ple32(e, (uint32_t)dyn_str(str, &strn, Gsym[i].name));
+		ple32(e + 4, 0);		/* the loader supplies it */
+		ple32(e + 8, 0);
+		e[12] = (1 << 4);		/* STB_GLOBAL, STT_NOTYPE */
+		e[14] = 0; e[15] = 0;		/* SHN_UNDEF: an import */
+		d->got[i] = GOT_RESV + d->nimp;
+		impsym[d->nimp] = nsym;
+		impg[d->nimp] = i;
+		d->nimp++;
+		nsym++;
+	}
 
 	for (i = 0; i < Ngsym; i++) {
 		unsigned char *e;
@@ -833,7 +899,11 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 	bucket = calloc((size_t)nbucket, sizeof *bucket);
 	chain = calloc((size_t)nsym, sizeof *chain);
 	hash = calloc((size_t)(2 + nbucket + nsym), 4);
-	dyn = calloc((size_t)Nneeded + 8, 8);
+	/* One DT_NEEDED each, five fixed tags, five more when there is a PLT,
+	 * and DT_NULL.  Sized with room to spare because overrunning this one
+	 * corrupts the heap rather than producing a wrong file: the tags are
+	 * written in several places and the count is easy to fall behind. */
+	dyn = calloc((size_t)Nneeded + 16, 8);
 
 	if (!bucket || !chain || !hash || !dyn)
 		die("out of memory");
@@ -863,7 +933,60 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 	d->symn = nsym;
 	d->hashoff = DALIGN(d->symoff + (long)nsym * VO_ELFSYMSZ);
 	d->hashsz = (2 + (long)nbucket + nsym) * 4;
-	d->dynoff = DALIGN(d->hashoff + d->hashsz);
+	d->relaoff = DALIGN(d->hashoff + d->hashsz);
+	d->relan = d->nimp;
+	d->pltoff = DALIGN(d->relaoff + d->relan * 12);
+	d->pltn = d->nimp ? d->nimp + 1 : 0;	/* PLT0 only if there is work */
+	d->gotoff = DALIGN(d->pltoff + d->pltn * PLT_ENTSZ);
+	d->gotn = d->nimp ? GOT_RESV + d->nimp : 0;
+	d->intoff = DALIGN(d->gotoff + d->gotn * 4);
+	d->intsz = Interp ? (long)strlen(Interp) + 1 : 0;
+	d->dynoff = DALIGN(d->intoff + d->intsz);
+
+	gotaddr = base + (uint32_t)d->gotoff;
+	pltaddr = base + (uint32_t)d->pltoff;
+
+	rela = calloc((size_t)d->relan + 1, 12);
+	plt = calloc((size_t)d->pltn + 1, PLT_ENTSZ);
+	got = calloc((size_t)d->gotn + 1, 4);
+
+	if (!rela || !plt || !got)
+		die("out of memory");
+
+	if (d->nimp) {
+		/* PLT0.  Both displacements are measured from the address just
+		 * past the operand, which is why each is +6 into its own
+		 * instruction and not from the start of the entry. */
+		plt[0] = 0xdd; plt[1] = 0xef;
+		ple32(plt + 2, gotaddr + 4 - (pltaddr + 6));
+		plt[6] = 0x17; plt[7] = 0xff;
+		ple32(plt + 8, gotaddr + 8 - (pltaddr + 12));
+
+		ple32(got, base + (uint32_t)d->dynoff);	  /* &_DYNAMIC */
+
+		for (k = 0; k < d->nimp; k++) {
+			unsigned char *e = plt + (long)(k + 1) * PLT_ENTSZ;
+			uint32_t ea = pltaddr + (uint32_t)(k + 1) * PLT_ENTSZ;
+
+			e[0] = 0xfc; e[1] = 0x0f;	/* entry mask */
+			e[2] = 0x16; e[3] = 0xef;	/* jsb PLT0 */
+			ple32(e + 4, pltaddr - (ea + 8));
+			ple32(e + 8, (uint32_t)k * 12);
+
+			/* The slot starts out pointing back at its own stub,
+			 * which is what makes the first call reach the binder
+			 * at all.  Zero here would be a jump to address 0. */
+			ple32(got + (long)(GOT_RESV + k) * 4, ea);
+
+			ple32(rela + (long)k * 12,
+			      gotaddr + (uint32_t)(GOT_RESV + k) * 4);
+			ple32(rela + (long)k * 12 + 4,
+			      ((uint32_t)impsym[k] << 8) | R_VAX_JMP_SLOT);
+			ple32(rela + (long)k * 12 + 8, 0);
+		}
+	}
+
+	(void)impg;
 
 	for (k = 0; k < Nneeded; k++) {
 		ple32(dyn + ndyn * 8, 1);		/* DT_NEEDED */
@@ -879,6 +1002,15 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 	DT(6, base + (uint32_t)d->symoff);	/* DT_SYMTAB -- an address */
 	DT(10, d->strsz);			/* DT_STRSZ  -- a size     */
 	DT(11, VO_ELFSYMSZ);			/* DT_SYMENT -- a size     */
+
+	if (d->nimp) {
+		DT(3, gotaddr);			/* DT_PLTGOT               */
+		DT(2, d->relan * 12);		/* DT_PLTRELSZ             */
+		DT(20, 7);			/* DT_PLTREL = DT_RELA     */
+		DT(23, base + (uint32_t)d->relaoff);	/* DT_JMPREL       */
+		DT(21, 0);			/* DT_DEBUG, the loader's  */
+	}
+
 	DT(0, 0);				/* DT_NULL                 */
 #undef DT
 
@@ -894,14 +1026,42 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 	memcpy(d->b + d->stroff - imgsz, str, (size_t)d->strsz);
 	memcpy(d->b + d->symoff - imgsz, sym, (size_t)nsym * VO_ELFSYMSZ);
 	memcpy(d->b + d->hashoff - imgsz, hash, (size_t)d->hashsz);
+	memcpy(d->b + d->relaoff - imgsz, rela, (size_t)(d->relan * 12));
+	memcpy(d->b + d->pltoff - imgsz, plt, (size_t)(d->pltn * PLT_ENTSZ));
+	memcpy(d->b + d->gotoff - imgsz, got, (size_t)(d->gotn * 4));
+
+	if (d->intsz)
+		memcpy(d->b + d->intoff - imgsz, Interp, (size_t)d->intsz);
+
 	memcpy(d->b + d->dynoff - imgsz, dyn, (size_t)(ndyn * 8));
 
 	free(str); free(sym); free(bucket); free(chain); free(hash); free(dyn);
+	free(rela); free(plt); free(got);
+}
+
+/* An imported symbol's GOT slot, or -1.  Imports exist only when there is a
+ * library to import from, which is why every caller checks d->nimp first. */
+static int
+elf_import(struct obj *o, long si, struct dynimg *d)
+{
+	struct vo_sym sy;
+	int g;
+
+	if (!d->nimp || !vo_sym_at(o->d, o->n, &o->e, si, &sy) || !sy.name[0])
+		return -1;
+
+	g = find_gsym(sy.name);
+
+	if (g < 0 || Gsym[g].defined || Gsym[g].common)
+		return -1;
+
+	return d->got[g];
 }
 
 static int
 elf_link(void)
 {
+	struct dynimg d;
 	uint32_t addr = 0x1000; /* leave page 0 unmapped, as everything does */
 	int i, j;
 	unsigned char *img;
@@ -1014,6 +1174,15 @@ elf_link(void)
 		}
 	}
 
+	/* The dynamic trailer is built HERE, before relocation rather than
+	 * beside the headers, because relocation needs the GOT's address: a
+	 * call to an imported symbol is rewritten into a call through a GOT
+	 * slot, and the slot has to exist first. */
+	memset(&d, 0, sizeof d);
+
+	if (Nneeded)
+		build_dyn(&d, imgsz, base);
+
 	/* apply RELA */
 	for (i = 0; i < Nobj; i++) {
 		struct obj *o = &Obj[i];
@@ -1035,10 +1204,40 @@ elf_link(void)
 				uint32_t rinf = vo_le32(o->d + off + r + 4);
 				int32_t add = (int32_t)vo_le32(o->d + off + r + 8);
 				uint32_t v, at;
-				int rt = (int)(rinf & 0xff), ok;
+				int rt = (int)(rinf & 0xff), ok, gslot;
 				long si = (long)(rinf >> 8);
 
 				at = Esec[tgt].addr + roff;
+
+				/* A reference to an imported symbol does not
+				 * get a value patched into it -- it gets its
+				 * ADDRESSING MODE changed.  vax11-as emits
+				 * `calls $n,sym' as fb <n> ef <d32>, mode ef
+				 * being L^(pc): the displacement names the
+				 * callee.  Turning ef into ff makes it L^(pc)
+				 * DEFERRED, so the displacement now names a
+				 * cell holding the callee -- which is exactly
+				 * what a GOT slot is.  The operand specifier
+				 * sits one byte below the field the relocation
+				 * points at. */
+				if ((gslot = elf_import(o, si, &d)) >= 0) {
+					if (rt != ER_PC32 || at <= base
+					    || img[at - base - 1] != 0xef) {
+						fprintf(stderr, "%s: %s: "
+							"cannot import through "
+							"this reference\n",
+							Prog, o->name);
+						Errors++;
+						continue;
+					}
+
+					img[at - base - 1] = 0xff;
+					ple32(img + (at - base),
+					      base + (uint32_t)d.gotoff
+					      + (uint32_t)gslot * 4 - (at + 4));
+					continue;
+				}
+
 				v = elf_symaddr(o, i, si, &ok);
 
 				if (!ok)
@@ -1081,18 +1280,10 @@ elf_link(void)
 		die("%d error%s", Errors, Errors == 1 ? "" : "s");
 
 	{
-		unsigned char eh[VO_EHDRSZ], ph[VO_PHDRSZ * 2];
-		int nph = Nneeded ? 2 : 1;
+		unsigned char eh[VO_EHDRSZ], ph[VO_PHDRSZ * 3];
+		int nph = 1 + (Nneeded ? 1 : 0) + (Interp ? 1 : 0);
 		long fileoff = VO_EHDRSZ + (long)VO_PHDRSZ * nph;
-		long trailer = 0;
-		struct dynimg d;
-
-		memset(&d, 0, sizeof d);
-
-		if (Nneeded) {
-			build_dyn(&d, imgsz, base);
-			trailer = d.n - imgsz;
-		}
+		long trailer = Nneeded ? d.n - imgsz : 0;
 
 		memset(eh, 0, sizeof eh);
 		eh[0] = 0x7f;
@@ -1118,6 +1309,19 @@ elf_link(void)
 		ple32(ph + 20, (uint32_t)(imgsz + trailer) + bsssz);
 		ple32(ph + 24, 7);	     /* rwx */
 		ple32(ph + 28, 0x1000);
+
+		if (Interp) {
+			unsigned char *q = ph + (long)VO_PHDRSZ * (nph - 1);
+
+			ple32(q, 3); /* PT_INTERP */
+			ple32(q + 4, (uint32_t)(fileoff + d.intoff));
+			ple32(q + 8, base + (uint32_t)d.intoff);
+			ple32(q + 12, base + (uint32_t)d.intoff);
+			ple32(q + 16, (uint32_t)d.intsz);
+			ple32(q + 20, (uint32_t)d.intsz);
+			ple32(q + 24, 4); /* r */
+			ple32(q + 28, 1);
+		}
 
 		if (Nneeded) {
 			unsigned char *q = ph + VO_PHDRSZ;
@@ -1175,6 +1379,8 @@ main(int argc, char **argv)
 			Sflag = 1;
 		else if (!strcmp(a, "-r"))
 			Rflag = 1;
+		else if (!strcmp(a, "-dynamic-linker") && i + 1 < argc)
+			Interp = argv[++i];
 		else if (!strcmp(a, "-R") && i + 1 < argc) {
 			if (Nneeded < 32)
 				Needed[Nneeded++] = argv[++i];

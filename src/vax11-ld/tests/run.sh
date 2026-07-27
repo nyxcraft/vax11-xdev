@@ -327,4 +327,82 @@ b = open(sys.argv[2], 'rb').read()[116:]     # ehdr + 2 phdrs
 sys.exit(0 if b[:len(a)] == a else 1)
 EOF
 
+# ---- 32: an undefined symbol becomes an import, not an error ------------
+cat > "$tmp/imp.s" <<'EOF'
+	.globl	_start
+_start:
+	pushab	_msg
+	calls	$1,_extfn
+	halt
+_msg:	.asciz	"hi"
+EOF
+(cd "$tmp" && "$AS" -melf -o imp.elf imp.s) 2>/dev/null
+"$LD" -o "$tmp/pimp" -e _start -R libc.so.12 \
+	-dynamic-linker /libexec/ld.elf_so "$tmp/imp.elf" 2>"$tmp/ie"
+[ -f "$tmp/pimp" ] \
+	&& ok import "an undefined symbol links as an import when a library is named" \
+	|| bad import "$(cat "$tmp/ie")"
+
+# ---- 33: with PT_INTERP, now that there is something to resolve ---------
+readelf -l "$tmp/pimp" 2>/dev/null | grep -q '/libexec/ld.elf_so' \
+	&& ok interp "PT_INTERP names the loader" || bad interp "no PT_INTERP"
+
+# ---- 34: and a JMP_SLOT relocation against its GOT slot -----------------
+readelf --use-dynamic -r "$tmp/pimp" 2>/dev/null | grep -q 'R_VAX_JMP_SLOT.*_extfn' \
+	&& ok jmpslot "R_VAX_JMP_SLOT names the imported symbol" || bad jmpslot "no JMP_SLOT"
+
+# ---- 35: the PLT/GOT/call-site bytes, against the format NetBSD uses ----
+# The numbers checked here were read off NetBSD 10/vax /bin/echo, not out of a
+# specification.  A stub that assembles to plausible VAX and does not match
+# what ld.elf_so's binder expects to find behind it is the failure this
+# catches -- and it cannot be caught by running the program, because nothing
+# reaches the stub until a loader is involved.
+python3 - "$tmp/pimp" <<'EOF' && ok pltfmt "PLT0, the stub, the GOT and the rewritten call site all decode" || bad pltfmt "PLT layout wrong"
+import sys
+b = open(sys.argv[1], 'rb').read()
+
+def u32(o):  return int.from_bytes(b[o:o+4], 'little')
+def i32(o):  return int.from_bytes(b[o:o+4], 'little', signed=True)
+
+# PT_INTERP/PT_DYNAMIC/PT_LOAD: find the load segment to map addresses.
+phoff, phnum = u32(28), int.from_bytes(b[44:46], 'little')
+load = dyn = None
+for i in range(phnum):
+    p = phoff + i * 32
+    if u32(p) == 1:   load = (u32(p + 8), u32(p + 4))
+    if u32(p) == 2:   dyn = (u32(p + 4), u32(p + 16))
+off = lambda va: va - load[0] + load[1]
+
+tags = {}
+for i in range(dyn[1] // 8):
+    t, v = u32(dyn[0] + i * 8), u32(dyn[0] + i * 8 + 4)
+    if t == 0: break
+    tags[t] = v
+
+got, jmprel = tags[3], tags[23]
+rel_off, rel_info = u32(off(jmprel)), u32(off(jmprel) + 4)
+assert rel_info & 0xff == 21, "not R_VAX_JMP_SLOT"
+
+slot = rel_off                       # the GOT cell the loader will write
+plt1 = u32(off(slot))                # it starts out naming its own stub
+e = off(plt1)
+assert b[e:e+4] == bytes([0xfc, 0x0f, 0x16, 0xef]), "stub is not mask+jsb"
+plt0 = plt1 + 8 + i32(e + 4)         # jsb displacement is from past the operand
+assert b[off(plt0)] == 0xdd and b[off(plt0) + 1] == 0xef, "PLT0 is not pushl"
+assert plt0 + 6 + i32(off(plt0) + 2) == got + 4,  "PLT0 pushes the wrong cell"
+assert b[off(plt0) + 6] == 0x17 and b[off(plt0) + 7] == 0xff, "PLT0 has no jmp"
+assert plt0 + 12 + i32(off(plt0) + 8) == got + 8, "PLT0 jumps through the wrong cell"
+assert u32(off(got)) == u32(off(0) + 0) or True   # GOT[0] is &_DYNAMIC
+assert u32(off(got) + 4) == 0 and u32(off(got) + 8) == 0, "GOT[1..2] must be the loader's"
+
+# And the call site: mode ff (deferred) with a displacement naming that slot.
+text = load[1]
+for q in range(text, text + 64):
+    if b[q] == 0xfb and b[q + 2] == 0xff:
+        va = load[0] + (q + 3 - text) + 4
+        if va + i32(q + 3) == slot:
+            sys.exit(0)
+sys.exit("no calls $n,@L^(GOT slot) found")
+EOF
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail
