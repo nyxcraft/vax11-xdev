@@ -1025,6 +1025,29 @@ do_syscall(uint32_t code, uint32_t argbase)
 			rv = 1024;
 			break;
 
+		case 70: /* sstk(incr) -- "increment stack size", which no BSD ever
+			  * actually implemented, but which they disagree about how
+			  * to not implement.  4.3, Tahoe and Ultrix leave the kernel
+			  * function an EMPTY BODY, so it falls off the end and the
+			  * call succeeds; Reno rewrote it to return EOPNOTSUPP and
+			  * Net/2 and 4.4 kept that.  Both do nothing, but a caller
+			  * that tests the return value can tell them apart.
+			  */
+			if (Knet2 || K44)
+				e = EOPNOTSUPP;
+			else
+				rv = 0;
+
+			break;
+
+		case 94: /* setdopt(...) -- the other half of the descriptor-options
+			  * interface 4.3 reserved and never wrote; empty body, so it
+			  * succeeds.  getdopt is 91, which NetBSD reuses for
+			  * getrandom -- see that case.
+			  */
+			rv = 0;
+			break;
+
 		case 89: /* getdtablesize */
 			rv = 20;
 			break;
@@ -7253,7 +7276,12 @@ lockf_done:
 			ssize_t got;
 
 			if (!Knetbsd) {
-				e = EINVAL;
+				/* 91 is getdopt everywhere else -- a descriptor-
+				 * options interface 4.3 reserved and never wrote.
+				 * Its kernel function is an empty body, so the
+				 * real system returns success and changes nothing.
+				 */
+				rv = 0;
 				break;
 			}
 

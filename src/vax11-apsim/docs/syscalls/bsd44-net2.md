@@ -4,6 +4,14 @@
 `reno`).  Two personalities, because the renumbering that separates 4.3 from
 4.4 happened in two steps and there are binaries from between them.
 
+## Tahoe is not one either
+
+4.3BSD-Tahoe's `syscall.h` is **byte-identical** to 4.3's -- same 114 entries,
+same sha256.  So are its `struct stat` and its `struct direct`; the only change
+in `types.h` is an added `qaddr_t` typedef, which nothing apsim marshals uses.
+Tahoe was a machine-independence release, not an ABI one, and `APSIM_KERNEL=4.3`
+is exactly right for a Tahoe binary.
+
 ## Net/1 is not one of them
 
 Net/1 (1989) is the *networking* release: the socket layer (`uipc_*.c`,
@@ -15,12 +23,17 @@ and `APSIM_KERNEL=4.3` is the right answer for one.  There is nothing to add.
 
 ## Reno and Net/2 are one personality
 
-4.3-Reno (1990) already has the whole low renumbering.  Net/2 (1991) is Reno's
-table less `execv` (11) and `quota` (149), with 82 respelled from `setpgrp` to
-`setpgid` -- and apsim serves 11 and 149 canonically already, so `reno` is an
-alias rather than a second personality.  The two agree on every shape as well:
-`dev_t` short, `off_t` long, `st_flags`/`st_gen` occupying 4.2's spares, and a
-`u_short d_namlen`.
+4.3-Reno (1990) is where the low renumbering happened -- sockets already at
+27-32, `sigaction` 46, `sigprocmask` 48, `sigpending` 52, `geteuid` 25,
+`getegid` 43, `getppid` 39.  Net/2 (1991) is Reno's table less `execv` (11) and
+`quota` (149), with 82 respelled from `setpgrp` to `setpgid`; apsim serves 11
+and 149 canonically already, so `reno` is an alias rather than a second
+personality.
+
+They agree on every shape too, and not merely in the fields that matter:
+`struct stat` and `struct direct` are textually identical between the two
+trees, and the width typedefs differ only in ordering and comments -- `dev_t`
+short, `off_t` long, `u_short d_namlen`, `st_flags`/`st_gen` in 4.2's spares.
 
 ## Where the three sit
 
@@ -132,24 +145,40 @@ directory, reported successfully.  `Dir44` selects the split.
 
 ## Coverage
 
-    Net/2 / Reno     133 of 136 served
-    4.4BSD / Lite1   130 of 137
-    4.4BSD-Lite2     129 of 141
+    4.3BSD           114 of 114   complete
+    4.3BSD-Tahoe     114 of 114   complete (it is 4.3)
+    4.3BSD-Reno      136 of 138
+    BSD Net/2        134 of 136
+    4.4BSD / Lite1   131 of 137
+    4.4BSD-Lite2     130 of 141
 
-Net/2's three are `sstk` 70, `vtrace` 115 and `resuba` 119 -- the same three
-4.4 does not implement, for the same reasons.
+What is left is in every case what the release itself does not implement:
 
-The seven left in Lite1 are the seven 4.4 does not implement either:
-
-    70  sstk       vm_mmap.c: "Not yet implemented", returns EOPNOTSUPP
     115 vtrace     syscalls.master: OBSOL
     119 resuba     syscalls.master: UNIMPL nosys
-    184 lfs_bmapv  UNIMPL nosys
+    184 lfs_bmapv  UNIMPL nosys      (4.4 only)
     185 lfs_markv  UNIMPL nosys
     186 lfs_segclean UNIMPL nosys
     187 lfs_segwait  UNIMPL nosys
 
 so ENOSYS from apsim is the same answer the real kernel gives.
+
+### sstk, and two stubs that succeed
+
+`sstk` (70) is the one place where "unimplemented" is itself version-dependent,
+and it took reading four kernels to see it.  4.3, Tahoe and Ultrix leave the
+kernel function an **empty body** -- it falls off the end, so the call succeeds
+and changes nothing.  Reno rewrote it to `return (EOPNOTSUPP)` and Net/2 and 4.4
+kept that.  Both do nothing; a caller that checks the return value can tell them
+apart, so apsim now answers per era.
+
+`getdopt` (91) and `setdopt` (94) are the same shape of thing: a descriptor-
+options interface 4.3 reserved and never wrote, both empty bodies, both
+therefore successful.  91 is also the number NetBSD reuses for `getrandom`, so
+it stays gated -- but under the BSD lineage it now returns 0 rather than an
+error, which is what the empty function does.
+
+Fixing those three is what takes 4.3 and Tahoe from 112/114 to complete.
 
 Lite2 additionally leaves `undelete` 205 (apsim has no whiteout support) and
 `shmat`/`shmctl`/`shmdt`/`shmget` 228-231.  Lite1 reaches the same shared memory
