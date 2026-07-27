@@ -47,14 +47,31 @@ char cinit;
  * its base.  That is COFF.
  *
  * This tests the TARGET machine macros, which for a cross tool describe the
- * wrong machine -- and gcc notices, warning that (fastab+COFF)[warnc] writes
- * outside the array when COFF is 0 and warnc is 0xFE, which is -2 in a signed
- * char.  The warning is not wrong.  But COFF is not a free parameter: the
- * tables are BUILT at one offset and READ at another in several places, so
- * changing it here alone silently breaks character classification -- `defined'
- * stops lexing, with `Illegal character d in preprocessor if'.  Left as the
- * original has it until every use is accounted for; the out-of-bounds index
- * is latent rather than active because the tables that follow absorb it. */
+ * wrong machine, and gcc notices: (fastab+COFF)[warnc] writes outside the
+ * array when COFF is 0 and warnc is 0xFE, which is -2 in a signed char.  The
+ * warning is correct.  Raising COFF is still wrong, for a reason an audit of
+ * every table access found and guesswork did not:
+ *
+ *   fastab, slotab and toktyp are indexed by a character everywhere, and every
+ *   one of those accesses applies COFF.  They are consistent.  The two places
+ *   that index them raw -- slotab[i] = fastab[i] | SB, and the macbit clear --
+ *   walk the whole table by position rather than by character, so they are
+ *   correct at any COFF.
+ *
+ *   macbit is the exception, and it is wrong in KIND rather than in value.  Its
+ *   index is not a character: xmac2 computes (t21+COFF)[c0] + (t22+COFF)[c1],
+ *   a hash, and then adds COFF to that as well.  A hash is already a
+ *   non-negative offset into the table, and biasing it by half the alphabet
+ *   means nothing.  It is harmless only because COFF is 0 here; at 128 it
+ *   would run off the end of macbit[ALFSIZ+11].
+ *
+ * So COFF cannot be raised until macbit stops being offset with it, and the
+ * out-of-bounds write above is latent rather than active.  Changing this
+ * constant alone breaks lexing outright -- `defined' stops being recognised,
+ * with "Illegal character d in preprocessor if" -- which tests/run.sh now
+ * catches.  It was originally found by diffing output against the unmodernised
+ * import, after a warning count had called the same change an improvement.
+ */
 #if pdp11 | vax | mc68000 | tahoe
 #define COFF 128
 #else
