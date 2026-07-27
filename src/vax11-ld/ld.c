@@ -58,6 +58,8 @@ static int Sflag, Rflag, Errors;
 static char *Needed[32];
 static int   Nneeded;
 static const char *Interp;	/* -dynamic-linker: the PT_INTERP string */
+static const char *Soname;	/* -soname: what the library calls itself */
+static int	   Shared;	/* -shared: emit ET_DYN, not an executable */
 static uint32_t Omagic = 0407;
 
 /* The VAX page is 512 bytes, and that is what decides the data address for
@@ -987,7 +989,7 @@ static void
 build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 {
 	int	  i, k, nsym = 1, nbucket;
-	long	  strn = 1, ndyn = 0, needoff[32];
+	long	  strn = 1, ndyn = 0, needoff[32], sonoff = 0;
 	int	  impsym[4096], impg[4096], datsym[4096], datg[4096];
 	int	  copysym[4096], copyg[4096], ncopy = 0;
 	unsigned char *rela, *plt, *got;
@@ -1083,6 +1085,11 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 	 * library. */
 	for (k = 0; k < Nneeded; k++)
 		needoff[k] = dyn_str(str, &strn, Needed[k]);
+
+	/* Into .dynstr with everything else, and BEFORE any offset is taken
+	 * from strn -- the same trap the library names fell into. */
+	if (Soname)
+		sonoff = dyn_str(str, &strn, Soname);
 
 	nbucket = nsym < 4 ? 1 : nsym / 4;
 	bucket = calloc((size_t)nbucket, sizeof *bucket);
@@ -1219,6 +1226,9 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 	DT(10, d->strsz);			/* DT_STRSZ  -- a size     */
 	DT(11, VO_ELFSYMSZ);			/* DT_SYMENT -- a size     */
 
+	if (Soname)
+		DT(14, sonoff);			/* DT_SONAME               */
+
 	if (d->dynreln) {
 		DT(7, base + (uint32_t)d->dynrel);	/* DT_RELA         */
 		DT(8, d->dynreln * 12);			/* DT_RELASZ       */
@@ -1299,7 +1309,13 @@ static int
 elf_link(void)
 {
 	struct dynimg d;
-	int nph = 2 + (Nneeded ? 1 : 0) + (Interp ? 1 : 0);
+	/* A shared object is loaded wherever the loader likes, so it is linked
+	 * at zero and every address in it is an offset from its own base.  An
+	 * executable keeps a page below it unmapped so a null dereference
+	 * faults; a library cannot reserve that, and does not need to -- the
+	 * executable it is loaded beside already did. */
+	int dynout = Nneeded || Shared;
+	int nph = 2 + (dynout ? 1 : 0) + (Interp && !Shared ? 1 : 0);
 
 	/* The ELF header and the program headers are part of the mapped image,
 	 * and the text starts after them.  That is not decoration: a loader
@@ -1312,7 +1328,7 @@ elf_link(void)
 	 * nothing here caught it -- it would have failed first against a real
 	 * kernel or ld.elf_so. */
 	long fileoff = VO_EHDRSZ + (long)VO_PHDRSZ * nph;
-	uint32_t addr = ELF_PAGE + (uint32_t)fileoff;
+	uint32_t addr = (Shared ? 0 : ELF_PAGE) + (uint32_t)fileoff;
 	uint32_t datava = 0;
 	int i, j;
 	unsigned char *img;
@@ -1588,7 +1604,7 @@ elf_link(void)
 	 * slot, and the slot has to exist first. */
 	memset(&d, 0, sizeof d);
 
-	if (Nneeded)
+	if (dynout)
 		build_dyn(&d, imgsz, base);
 
 	/* apply RELA */
@@ -1682,6 +1698,27 @@ elf_link(void)
 				if (at < base || at - base + 4 > (uint32_t)imgsz)
 					continue;
 
+				/* A pointer stored in a shared library's data
+				 * holds a link-time address, and the library
+				 * is linked at zero -- so at run time it is
+				 * short by the load base unless an
+				 * R_VAX_RELATIVE tells the loader to add it.
+				 * That is not implemented, and a wrong pointer
+				 * is a silent miscompile, so refuse rather
+				 * than emit one.  Code is unaffected: the VAX
+				 * reaches everything through L^(pc), which is
+				 * why a library's text needs no relocation at
+				 * all. */
+				if (Shared && rt == ER_32) {
+					fprintf(stderr, "%s: %s: absolute "
+						"reference at 0x%x needs "
+						"R_VAX_RELATIVE, which -shared "
+						"does not yet emit\n",
+						Prog, o->name, at);
+					Errors++;
+					continue;
+				}
+
 				if (rt == ER_32 || rt == ER_PC32)
 					ple32(img + (at - base), v);
 				else if (rt == ER_16 || rt == ER_PC16)
@@ -1701,6 +1738,8 @@ elf_link(void)
 
 		entry = Gsym[g].value;
 	}
+	else if (Shared)
+		entry = 0;	/* a library is entered through its symbols */
 	else
 		entry = base;
 
@@ -1709,14 +1748,14 @@ elf_link(void)
 
 	{
 		unsigned char eh[VO_EHDRSZ], ph[VO_PHDRSZ * 4];
-		long trailer = Nneeded ? d.n - imgsz : 0;
+		long trailer = dynout ? d.n - imgsz : 0;
 
 		memset(eh, 0, sizeof eh);
 		eh[0] = 0x7f;
 		memcpy(eh + 1, "ELF", 3);
 		eh[4] = eh[5] = eh[6] = 1;
 		ple32(eh + 16, 2);	     /* ET_EXEC, as a 16-bit field */
-		eh[16] = 2; eh[17] = 0;
+		eh[16] = (unsigned char)(Shared ? 3 : 2); eh[17] = 0;
 		eh[18] = VO_EM_VAX; eh[19] = 0;
 		ple32(eh + 20, 1);
 		ple32(eh + 24, entry);
@@ -1765,7 +1804,7 @@ elf_link(void)
 			ple32(q + 28, ELF_PAGE);
 		}
 
-		if (Interp) {
+		if (Interp && !Shared) {
 			unsigned char *q = ph + (long)VO_PHDRSZ * (nph - 1);
 
 
@@ -1779,7 +1818,7 @@ elf_link(void)
 			ple32(q + 28, 1);
 		}
 
-		if (Nneeded) {
+		if (dynout) {
 			unsigned char *q = ph + VO_PHDRSZ * 2;
 
 			ple32(q, 2); /* PT_DYNAMIC */
@@ -1801,7 +1840,7 @@ elf_link(void)
 		fwrite(ph, 1, (size_t)VO_PHDRSZ * nph, out);
 		fwrite(img, 1, (size_t)imgsz, out);
 
-		if (Nneeded)
+		if (dynout)
 			fwrite(d.b, 1, (size_t)trailer, out);
 
 		fclose(out);
@@ -1835,6 +1874,10 @@ main(int argc, char **argv)
 			Sflag = 1;
 		else if (!strcmp(a, "-r"))
 			Rflag = 1;
+		else if (!strcmp(a, "-shared"))
+			Shared = 1;
+		else if (!strcmp(a, "-soname") && i + 1 < argc)
+			Soname = argv[++i];
 		else if (!strcmp(a, "-dynamic-linker") && i + 1 < argc)
 			Interp = argv[++i];
 		else if (!strcmp(a, "-R") && i + 1 < argc) {

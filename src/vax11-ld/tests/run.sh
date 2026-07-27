@@ -626,6 +626,50 @@ XEOF
 	[ "$rc" = 1 ] \
 		&& ok copyrun "the loader copied libc's value in before _start" \
 		|| bad copyrun "exit=$rc, wanted 1"
+	# ---- -shared: build a library, then consume our own ------------
+	# The round trip.  vax11-ld -shared produces libtest.so, vax11-ld -l
+	# reads it back, and NetBSD's ld.elf_so loads it at a nonzero base and
+	# binds the call -- so 42 can only arrive if the library was built,
+	# found, relocated and resolved.
+	cat > "$tmp/getval.s" <<'XEOF'
+	.globl	getval
+getval:	.word	0
+	movl	$42,r0
+	ret
+XEOF
+	cat > "$tmp/use.s" <<'XEOF'
+	.globl	start
+start:	.word	0
+	calls	$0,getval
+	pushl	r0
+	calls	$1,_exit
+	halt
+XEOF
+	(cd "$tmp" && "$AS" -melf -o getval.elf getval.s && "$AS" -melf -o use.elf use.s) 2>/dev/null
+	"$LD" -shared -soname libtest.so -o "$tmp/libtest.so" "$tmp/getval.elf" 2>/dev/null
+	readelf -hd "$tmp/libtest.so" 2>/dev/null | grep -q 'soname: \[libtest.so\]' \
+		&& ok shared "-shared emits ET_DYN with a DT_SONAME" \
+		|| bad shared "no ET_DYN/SONAME"
+
+	"$LD" -o "$tmp/usemine" -e start -L"$tmp" -ltest -L"$NBROOT/lib" -lc \
+		-dynamic-linker /libexec/ld.elf_so "$tmp/use.elf" 2>/dev/null
+	cp "$tmp/libtest.so" "$NBROOT/usr/lib/libtest.so"
+	APSIM_ROOT="$NBROOT" "$SIM" "$tmp/usemine"; rc=$?
+	rm -f "$NBROOT/usr/lib/libtest.so"
+	[ "$rc" = 42 ] \
+		&& ok shared-run "our own library, loaded and bound by real ld.elf_so" \
+		|| bad shared-run "exit=$rc, wanted 42"
+
+	# ---- a pointer in a library's data is refused, not miscompiled --
+	# It would need R_VAX_RELATIVE, which is not implemented; emitting the
+	# link-time address would leave it short by the load base at run time,
+	# and a wrong pointer is a silent failure.
+	printf '\t.globl\tptr\nptr:\t.long\tgetval\n\t.globl\tgetval\ngetval:\t.word\t0\n\tret\n' > "$tmp/pt.s"
+	(cd "$tmp" && "$AS" -melf -o pt.elf pt.s) 2>/dev/null
+	if "$LD" -shared -o "$tmp/libpt.so" "$tmp/pt.elf" >/dev/null 2>&1
+	then bad no-relative "a data pointer was silently linked without R_VAX_RELATIVE"
+	else ok no-relative "a data pointer needing R_VAX_RELATIVE is refused"
+	fi
 else
 	echo "rtld       SKIP  NetBSD sets absent (src/vax11-apsim/tests/netbsd)"
 fi
