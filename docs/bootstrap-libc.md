@@ -164,3 +164,41 @@ to prove a native compiler runs at all, `ccom` alone against a hand-written
 `sbrk`/`malloc`/`write`/`ctype`/`string` core — perhaps 15 functions — gets
 there well before a complete stdio does, and `cpp` output can be fed in from
 the cross toolchain in the meantime.
+
+
+## Status: stage 2 builds and runs
+
+`src/vax11-libc/tools/bootstrap-3bsd.sh` compiles 3BSD's own pcc with the cross
+toolchain into a VAX executable and it runs under apsim.  46 objects: 16 for the
+compiler, 16 of libc, 10 syscall stubs generated from the personality table,
+crt0, cerror, sbrk, and two stubs for entries 3BSD's tree does not carry as
+source here (`abort`, `gtty`).
+
+It parses C and emits correct VAX assembly, then stops during code generation:
+
+    f(){}                        ok
+    f(){ return; }               ok
+    int g;                       ok
+    f(){ int x; }                ok
+    f(){ return 1; }             compiler error: cannot reclaim
+    f(a) int a; { return a; }    compiler error: cannot reclaim
+
+Anything with a VALUE fails; anything without one works.  The error is
+`allo.c:353`, reached when the search over `respref[]` finds no result shape
+matching the cookie.  `respref` itself is emitted correctly -- twelve longwords
+with the `0,0` sentinel -- so the table is not the problem and the fault is in
+`tshape`, `match`, or a table they consult.
+
+This is a miscompilation somewhere in the sixteen compiler sources, since the
+same source compiled by the same cross compiler works when run on the host.
+Narrowing it means bisecting which object is at fault: compile fifteen of them
+with the cross compiler and one differently, or instrument `tshape` to print the
+shape it was asked for and compare against the host build.  That is the next
+piece of work and it is a real one, not a loose end.
+
+### What this does NOT test
+
+Our pcc is ANSI now and pcc is a K&R compiler, so ours can never compile itself.
+The native build uses the ORIGINAL 3BSD sources, which is normal for a cross
+bootstrap -- but it means a stage-2/stage-3 comparison would be testing 3BSD's
+pcc for stability, not ours.
