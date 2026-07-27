@@ -28,7 +28,7 @@ SRCS = $(MIP)/allo.c $(MIP)/common.c $(MIP)/match.c $(MIP)/optim.c \
        $(VAX)/rel.c $(VAX)/stab.c $(VAX)/table.c
 
 # pcclocal.h and pcctokens are DERIVED, by grepping the PCC_ macros out of
-# pcc.h and localdefs.h.  The token list is prepended to the grammar as %term
+# pcc.h and localdefs.h.  The token list is prepended to the grammar as %token
 # declarations, which is why cgram.c cannot be built from cgram.y alone.
 pcclocal.h: $(VAX)/localdefs.h pcc.h
 	cat $(VAX)/localdefs.h pcc.h | \
@@ -38,7 +38,7 @@ pcclocal.h: $(VAX)/localdefs.h pcc.h
 
 # The PCC_ macros are not all tokens.  Some are header guards -- PCC_TOKENS and
 # PCC_LOCALTOKENS -- and some are aliases sharing an op number with another
-# name.  The 1990 yacc did not care: it emitted #defines, so a spurious %term
+# name.  The 1990 yacc did not care: it emitted #defines, so a spurious %token
 # or a duplicate code was harmless.  bison emits an ENUM, where a name that is
 # also a macro is a syntax error, and it rejects duplicate codes outright.
 #
@@ -47,7 +47,7 @@ pcclocal.h: $(VAX)/localdefs.h pcc.h
 pcctokens: $(VAX)/localdefs.h pcc.h $(MIP)/cgram.y
 	cat $(VAX)/localdefs.h pcc.h | \
 	    egrep '^#[ 	]*define[ 	][ 	]*PCC_' | \
-	    sed -e 's/^#[ 	]*define[ 	][ 	]*PCC_/%term	/' | \
+	    sed -e 's/^#[ 	]*define[ 	][ 	]*PCC_/%token	/' | \
 	    awk 'NR==FNR { g = g $$0 "\n"; next } \
 		 g ~ ("[^A-Za-z_]" $$2 "[^A-Za-z_]")' $(MIP)/cgram.y - > $@
 
