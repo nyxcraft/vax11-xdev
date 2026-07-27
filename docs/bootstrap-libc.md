@@ -301,6 +301,30 @@ cgram.y, and the `:yyfix' split produces rodata.c.  For 32V the source-built
 yacc's output is byte-identical to the 1979 /usr/bin/yacc in the distribution,
 which is a useful check on the compiler that built it.
 
+### 4.4BSD cannot be bootstrapped this way
+
+It needs a compiler with `long long`, and pcc does not have one.  4.4's
+`<sys/types.h>` opens with
+
+    typedef	unsigned long long u_quad_t;	/* quads */
+    typedef	long long	quad_t;
+
+and pcc answers `illegal type combination`.  That header is included by 112 of
+libc's 367 files and by pcc's own sources, so the failure is not a corner: the
+compiler cannot compile the system whose headers it would have to read, nor
+itself on that system.
+
+4.4 does still ship pcc, under `old/pcc` -- ccom.vax, mip, c2.vax and all --
+which is what makes the question worth asking rather than assuming.  But
+`usr.bin/cc` is gcc by then, `usr.bin/cpp` is a shell script wrapping gcc's,
+and the headers moved to a dialect pcc predates.  pcc is kept in that tree as
+history, not as a working compiler for it.
+
+So the pcc line ends at 4.3.  Bootstrapping 4.4 means bootstrapping gcc first,
+which is a different and much larger job: gcc needs a working C compiler that
+handles ANSI C to build at all, so the chain would be pcc -> an ANSI-capable
+compiler -> gcc, and the middle step is the whole problem.
+
 ### V7 / 32V
 
 32V is not on this machine -- no sources, no row in the syscall table, and apsim
