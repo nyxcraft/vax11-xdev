@@ -67,6 +67,20 @@ static const char *Interp;	/* -dynamic-linker: the PT_INTERP string */
  * The addend carries the address and the field is written with it too, which
  * is what libc.so.12 does -- every one of its RELATIVE records has r_addend
  * equal to the longword it points at. */
+/* Where the PLT goes: reserved after the text sections so it lands in the
+ * executable segment.  The rest of the trailer -- .dynstr, .dynsym, .hash,
+ * the relocation tables, the GOT and .dynamic -- is data as far as the
+ * hardware is concerned, and only the stubs are ever jumped to.  Splitting
+ * just this one section is what lets the data segment stop being executable
+ * without teaching build_dyn to lay itself out in two phases.
+ *
+ * The reservation is sized from the undefined-symbol count taken BEFORE
+ * relocation, which can overshoot: a symbol later satisfied by an R_VAX_COPY
+ * stops being an import and gives its stub back.  Over-reserving costs twelve
+ * unused bytes each and nothing else; under-reserving would put the stubs on
+ * top of the data. */
+static uint32_t Pltva;
+static long	Pltres;
 static uint32_t Relsite[8192];
 static long	Nrelsite;
 static const char *Soname;	/* -soname: what the library calls itself */
@@ -998,7 +1012,7 @@ dyn_str(char *str, long *strn, const char *name)
 #define R_VAX_RELATIVE 22	/* observed: 0x16 in libc.so.12's .rela.dyn */
 
 static void
-build_dyn(struct dynimg *d, long imgsz, uint32_t base)
+build_dyn(struct dynimg *d, long imgsz, uint32_t base, unsigned char *img)
 {
 	int	  i, k, nsym = 1, nbucket;
 	long	  strn = 1, ndyn = 0, needoff[32], sonoff = 0;
@@ -1154,7 +1168,10 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 	d->dynoff = DALIGN(d->intoff + d->intsz);
 
 	gotaddr = base + (uint32_t)d->gotoff;
-	pltaddr = base + (uint32_t)d->pltoff;
+	pltaddr = Pltva;
+
+	if (d->pltn * PLT_ENTSZ > Pltres)
+		die("internal: PLT outgrew its reservation");
 
 	dynr = calloc((size_t)d->dynreln + 1, 12);
 	rela = calloc((size_t)d->relan + 1, 12);
@@ -1283,7 +1300,9 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 	memcpy(d->b + d->hashoff - imgsz, hash, (size_t)d->hashsz);
 	memcpy(d->b + d->relaoff - imgsz, rela, (size_t)(d->relan * 12));
 	memcpy(d->b + d->dynrel - imgsz, dynr, (size_t)(d->dynreln * 12));
-	memcpy(d->b + d->pltoff - imgsz, plt, (size_t)(d->pltn * PLT_ENTSZ));
+	if (d->pltn)
+		memcpy(img + (Pltva - base), plt,
+		       (size_t)(d->pltn * PLT_ENTSZ));
 	memcpy(d->b + d->gotoff - imgsz, got, (size_t)(d->gotn * 4));
 
 	if (d->intsz)
@@ -1376,6 +1395,19 @@ elf_link(void)
 		 * the address to a page rounds the file offset with it and the
 		 * two stay congruent. */
 		if (j == 1) {
+			long u = 0;
+
+			for (i = 0; i < Ngsym; i++)
+				if (!Gsym[i].defined && !Gsym[i].common)
+					u++;
+
+			if (u) {
+				addr = (addr + 3) & ~3u;
+				Pltva = addr;
+				Pltres = (u + 1) * PLT_ENTSZ;
+				addr += (uint32_t)Pltres;
+			}
+
 			addr = (addr + ELF_PAGE - 1) & ~(uint32_t)(ELF_PAGE - 1);
 			datava = addr;
 		}
@@ -1640,7 +1672,7 @@ elf_link(void)
 	relidx = 0;
 
 	if (dynout)
-		build_dyn(&d, imgsz, base);
+		build_dyn(&d, imgsz, base, img);
 
 	/* apply RELA */
 	for (i = 0; i < Nobj; i++) {
@@ -1845,7 +1877,7 @@ elf_link(void)
 			ple32(q + 16, (uint32_t)(imgsz + trailer) - dstart);
 			ple32(q + 20, (uint32_t)(imgsz + trailer) - dstart
 			      + bsssz);
-			ple32(q + 24, 7);	     /* rwx -- see above */
+			ple32(q + 24, 6);	     /* rw: nothing here is code */
 			ple32(q + 28, ELF_PAGE);
 		}
 

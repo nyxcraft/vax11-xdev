@@ -432,7 +432,7 @@ EOF
 # and then reports it as "not found", which is misleading enough to be worth a
 # test.  Splitting text from data is what makes -shared possible at all; the
 # executable getting a read-only text segment is the part that pays off now.
-python3 - "$tmp/pimp" <<'EOF' && ok wxortext "the text segment is r-x, not rwx" || bad wxortext "text is writable"
+python3 - "$tmp/pimp" <<'EOF' && ok wxortext "no segment is both writable and executable" || bad wxortext "text is writable"
 import sys
 b = open(sys.argv[1], 'rb').read()
 u32 = lambda o: int.from_bytes(b[o:o+4], 'little')
@@ -440,6 +440,15 @@ phoff, phnum = u32(28), int.from_bytes(b[44:46], 'little')
 loads = [phoff + i*32 for i in range(phnum) if u32(phoff + i*32) == 1]
 if len(loads) != 2:
     sys.exit("expected two PT_LOADs, got %d" % len(loads))
+# W^X: no loadable segment may be both writable and executable.  The PLT is
+# the only part of the dynamic trailer that is ever jumped to, so it is
+# reserved after the text and the rest -- symbol and relocation tables, the
+# GOT, .dynamic -- stays in the data segment, which no longer needs to be
+# executable.
+for k, p in enumerate(loads):
+    fl = u32(p + 24)
+    if fl & 2 and fl & 1:
+        sys.exit("PT_LOAD %d is both writable and executable" % k)
 if u32(loads[0] + 24) & 2:
     sys.exit("text segment is writable")
 sys.exit(0)
