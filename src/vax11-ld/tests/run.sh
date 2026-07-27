@@ -497,6 +497,42 @@ EOF
 		&& ok globdat-run "the loader filled the slot and the call through it worked" \
 		|| bad globdat-run "[$got]"
 
+	# ---- -l opens the library instead of merely naming it -----------
+	# -R writes a string into DT_NEEDED; -l reads the file.  The proof it
+	# was read is DT_NEEDED coming out as the library's own SONAME rather
+	# than as the path this command line happened to use.
+	"$LD" -o "$tmp/lc" -e start -L"$NBROOT/lib" -lc \
+		-dynamic-linker /libexec/ld.elf_so "$tmp/nb.elf" 2>/dev/null
+	readelf -d "$tmp/lc" 2>/dev/null | grep -q 'libc.so.12' \
+		&& ok dashl "-l took DT_NEEDED from the library's own SONAME" \
+		|| bad dashl "SONAME not used"
+
+	got=$(APSIM_ROOT="$NBROOT" "$SIM" "$tmp/lc" 2>&1)
+	[ "$got" = "dynamic hello" ] \
+		&& ok dashl-run "and the result runs" || bad dashl-run "[$got]"
+
+	# ---- an import no library defines is refused --------------------
+	# Without this the link succeeds and the program dies at load time on
+	# some other machine, which is the failure -l exists to prevent.
+	cat > "$tmp/bad.s" <<'XEOF'
+	.globl	start
+start:	.word	0
+	calls	$0,no_such_libc_function
+	halt
+XEOF
+	(cd "$tmp" && "$AS" -melf -o bad.elf bad.s) 2>/dev/null
+	if "$LD" -o "$tmp/bad" -e start -L"$NBROOT/lib" -lc \
+	     -dynamic-linker /libexec/ld.elf_so "$tmp/bad.elf" >/dev/null 2>&1
+	then bad undef-lib "a symbol libc does not define was accepted"
+	else ok undef-lib "an import no library defines is refused at link time"
+	fi
+
+	# ---- and a .so beats a .a of the same name ----------------------
+	"$LD" -o "$tmp/lc2" -e start -L"$NBROOT/lib" -lc \
+		-dynamic-linker /libexec/ld.elf_so "$tmp/nb.elf" 2>/dev/null
+	readelf -l "$tmp/lc2" 2>/dev/null | grep -q INTERP \
+		&& ok so-first "-lc chose the shared libc, not libc.a" \
+		|| bad so-first "picked the archive"
 else
 	echo "rtld       SKIP  NetBSD sets absent (src/vax11-apsim/tests/netbsd)"
 fi

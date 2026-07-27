@@ -493,6 +493,164 @@ load_archive(const unsigned char *d, long n, const char *name)
 	}
 }
 
+/* ---- shared libraries, read rather than merely named ---------------------
+ *
+ * -R takes a bare string and writes it into DT_NEEDED; -l opens the library.
+ * That difference is the whole point: once the file is open the linker knows
+ * which symbols it actually defines, so an import that nothing provides can
+ * be reported here instead of becoming a load failure on some other machine.
+ *
+ * A shared object need not have section headers -- strip removes them and the
+ * loader never wanted them -- so .dynsym is reached the way ld.elf_so reaches
+ * it: PT_DYNAMIC, then DT_SYMTAB and DT_STRTAB, mapped back through whichever
+ * PT_LOAD covers the address.  The symbol COUNT is the awkward part, because
+ * nothing states it; DT_HASH's second word is nchain, which is the number of
+ * .dynsym entries, and that is where every implementation gets it. */
+struct shsym {
+	char	 name[256];
+	uint32_t size;
+	int	 isobj;		/* STT_OBJECT: a candidate for R_VAX_COPY */
+};
+
+static struct shsym *Shsym;
+static long	     Nshsym;
+
+static uint32_t
+sh_addr2off(const unsigned char *d, long n, uint32_t addr)
+{
+	long phoff = (long)vo_le32(d + 28), i;
+	int phnum = (int)vo_le16(d + 44), phent = (int)vo_le16(d + 42);
+
+	for (i = 0; i < phnum; i++) {
+		long p = phoff + i * phent;
+		uint32_t ty, off, va, fsz;
+
+		if (p + VO_PHDRSZ > n)
+			break;
+
+		ty = vo_le32(d + p);
+		off = vo_le32(d + p + 4);
+		va = vo_le32(d + p + 8);
+		fsz = vo_le32(d + p + 16);
+
+		if (ty == 1 && addr >= va && addr - va < fsz)
+			return off + (addr - va);
+	}
+
+	return 0;
+}
+
+static void
+load_shlib(const char *path, const char *want)
+{
+	struct stat sb;
+	FILE *f = fopen(path, "rb");
+	unsigned char *d;
+	long n, phoff, i, dynoff = 0, dynsz = 0, nsym = 0;
+	uint32_t symtab = 0, strtab = 0, hash = 0, soname = 0;
+	uint32_t symoff, stroff;
+	int phnum, phent;
+
+	if (!f)
+		die("%s: %s", path, strerror(errno));
+
+	if (stat(path, &sb) != 0)
+		die("%s: %s", path, strerror(errno));
+
+	n = (long)sb.st_size;
+	d = malloc((size_t)(n ? n : 1));
+
+	if (!d || fread(d, 1, (size_t)n, f) != (size_t)n)
+		die("%s: read failed", path);
+
+	fclose(f);
+
+	if (n < VO_EHDRSZ || memcmp(d, "\177ELF", 4) || d[4] != 1 || d[5] != 1)
+		die("%s: not an ELF32 little-endian file", path);
+
+	if (vo_le16(d + 16) != 3)	/* ET_DYN */
+		die("%s: not a shared object", path);
+
+	phoff = (long)vo_le32(d + 28);
+	phnum = (int)vo_le16(d + 44);
+	phent = (int)vo_le16(d + 42);
+
+	for (i = 0; i < phnum; i++) {
+		long p = phoff + i * phent;
+
+		if (p + VO_PHDRSZ <= n && vo_le32(d + p) == 2) { /* PT_DYNAMIC */
+			dynoff = (long)vo_le32(d + p + 4);
+			dynsz = (long)vo_le32(d + p + 16);
+		}
+	}
+
+	if (!dynsz)
+		die("%s: no PT_DYNAMIC", path);
+
+	for (i = 0; i + 8 <= dynsz; i += 8) {
+		uint32_t tag = vo_le32(d + dynoff + i);
+		uint32_t val = vo_le32(d + dynoff + i + 4);
+
+		if (!tag)
+			break;
+		else if (tag == 4)  hash = val;
+		else if (tag == 5)  strtab = val;
+		else if (tag == 6)  symtab = val;
+		else if (tag == 14) soname = val;
+	}
+
+	if (!symtab || !strtab || !hash)
+		die("%s: no dynamic symbol table", path);
+
+	symoff = sh_addr2off(d, n, symtab);
+	stroff = sh_addr2off(d, n, strtab);
+	nsym = (long)vo_le32(d + sh_addr2off(d, n, hash) + 4); /* nchain */
+
+	for (i = 1; i < nsym; i++) {
+		long e = symoff + i * VO_ELFSYMSZ;
+		uint32_t strx = vo_le32(d + e);
+		struct shsym *s;
+
+		if (e + VO_ELFSYMSZ > n || !vo_le16(d + e + 14))
+			continue;	/* SHN_UNDEF: the library wants it too */
+
+		Shsym = realloc(Shsym, (size_t)(Nshsym + 1) * sizeof *Shsym);
+
+		if (!Shsym)
+			die("out of memory");
+
+		s = &Shsym[Nshsym++];
+		snprintf(s->name, sizeof s->name, "%s", (char *)d + stroff + strx);
+		s->size = vo_le32(d + e + 8);
+		s->isobj = (d[e + 12] & 0xf) == 1;	/* STT_OBJECT */
+	}
+
+	/* DT_NEEDED must name the library the way the LIBRARY names itself,
+	 * not the way this command line found it: the path here is a build-
+	 * time detail and the SONAME is what the loader will search for. */
+	if (Nneeded < 32)
+		Needed[Nneeded++] = soname
+			? strdup((char *)d + stroff + soname) : strdup(want);
+	else
+		die("too many libraries");
+
+	free(d);
+}
+
+/* Does any library on the command line define this?  Called for symbols that
+ * are still undefined after every object and archive has been read. */
+static struct shsym *
+shlib_find(const char *name)
+{
+	long i;
+
+	for (i = 0; i < Nshsym; i++)
+		if (!strcmp(Shsym[i].name, name))
+			return &Shsym[i];
+
+	return NULL;
+}
+
 static void
 load_file(const char *path)
 {
@@ -1299,6 +1457,25 @@ elf_link(void)
 		}
 	}
 
+	/* Now that the libraries have been read, an import that none of them
+	 * defines is an error here rather than a load failure somewhere else.
+	 * Only when a library was actually opened: -R names one without
+	 * reading it, and refusing symbols on the strength of a string nobody
+	 * checked would be worse than accepting them. */
+	if (Nshsym) {
+		for (i = 0; i < Ngsym; i++)
+			if (!Gsym[i].defined && !Gsym[i].common
+			    && !shlib_find(Gsym[i].name)) {
+				fprintf(stderr, "%s: undefined symbol %s: no "
+					"library on the command line defines "
+					"it\n", Prog, Gsym[i].name);
+				Errors++;
+			}
+
+		if (Errors)
+			die("%d error%s", Errors, Errors == 1 ? "" : "s");
+	}
+
 	/* The dynamic trailer is built HERE, before relocation rather than
 	 * beside the headers, because relocation needs the GOT's address: a
 	 * call to an imported symbol is rewritten into a call through a GOT
@@ -1542,6 +1719,22 @@ main(int argc, char **argv)
 			const char *nm = a[2] ? a + 2 : argv[++i];
 			char path[PATH_MAX_ISH];
 			int k, done = 0;
+
+			/* A shared library wins over a static one in the same
+			 * directory, which is what every ld does and what a
+			 * caller who put both there means.  -static is not
+			 * implemented; naming the .a directly still works. */
+			for (k = 0; k < nlib && !done; k++) {
+				struct stat sb;
+
+				snprintf(path, sizeof path, "%s/lib%s.so",
+					 libdir[k], nm);
+
+				if (!stat(path, &sb)) {
+					load_shlib(path, nm);
+					done = 1;
+				}
+			}
 
 			for (k = 0; k < nlib && !done; k++) {
 				struct stat sb;
