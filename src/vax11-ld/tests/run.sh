@@ -463,6 +463,40 @@ EOF
 	[ "$got" = "dynamic hello" ] \
 		&& ok rtld-now "and again with LD_BIND_NOW, bypassing the PLT stub" \
 		|| bad rtld-now "[$got]"
+
+	# ---- taking an import's ADDRESS, through R_VAX_GLOB_DAT ---------
+	# A call and an address-taken reference are both R_VAX_PC32 -- as
+	# reaches a symbol via L^(pc) either way -- so this exercises the
+	# opcode-based split as much as the relocation.  The address is
+	# fetched from the GOT into a register and the call goes through
+	# that register, so the PLT is not involved in reaching write(2).
+	cat > "$tmp/gd.s" <<'EOF'
+	.globl	start
+start:	.word	0
+	pushab	write
+	movl	(sp)+,r6
+	pushl	$13
+	pushab	msg
+	pushl	$1
+	calls	$3,(r6)
+	pushl	$0
+	calls	$1,_exit
+	halt
+msg:	.asciz	"via GLOB_DAT\n"
+EOF
+	(cd "$tmp" && "$AS" -melf -o gd.elf gd.s) 2>/dev/null
+	"$LD" -o "$tmp/gd" -e start -R libc.so.12 \
+		-dynamic-linker /libexec/ld.elf_so "$tmp/gd.elf" 2>/dev/null
+	readelf --use-dynamic -r "$tmp/gd" 2>/dev/null \
+		| grep -q 'R_VAX_GLOB_DAT.*write' \
+		&& ok globdat "an address-taken import gets R_VAX_GLOB_DAT" \
+		|| bad globdat "no GLOB_DAT emitted"
+
+	got=$(APSIM_ROOT="$NBROOT" "$SIM" "$tmp/gd" 2>&1)
+	[ "$got" = "via GLOB_DAT" ] \
+		&& ok globdat-run "the loader filled the slot and the call through it worked" \
+		|| bad globdat-run "[$got]"
+
 else
 	echo "rtld       SKIP  NetBSD sets absent (src/vax11-apsim/tests/netbsd)"
 fi
