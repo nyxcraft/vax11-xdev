@@ -266,6 +266,15 @@ by stage 2; stage 4 by stage 3.  Stage 2 differs from 3 because a different
 compiler produced it.  Stage 3 against stage 4 is the fixpoint, and it holds in
 all three.
 
+Nothing in `~/bsd` or `~/unix` is modified -- checked, not assumed.  Everything
+compiled comes from the distribution as shipped; the only files written by hand
+are the driver scripts.  An earlier version of this used two hand-written stubs
+for `abort' and `gtty'; both were unnecessary and both are gone.  `abort.s` is
+in every tree, and `gtty` is in `gen/stty.c`, which a search for `gtty.*` does
+not find because the file is named after the other call it defines.  With the
+real ones the 3BSD compiler is 95942 bytes rather than 95853, and stage 3 and
+stage 4 are still byte-identical.
+
 Each needs its own yacc first: the shipped `cgram.c' reads AT&T yacc's external
 tables (yyexca, yyact, yypact, yypgo, yyr1, yyr2, yychk, yydef), no modern yacc
 emits those names, and bison's own output declares tokens with an enum that a
