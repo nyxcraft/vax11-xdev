@@ -862,4 +862,36 @@ XEOF
 	&& ok segext "a .globl in .data resolves to data, not to text" \
 	|| bad segext "exit=$rc, wanted 7"
 
+# ---- 43: the linker defines _etext, _edata and _end ---------------------
+# No object declares them and every libc uses them: 3BSD's sbrk begins
+# `nd: .long _end', so the break starts at the end of the image and malloc
+# grows from there.  Without them a program links only if it never allocates,
+# which is why nothing here noticed until a whole compiler had to be linked.
+cat > "$tmp/end.s" <<'XEOF'
+	.globl	start
+start:	.word	0
+	subl3	$0,_end,r0
+	subl2	_etext,r0
+	tstl	_edata
+	pushl	$5
+	calls	$1,ex
+	halt
+ex:	.word	0
+	chmk	$1
+	ret
+	.data
+d:	.long	1
+XEOF
+(cd "$tmp" && "$AS" -o end.o end.s) 2>/dev/null
+if "$LD" -o "$tmp/end" -e start "$tmp/end.o" 2>/dev/null; then
+	"$BIN/vax11-nm" "$tmp/end" 2>/dev/null | grep -q '_end' \
+		&& ok linkdef "_etext, _edata and _end are defined by the link" \
+		|| bad linkdef "_end is not in the output"
+	"$SIM" "$tmp/end" >/dev/null 2>&1; rc=$?
+	[ "$rc" = 5 ] && ok linkdef-run "and the program using them runs" \
+		      || bad linkdef-run "exit=$rc, wanted 5"
+else
+	bad linkdef "link failed: the symbols are still undefined"
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

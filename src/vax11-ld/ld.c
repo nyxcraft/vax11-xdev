@@ -2100,6 +2100,37 @@ main(int argc, char **argv)
 		Bsize += Obj[i].e.bss;
 	}
 
+	/* The three symbols the LINKER defines rather than any object: _etext
+	 * at the end of text, _edata at the end of data, _end at the end of
+	 * bss.  Nothing declares them and every libc uses them -- 3BSD's sbrk
+	 * begins `nd: .long _end', so the break starts at the end of the image
+	 * and malloc grows from there.  Without them a program links only if it
+	 * never allocates, which is why nothing here noticed until a compiler
+	 * had to be linked.
+	 *
+	 * Defined only if referenced, so they cannot collide with a program
+	 * that has its own.  They are set here, after the layout and before
+	 * symbol values are resolved, because that is the one point where the
+	 * segment ends are known and nothing has read a value yet. */
+	{
+		static const struct { const char *nm; int seg; } linkdef[] = {
+			{ "_etext", 0 }, { "_edata", 1 }, { "_end", 2 },
+		};
+		size_t li;
+
+		for (li = 0; li < sizeof linkdef / sizeof *linkdef; li++) {
+			int g = find_gsym(linkdef[li].nm);
+
+			if (g < 0 || Gsym[g].defined)
+				continue;
+
+			Gsym[g].value = linkdef[li].seg == 0 ? Tbase + Tsize
+					: linkdef[li].seg == 1 ? Dstart + Dsize
+					: Dstart + Dsize + Bsize;
+			Gsym[g].defined = 1;
+		}
+	}
+
 	/* Now every defined symbol's final value: its object's segment base
 	 * plus where it sat inside that segment. */
 	for (i = 0; i < Nobj; i++) {
