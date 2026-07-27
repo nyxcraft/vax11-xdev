@@ -58,6 +58,17 @@ static int Sflag, Rflag, Errors;
 static char *Needed[32];
 static int   Nneeded;
 static const char *Interp;	/* -dynamic-linker: the PT_INTERP string */
+/* Sites in a shared library's DATA holding a link-time address.  The library
+ * is linked at zero, so each is short by the load base until the loader adds
+ * it; one R_VAX_RELATIVE per site says so.  Collected in the pre-pass because
+ * .rela.dyn has to be sized before the trailer is laid out, and filled during
+ * relocation when the value is finally known.
+ *
+ * The addend carries the address and the field is written with it too, which
+ * is what libc.so.12 does -- every one of its RELATIVE records has r_addend
+ * equal to the longword it points at. */
+static uint32_t Relsite[8192];
+static long	Nrelsite;
 static const char *Soname;	/* -soname: what the library calls itself */
 static int	   Shared;	/* -shared: emit ET_DYN, not an executable */
 static uint32_t Omagic = 0407;
@@ -984,6 +995,7 @@ dyn_str(char *str, long *strn, const char *name)
 #define R_VAX_GLOB_DAT 20	/* observed: 0x14 in .rela.dyn */
 #define R_VAX_JMP_SLOT 21	/* observed: 0x15 in .rela.plt */
 #define R_VAX_COPY     19	/* observed: 0x13 */
+#define R_VAX_RELATIVE 22	/* observed: 0x16 in libc.so.12's .rela.dyn */
 
 static void
 build_dyn(struct dynimg *d, long imgsz, uint32_t base)
@@ -1132,7 +1144,7 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 	d->relaoff = DALIGN(d->hashoff + d->hashsz);
 	d->relan = d->nimp;
 	d->dynrel = DALIGN(d->relaoff + d->relan * 12);
-	d->dynreln = d->ndat + ncopy;
+	d->dynreln = Nrelsite + d->ndat + ncopy;
 	d->pltoff = DALIGN(d->dynrel + d->dynreln * 12);
 	d->pltn = d->nimp ? d->nimp + 1 : 0;	/* PLT0 only if there is work */
 	d->gotoff = DALIGN(d->pltoff + d->pltn * PLT_ENTSZ);
@@ -1155,21 +1167,29 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 	/* The data slots sit past the PLT slots, so their index is fixed only
 	 * once nimp is final -- which is why this is a second loop and not
 	 * folded into the one that built .dynsym. */
+	/* RELATIVE first: DT_RELACOUNT names a LEADING run, and a loader that
+	 * trusts it stops looking after that many entries. */
+	for (k = 0; k < Nrelsite; k++) {
+		ple32(dynr + (long)k * 12, Relsite[k]);
+		ple32(dynr + (long)k * 12 + 4, R_VAX_RELATIVE);
+		ple32(dynr + (long)k * 12 + 8, 0);   /* the addend comes later */
+	}
+
 	for (k = 0; k < d->ndat; k++) {
 		int slot = GOT_RESV + d->nimp + k;
 
 		d->dgot[datg[k]] = slot;
-		ple32(dynr + (long)k * 12,
+		ple32(dynr + (long)(Nrelsite + k) * 12,
 		      base + (uint32_t)d->gotoff + (uint32_t)slot * 4);
-		ple32(dynr + (long)k * 12 + 4,
+		ple32(dynr + (long)(Nrelsite + k) * 12 + 4,
 		      ((uint32_t)datsym[k] << 8) | R_VAX_GLOB_DAT);
-		ple32(dynr + (long)k * 12 + 8, 0);
+		ple32(dynr + (long)(Nrelsite + k) * 12 + 8, 0);
 	}
 
 	/* R_VAX_COPY names the address of OUR copy, not a GOT slot: the loader
 	 * writes st_size bytes there, so r_offset is the object itself. */
 	for (k = 0; k < ncopy; k++) {
-		unsigned char *e = dynr + (long)(d->ndat + k) * 12;
+		unsigned char *e = dynr + (Nrelsite + (long)d->ndat + k) * 12;
 
 		ple32(e, Gsym[copyg[k]].value);
 		ple32(e + 4, ((uint32_t)copysym[k] << 8) | R_VAX_COPY);
@@ -1233,6 +1253,9 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 		DT(7, base + (uint32_t)d->dynrel);	/* DT_RELA         */
 		DT(8, d->dynreln * 12);			/* DT_RELASZ       */
 		DT(9, 12);				/* DT_RELAENT      */
+
+		if (Nrelsite)
+			DT(0x6ffffff9, Nrelsite);	/* DT_RELACOUNT    */
 	}
 
 	if (d->nimp) {
@@ -1330,6 +1353,7 @@ elf_link(void)
 	long fileoff = VO_EHDRSZ + (long)VO_PHDRSZ * nph;
 	uint32_t addr = (Shared ? 0 : ELF_PAGE) + (uint32_t)fileoff;
 	uint32_t datava = 0;
+	long relidx = 0;
 	int i, j;
 	unsigned char *img;
 	long imgsz;
@@ -1469,7 +1493,7 @@ elf_link(void)
 	 * still be correct, but it makes the loader resolve symbols nothing
 	 * ever asks the address of, and it puts entries in .rela.dyn that no
 	 * real linker would emit. */
-	for (i = 0; Nneeded && i < Nobj; i++) {
+	for (i = 0; (Nneeded || Shared) && i < Nobj; i++) {
 		struct obj *o = &Obj[i];
 		long k;
 
@@ -1499,6 +1523,16 @@ elf_link(void)
 				 * 0xfb is calls, 0x9f is pushal, and the
 				 * opcode sits two bytes below the displacement
 				 * for pushal (opcode, specifier, d32). */
+				if (Shared && (int)(rinf & 0xff) == ER_32) {
+					long t = esec_find(i, (int)inf);
+
+					if (t >= 0 && Nrelsite
+					    < (long)(sizeof Relsite
+						     / sizeof *Relsite))
+						Relsite[Nrelsite++] =
+							Esec[t].addr + roff;
+				}
+
 				if ((int)(rinf & 0xff) != ER_PC32
 				    || roff < 2
 				    || o->d[toff + roff - 2] != 0x9f)
@@ -1603,6 +1637,7 @@ elf_link(void)
 	 * call to an imported symbol is rewritten into a call through a GOT
 	 * slot, and the slot has to exist first. */
 	memset(&d, 0, sizeof d);
+	relidx = 0;
 
 	if (dynout)
 		build_dyn(&d, imgsz, base);
@@ -1709,14 +1744,24 @@ elf_link(void)
 				 * reaches everything through L^(pc), which is
 				 * why a library's text needs no relocation at
 				 * all. */
-				if (Shared && rt == ER_32) {
-					fprintf(stderr, "%s: %s: absolute "
-						"reference at 0x%x needs "
-						"R_VAX_RELATIVE, which -shared "
-						"does not yet emit\n",
-						Prog, o->name, at);
-					Errors++;
-					continue;
+				/* Fill in the R_VAX_RELATIVE the pre-pass
+				 * reserved for this site.  The two walks visit
+				 * the same records in the same order, so the
+				 * running index lines up -- checked against
+				 * the r_offset rather than assumed, because
+				 * silently writing one relocation's addend
+				 * into another's slot would produce a library
+				 * that loads and misbehaves. */
+				if (Shared && rt == ER_32 && relidx < Nrelsite) {
+					unsigned char *e = d.b + d.dynrel
+							 - imgsz + relidx * 12;
+
+					if (Relsite[relidx] != at)
+						die("internal: relocation "
+						    "order changed at 0x%x", at);
+
+					ple32(e + 8, v);
+					relidx++;
 				}
 
 				if (rt == ER_32 || rt == ER_PC32)

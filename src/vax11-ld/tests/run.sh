@@ -660,16 +660,49 @@ XEOF
 		&& ok shared-run "our own library, loaded and bound by real ld.elf_so" \
 		|| bad shared-run "exit=$rc, wanted 42"
 
-	# ---- a pointer in a library's data is refused, not miscompiled --
-	# It would need R_VAX_RELATIVE, which is not implemented; emitting the
-	# link-time address would leave it short by the load base at run time,
-	# and a wrong pointer is a silent failure.
-	printf '\t.globl\tptr\nptr:\t.long\tgetval\n\t.globl\tgetval\ngetval:\t.word\t0\n\tret\n' > "$tmp/pt.s"
-	(cd "$tmp" && "$AS" -melf -o pt.elf pt.s) 2>/dev/null
-	if "$LD" -shared -o "$tmp/libpt.so" "$tmp/pt.elf" >/dev/null 2>&1
-	then bad no-relative "a data pointer was silently linked without R_VAX_RELATIVE"
-	else ok no-relative "a data pointer needing R_VAX_RELATIVE is refused"
-	fi
+	# ---- a pointer in a library's data, relocated at load ----------
+	# The library is linked at zero, so a pointer stored in its data holds
+	# a link-time address until an R_VAX_RELATIVE tells the loader to add
+	# the load base.  getptr dereferences it, so 42 can only come back if
+	# the record was emitted, counted in DT_RELACOUNT, and applied.
+	#
+	# This is also the case that was misdiagnosed three ways.  Every
+	# failure was the a.out-to-ELF addend bug -- the library's own `movl
+	# tbl,r0' was reading the wrong address, whatever the loader wrote.
+	cat > "$tmp/ptr.s" <<'XEOF'
+	.globl	getptr
+getptr:	.word	0
+	movl	tbl,r0
+	movl	(r0),r0
+	ret
+	.data
+	.globl	tbl
+tbl:	.long	val
+val:	.long	42
+XEOF
+	cat > "$tmp/useptr.s" <<'XEOF'
+	.globl	start
+start:	.word	0
+	calls	$0,getptr
+	pushl	r0
+	calls	$1,_exit
+	halt
+XEOF
+	(cd "$tmp" && "$AS" -melf -o ptr.elf ptr.s && "$AS" -melf -o useptr.elf useptr.s) 2>/dev/null
+	"$LD" -shared -soname libptr.so -o "$tmp/libptr.so" "$tmp/ptr.elf" 2>/dev/null
+	readelf -d "$tmp/libptr.so" 2>/dev/null | grep -q 'RELACOUNT' \
+		&& ok relacount "DT_RELACOUNT names the leading run of RELATIVE records" \
+		|| bad relacount "no DT_RELACOUNT"
+
+	"$LD" -o "$tmp/useptr" -e start -L"$tmp" -lptr -L"$NBROOT/lib" -lc \
+		-dynamic-linker /libexec/ld.elf_so "$tmp/useptr.elf" 2>/dev/null
+	cp "$tmp/libptr.so" "$NBROOT/usr/lib/libptr.so"
+	APSIM_ROOT="$NBROOT" "$SIM" "$tmp/useptr"; rc=$?
+	rm -f "$NBROOT/usr/lib/libptr.so"
+	[ "$rc" = 42 ] \
+		&& ok relative "a pointer in library data is relocated at load" \
+		|| bad relative "exit=$rc, wanted 42"
+
 else
 	echo "rtld       SKIP  NetBSD sets absent (src/vax11-apsim/tests/netbsd)"
 fi
