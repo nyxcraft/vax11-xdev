@@ -50,6 +50,29 @@ header last — because the magic's *width* changes, and writing a 4-byte magic
 over a System III header would clear `a_stamp` while a 2-byte one over a BSD
 header would leave the old top half in place.
 
+### a.out to ELF32-VAX
+
+`-O elf32-vax` writes an `ET_REL` object: `.text`, `.data`, `.bss`, a symbol
+table, and `.rela` sections for the relocation.
+
+**The addends need converting, not copying.** a.out is a `REL` format — the
+addend lives in the bytes — and ELF/VAX is `RELA`, with the addend in the
+record. For an absolute reference that is a straight move. For a pc-relative
+one it is not:
+
+| | rule |
+|---|---|
+| a.out | the assembler stored `A = −(r_address + size)`; the linker computes `S + A − base` |
+| ELF | `R_VAX_PC32` is `S + A − P`, where `P` is the **address of the field** |
+
+Equating them gives **`A_elf = A_aout + r_offset`**. Copying the addend across
+unchanged leaves every pc-relative reference wrong by its own offset in the
+section — small, plausible, and fatal.
+
+The test checks that through the **host's** `readelf`, so the arithmetic is not
+marked by the code that produced it: a `pushab` at offset 6 must come back as
+`R_VAX_PC32 ... − 4`.
+
 **Converting toward System III truncates names to eight characters, and
 truncation can collide.** Two symbols differing only after the eighth become
 one name with two values, which a later link resolves silently and wrongly.

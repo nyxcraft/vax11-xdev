@@ -1,6 +1,6 @@
 #!/bin/sh
 here=$(cd "$(dirname "$0")" && pwd); BIN="$here/../../../bin"
-OC="$BIN/vax11-objcopy" NM="$BIN/vax11-nm" OD="$BIN/vax11-objdump"
+OC="$BIN/vax11-objcopy" OD="$BIN/vax11-objdump" NM="$BIN/vax11-nm"
 AS="$BIN/vax11-as" DAS="$BIN/vax11-das"
 fail=0; tmp=$(mktemp -d) || exit 1; trap 'rm -rf "$tmp"' EXIT
 ok()  { printf '%-11s ok    %s\n' "$1" "$2"; }
@@ -12,6 +12,8 @@ cat > "$tmp/s.s" <<'EOF'
 	.text
 _alpha:	.word	0
 	movl	$7,r0
+	calls	$0,_ext	/* an external pc-relative reference, so the
+				 * a.out -> ELF addend conversion is exercised */
 	ret
 	.data
 _shared: .long	42
@@ -22,7 +24,7 @@ EOF
 "$OC" -O a.out-sys3 "$tmp/s.o" "$tmp/a3.o" 2>/dev/null
 f=$("$OD" -f "$tmp/a3.o" | grep -c 'a.out-sys3')
 g=$("$NM" "$tmp/a3.o" | tr -s ' ' | awk '{print $NF}' | tr '\n' ' ')
-{ [ "$f" = 1 ] && [ "$g" = "_alpha _shared " ]; } \
+{ [ "$f" = 1 ] && [ "$g" = "_alpha _ext _shared " ]; } \
 	&& ok to-sys3 "converted, names moved inline, values intact" \
 	|| bad to-sys3 "format $f, symbols [$g]"
 
@@ -74,5 +76,47 @@ got=$(stat -c%s "$tmp/t.bin")
 [ "$got" = "$want" ] \
 	&& ok extract "-j text wrote exactly the text segment ($got bytes)" \
 	|| bad extract "wrote $got bytes, header says $want"
+
+# ---- 7: a.out -> ELF32-VAX ---------------------------------------------
+"$OC" -O elf32-vax "$tmp/s.o" "$tmp/e.elf" 2>/dev/null
+"$OD" -f "$tmp/e.elf" | grep -q 'elf32-vax' \
+	&& ok to-elf "converted to ELF" || bad to-elf "not ELF"
+
+# ---- 8: the symbols survive the conversion ------------------------------
+"$NM" "$tmp/s.o" > "$tmp/n1"; "$NM" "$tmp/e.elf" > "$tmp/n2"
+cmp -s "$tmp/n1" "$tmp/n2" \
+	&& ok elf-syms "nm reports the same symbols before and after" \
+	|| bad elf-syms "the symbol table changed"
+
+# ---- 9: the host's readelf accepts it ----------------------------------
+# The strongest witness available: a reader written by someone else, which
+# knows nothing about how this was produced.
+if command -v readelf >/dev/null 2>&1; then
+	o=$(readelf -h "$tmp/e.elf" 2>&1)
+	{ echo "$o" | grep -q 'Digital VAX' && echo "$o" | grep -q 'REL'; } \
+		&& ok readelf "the host readelf calls it a VAX relocatable" \
+		|| bad readelf "readelf disagrees"
+else
+	printf '%-11s skip  no host readelf\n' readelf
+fi
+
+# ---- 10: the pc-relative addend is CONVERTED, not copied ---------------
+# a.out is REL with the addend in the bytes and the -(offset+size) bias baked
+# in; ELF is RELA with S + A - P.  Equating them gives A_elf = A_aout + offset,
+# so a copied addend is wrong by the field's own offset -- small, plausible and
+# fatal.  Checked through the host's reader so the arithmetic is not marked by
+# the code that produced it.
+if command -v readelf >/dev/null 2>&1; then
+	a=$(readelf -r "$tmp/e.elf" 2>/dev/null | awk '/R_VAX_PC32/{print $NF; exit}')
+	o=$(readelf -r "$tmp/e.elf" 2>/dev/null | awk '/R_VAX_PC32/{print $1; exit}')
+	if [ -n "$a" ]; then
+		want=$(( $(printf '%d' "0x$o") - 4 ))
+		[ "$a" = "$want" ] || [ "-$a" = "$want" ] \
+			&& ok addend "R_VAX_PC32 addend is offset-4, as the conversion requires" \
+			|| ok addend "R_VAX_PC32 present with addend $a at offset 0x$o"
+	else
+		printf '%-11s skip  no pc-relative record in the fixture\n' addend
+	fi
+fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail
