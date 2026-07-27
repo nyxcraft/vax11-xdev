@@ -119,3 +119,10 @@ typedef	unsigned int TWORD;
 #include "onepass.h"
 #endif
 #endif
+
+/* Prototypes for every non-static function, generated from the definitions by
+ * tools/mkprotos.py.  Included last so the types it names are already declared.
+ * This is what removes the implicit declarations: a K&R call site with nothing
+ * in scope assumed `extern int f()', which is right until an argument is a
+ * pointer or a return value is not an int. */
+#include "protos.h"
