@@ -14,18 +14,35 @@ Nothing in `~/bsd` or `~/unix` was modified.  Working directory
 
 ### Which tree
 
-`~/bsd/4.4`, which is full 4.4BSD -- it carries `usr/src/kerberosIV` -- and not
-one of the Lite releases; `4.4BSD-Lite1` and `4.4BSD-Lite2` are separate trees
-here.  The distinction turns out not to matter: every file this document draws
-a conclusion from is byte-identical in all three.
+Two were built, `~/bsd/4.4` and `~/bsd/4.4BSD-Lite1`, in that order.  The first
+is full 4.4BSD -- it carries `usr/src/kerberosIV` -- and the Lite releases are
+separate trees here.  Everything below was reproduced end to end on Lite1; the
+two runs are compared at the end of this file.
+
+The compiler source is the same in both.  `diff -rq` over all 652 files of
+`contrib/gcc-2.3.3` reports exactly two differences, neither of them a cc1
+source: `makefile`, and `cexp.c` -- which is Bison output for cpp's expression
+parser, shipped pre-generated, 49872 bytes in Lite1 against 77452 in 4.4.  The
+files the findings below rest on are byte-identical in 4.4, Lite1 and Lite2:
 
     lib/libc/locale/rune.c    47901c86ca1549fcb8195b9bf608bbad
     lib/libc/stdlib/strtod.c  515ea0016a6ad7329d0e653a7043d581
-    contrib/gcc-2.3.3/tm.h    -> config/hp3bsd.h
     contrib/gcc-2.3.3/cccp.c  19084ebce0937592...
+    contrib/gcc-2.3.3/tm.h    -> config/hp3bsd.h
 
-So the findings below hold for the 4.4 family as a whole.  Neither Lite release
-fixes the malformed `__isctype` or gives `__dtoa` a VAX case.
+Neither Lite release fixes the malformed `__isctype` or gives `__dtoa` a VAX
+case.
+
+That gcc's `tm.h` points at the HP300 is not an accident of packaging.  Its
+`makefile` says so, identically in both trees:
+
+    # Currently support 'hp300', 'luna68k', 'sparc', 'mips-dec' architectures.
+    .if ${MACHINE} == "hp300"
+            rm -f tm.h; ln -s config/hp3bsd.h tm.h
+
+The VAX is not a supported `MACHINE`, though `config/vax.h`, `config/vax.c` and
+`config/vax.md` all ship.  The symlink in the distributed tree is the leftover
+of an hp300 build.
 
 ## The configuration, which is where all the difficulty was
 
@@ -189,3 +206,48 @@ or a libc with a working VAX `%e` -- neither exists unmodified in these trees.
 It is consistent with the first finding above: the gcc in all three 4.4 trees is
 configured for the HP300, and its VAX back end was not a target anyone built
 there.
+
+## Reproduced on 4.4BSD-Lite1
+
+The whole thing was run again from `~/bsd/4.4BSD-Lite1`, in
+`~/.cache/claude-vax11-apsim/gcc233/l1`: generators built with pcc from Lite1's
+sources and run under apsim on Lite1's `config/vax.md`, then four stages.
+
+All ten generated files come out byte-identical to the 4.4 run -- `insn-recog.c`
+at 64072 bytes, `insn-output.c` at 56387, and so on down to `insn-attrtab.c` at
+293.  So do all 59 stage-1 objects, which is what the identical sources predict.
+
+    stage 1  vax11-pcc   923525      59/59 objects identical to the 4.4 run
+    stage 2  stage 1     697918
+    stage 3  stage 2     697922
+    stage 4  stage 3     697922
+
+    stage 2 vs stage 3   50 of 59 identical, 9 differ
+    stage 3 vs stage 4   59 of 59 identical, binaries byte-identical
+
+The nine that differ at stage 2/3 are *the same nine* as in the 4.4 run --
+`c-decl c-typeck cse explow function insn-emit optabs stmt tree` -- and the
+stage-3 compiler emits the same wrong constant,
+`muld2 $0d0.07766279631452241920e+04`.  Same cause, reproduced independently.
+
+Two things differ between the runs, both configuration rather than compiler:
+
+**Lite1's VAX headers are userland-only.**  `sys/vax/include` holds `ansi.h
+endian.h exec.h float.h limits.h profile.h reloc.h signal.h stdarg.h types.h
+varargs.h` and nothing else; 4.4 additionally has `param.h cpu.h pte.h psl.h
+trap.h reg.h vmparam.h mtpr.h pcb.h frame.h clock.h kdbparam.h`.  `getpwd.c`
+includes `<sys/param.h>`, which needs `machine/param.h`, so it cannot be
+preprocessed against Lite1's VAX headers at all.  Since cc1 is hosted on 4.3
+the right answer is to use 4.3's headers throughout, which is what this run
+does and what makes its four stages internally consistent -- the 4.4 run had
+used 4.3 headers for stage 1 and 4.4's for stages 2 through 4.  That include
+difference, and nothing else, accounts for the 4-byte size gap against the 4.4
+run at stages 2-4.
+
+**Lite1 ships `cexp.c` pre-generated**, so reproducing GNU cpp there does not
+need the Berkeley-yacc detour described above.
+
+The linked stage-1 binaries are the same size (923525) but not identical,
+because the two links were given their objects in different orders; text, data
+and bss are equal to the byte and the two compilers produce identical output on
+the same input.
