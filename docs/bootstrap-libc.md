@@ -255,6 +255,11 @@ binaries anywhere:
 | 32V     | 94052  | 95365  | 95365  | byte-identical |
 | 3BSD    | 94897  | 95853  | 95853  | byte-identical |
 | 4.0BSD  | 101492 | 102455 | 102455 | byte-identical |
+| 4.1BSD  | 101492 | 102455 | 102455 | byte-identical |
+
+4.0 and 4.1 produce byte-identical compilers, which is not a mistake in the
+table: their pcc and their libc are the same code at this level, and their
+syscall numbers agree on all 58 calls.
 
 Stage 2 is the release's pcc built by our cross toolchain; stage 3 is it built
 by stage 2; stage 4 by stage 3.  Stage 2 differs from 3 because a different

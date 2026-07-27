@@ -105,6 +105,7 @@ personality	number	name
 3bsd	9	link
 4.0bsd	1	exit
 4.0bsd	10	unlink
+4.0bsd	107	vtimes
 4.0bsd	12	chdir
 4.0bsd	13	time
 4.0bsd	14	mknod
@@ -125,7 +126,6 @@ personality	number	name
 4.0bsd	28	fstat
 4.0bsd	29	pause
 4.0bsd	3	read
-4.0bsd	3	vread
 4.0bsd	30	mdate
 4.0bsd	30	utime
 4.0bsd	33	access
@@ -134,7 +134,6 @@ personality	number	name
 4.0bsd	36	sync
 4.0bsd	37	kill
 4.0bsd	38	getcsw
-4.0bsd	4	vwrite
 4.0bsd	4	write
 4.0bsd	41	dup
 4.0bsd	42	pipe
@@ -152,13 +151,14 @@ personality	number	name
 4.0bsd	6	close
 4.0bsd	60	umask
 4.0bsd	61	chroot
-4.0bsd	64	vadvise
-4.0bsd	64	vhangup
-4.0bsd	64	vlimit
-4.0bsd	64	vtimes
-4.0bsd	64	vwait
 4.0bsd	66	vfork
+4.0bsd	67	vread
+4.0bsd	68	vwrite
 4.0bsd	7	wait
+4.0bsd	71	vwait
+4.0bsd	72	vadvise
+4.0bsd	76	vhangup
+4.0bsd	77	vlimit
 4.0bsd	8	creat
 4.0bsd	9	link
 4.1bsd	1	exit
