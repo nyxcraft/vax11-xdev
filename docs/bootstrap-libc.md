@@ -349,12 +349,36 @@ The ten pcc rejections are `crtstuff`, `enquire`, `floatlib` and friends --
 target startup, a configuration probe, and soft float for machines without an
 FPU.  None is part of cc1 on a VAX.
 
-So the shape is: build the generators with pcc, run them on vax.md under apsim
-to produce the insn-* files, then build cc1.  What is NOT yet known is whether
-the generated C compiles, whether cc1 links, and whether it runs -- that is the
-real work and none of it has been attempted.  What can be said is that the
-obstacle is not the one that stops pcc at 4.4: gcc 2.3.3 does not need a
-compiler it cannot be built by.
+Attempted, and it gets a long way:
+
+  * `tm.h` -> `config/vax.h`, `config.h`/`hconfig.h` -> `config/xm-vax.h`, and
+    rtl.c, obstack.c and eight generators compile with pcc immediately.
+  * genconfig, gencodes, genflags, genattr, genemit, genoutput, genpeep,
+    genrecog, genextract and genattrtab all LINK against the 4.3 libc and RUN
+    under apsim on `config/vax.md`, producing every generated file:
+
+        insn-config.h  269      insn-emit.c     26941
+        insn-codes.h   3076     insn-output.c   56387
+        insn-flags.h   11877    insn-recog.c    64072
+        insn-attr.h    180      insn-extract.c   9829
+        insn-attrtab.c 293      insn-peep.c       440
+
+  * every one of those generated files compiles with pcc -- that was the
+    largest unknown and it is answered.
+  * with the generated headers present, 99 of gcc's 112 sources compile.  All
+    49 cc1 objects and all 9 C front-end objects assemble.
+
+cc1 does not link yet, and the reason is configuration rather than dialect.
+The distribution ships `tm.h` as a symlink to `config/hp3bsd.h` -- 4.4 built
+gcc for the HP300 -- and `#include "tm.h"` searches the INCLUDING FILE's
+directory first, so that m68k header wins over a VAX one placed in the build
+directory no matter what -I says.  final.c therefore sees m68k's
+`NOTICE_UPDATE_CC(EXP,INSN) notice_update_cc (EXP, INSN)`, a call to a function
+the VAX back end does not have, where vax.h would have expanded it inline.
+
+The fix is what gcc's own build does: compile in a directory that holds the
+configured headers, with the sources reached so that directory wins.  That has
+not been done here.
 
 ### V7 / 32V
 
