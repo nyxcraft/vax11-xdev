@@ -47,30 +47,30 @@ char cinit;
  * its base.  That is COFF.
  *
  * This tests the TARGET machine macros, which for a cross tool describe the
- * wrong machine, and gcc notices: (fastab+COFF)[warnc] writes outside the
- * array when COFF is 0 and warnc is 0xFE, which is -2 in a signed char.  The
- * warning is correct.  Raising COFF is still wrong, for a reason an audit of
- * every table access found and guesswork did not:
+ * wrong machine, and gcc is right to warn: (fastab+COFF)[warnc] writes outside
+ * the array when COFF is 0 and warnc is 0xFE, which is -2 in a signed char.
  *
- *   fastab, slotab and toktyp are indexed by a character everywhere, and every
- *   one of those accesses applies COFF.  They are consistent.  The two places
- *   that index them raw -- slotab[i] = fastab[i] | SB, and the macbit clear --
- *   walk the whole table by position rather than by character, so they are
- *   correct at any COFF.
+ * Do not raise COFF to fix that.  Doing so breaks lexing outright -- `defined'
+ * stops being recognised, with "Illegal character d in preprocessor if" -- and
+ * tests/run.sh catches it.  The reason is NOT known.  Two explanations have
+ * been written here and both were wrong:
  *
- *   macbit is the exception, and it is wrong in KIND rather than in value.  Its
- *   index is not a character: xmac2 computes (t21+COFF)[c0] + (t22+COFF)[c1],
- *   a hash, and then adds COFF to that as well.  A hash is already a
- *   non-negative offset into the table, and biasing it by half the alphabet
- *   means nothing.  It is harmless only because COFF is 0 here; at 128 it
- *   would run off the end of macbit[ALFSIZ+11].
+ *   That the tables are built at one offset and read at another.  They are
+ *   not: fastab, slotab and toktyp apply COFF at every character-indexed use,
+ *   and the two raw ones (slotab[i] = fastab[i] | SB, and the macbit clear)
+ *   walk whole tables by position and are correct at any COFF.
  *
- * So COFF cannot be raised until macbit stops being offset with it, and the
- * out-of-bounds write above is latent rather than active.  Changing this
- * constant alone breaks lexing outright -- `defined' stops being recognised,
- * with "Illegal character d in preprocessor if" -- which tests/run.sh now
- * catches.  It was originally found by diffing output against the unmodernised
- * import, after a warning count had called the same change an improvement.
+ *   That macbit is indexed by a hash with COFF wrongly added -- true of xmac2,
+ *   but scw2 is 0, so that code is not compiled.  The live path is xmac1,
+ *   which indexes by a character like the rest.
+ *
+ * So the tables look consistent and raising COFF still breaks the lexer, which
+ * means something not yet found does not follow the rule.  Anyone changing
+ * this should start by locating that, not by adjusting the constant: the test
+ * will tell you immediately that you are wrong, which is the one part of this
+ * that is now reliable.  Meanwhile the out-of-bounds write is latent -- the
+ * tables that follow absorb it -- and every input this preprocessor is given
+ * is ASCII.
  */
 #if pdp11 | vax | mc68000 | tahoe
 #define COFF 128
