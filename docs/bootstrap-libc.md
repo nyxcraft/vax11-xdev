@@ -250,12 +250,18 @@ silently dropped.  The files compile; they would not work.
 Three eras, each built from its own sources with its own yacc, no vendor
 binaries anywhere:
 
-| release | stage 2 | stage 3 | stage 4 | stage 3 == stage 4 |
-|---|---|---|---|---|
-| 32V     | 94052  | 95365  | 95365  | byte-identical |
-| 3BSD    | 94897  | 95853  | 95853  | byte-identical |
-| 4.0BSD  | 101492 | 102455 | 102455 | byte-identical |
-| 4.1BSD  | 101492 | 102455 | 102455 | byte-identical |
+| release | stage 3 | stage 4 | stage 3 == stage 4 |
+|---|---|---|---|
+| 32V    | 95454  | 95454  | byte-identical |
+| 3BSD   | 95942  | 95942  | byte-identical |
+| 4.0BSD | 102517 | 102517 | byte-identical |
+| 4.1BSD | 102517 | 102517 | byte-identical |
+| 4.2BSD | 118340 | 118340 | byte-identical |
+
+Every one built from unmodified distribution sources with no hand-written
+stubs.  4.0 and 4.1 produce identical compilers because their pcc and libc are
+the same code.
+
 
 4.0 and 4.1 produce byte-identical compilers, which is not a mistake in the
 table: their pcc and their libc are the same code at this level, and their
@@ -268,12 +274,16 @@ all three.
 
 Nothing in `~/bsd` or `~/unix` is modified -- checked, not assumed.  Everything
 compiled comes from the distribution as shipped; the only files written by hand
-are the driver scripts.  An earlier version of this used two hand-written stubs
-for `abort' and `gtty'; both were unnecessary and both are gone.  `abort.s` is
-in every tree, and `gtty` is in `gen/stty.c`, which a search for `gtty.*` does
-not find because the file is named after the other call it defines.  With the
-real ones the 3BSD compiler is 95942 bytes rather than 95853, and stage 3 and
-stage 4 are still byte-identical.
+are the driver scripts.  An earlier version used hand-written stubs for `abort', `gtty' and, in 4.2,
+`errno'.  All three were unnecessary and all are gone.  `abort.s` is in every tree; `gtty` is in `gen/stty.c`, which a search for
+`gtty.*` cannot find because the file is named after the other call it defines;
+and 4.2's `errno` is a plain `int errno;` in `gen/perror.c`.  All three were
+found by grepping for the SYMBOL, which is what a filename search cannot do.
+
+4.2 needs two more things the older releases do not: `writev`, because its
+`perror` uses it, and `udiv`/`urem` -- the unsigned divide helpers pcc calls
+rather than inlines.  Those are the compiler-support routines this document
+warns are not libc, and 4.2 is the first release here that needs them.
 
 Each needs its own yacc first: the shipped `cgram.c' reads AT&T yacc's external
 tables (yyexca, yyact, yypact, yypgo, yyr1, yyr2, yychk, yydef), no modern yacc
