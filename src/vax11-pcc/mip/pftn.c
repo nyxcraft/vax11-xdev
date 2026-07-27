@@ -1785,7 +1785,19 @@ lookup( name, s) char *name; {
 		if( ++j >= NCHNAM ) break;
 		}
 #else
-	i = (int)name;
+	/* host LP64: this was i = (int)name.  With FLEXNAMES the names are
+	 * interned, so equal names share an address and the POINTER served as
+	 * the hash -- correct while a pointer fitted in an int.  On a 64-bit
+	 * host the cast keeps the low 32 bits only, so the bucket a name lands
+	 * in depends on where the heap happens to be, and the compiler either
+	 * works, reports a symbol undefined that is not, or dies -- one run in
+	 * five, and never under a debugger, which moves the heap low enough
+	 * that the truncation is harmless.
+	 *
+	 * Summing the characters has the property the pointer had -- equal
+	 * names hash equally -- and does not care how wide a pointer is. */
+	for( p = name; *p != '\0'; ++p )
+		i += *p;
 #endif
 	i = i%SYMTSZ;
 	sp = &stab[ii=i];
