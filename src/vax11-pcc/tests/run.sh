@@ -77,4 +77,24 @@ while [ $n -lt 12 ]; do
 done
 [ "$n" = 12 ] && ok unused-rep "twelve consecutive runs, none of them wrong"
 
+# ---- a diagnostic that prints a NAME --------------------------------------
+# uerror/cerror/werror took their extra arguments K&R style, so each was an
+# int, and an int truncates a char * on a 64-bit host.  Every diagnostic
+# carrying a name crashed in strlen.  Nothing above catches it: the tests all
+# compile VALID C, and a compiler that works only until it has to complain is
+# a compiler that dies on the first typo.
+printf 't() { return g1; }\n' > "$tmp/undef.c"
+got=$("$CC" < "$tmp/undef.c" 2>&1 >/dev/null); rc=$?
+case $got in
+*"g1 undefined"*) ok diagname "an error naming an undeclared identifier prints it";;
+*) bad diagname "rc=$rc, stderr=[$got]";;
+esac
+
+# And a warning, which is the same varargs path with two arguments.
+printf 'f(p) char *p; { int i; i = p; return i; }\n' > "$tmp/warn.c"
+"$CC" < "$tmp/warn.c" >/dev/null 2>"$tmp/w"
+grep -q 'warning' "$tmp/w" \
+	&& ok diagwarn "a warning survives the same path" \
+	|| bad diagwarn "no warning: [$(cat "$tmp/w")]"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

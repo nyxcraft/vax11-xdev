@@ -1,5 +1,18 @@
 /*	common.c	4.5	88/05/11	*/
 
+/* host LP64: uerror/cerror/werror took their extra arguments K&R style, which
+ * makes each one an int -- and an int truncates a char * on a 64-bit host.
+ * Every diagnostic that prints a NAME crashed in strlen; "%s undefined" on an
+ * undeclared identifier is the shortest way to see it.  Real varargs now, with
+ * prototypes here so the calls that appear before the definitions agree with
+ * them. */
+#include <stdarg.h>
+#include <stdio.h>
+
+int uerror(char *, ...);
+int cerror(char *, ...);
+int werror(char *, ...);
+
 #ifdef PASS1COMMON
 #include "pass1.h"
 #else
@@ -39,13 +52,16 @@ unsigned caloff(){
 NODE *lastfree;  /* pointer to last free node; (for allocator) */
 
 	/* VARARGS1 */
-uerror( s, a ) char *s; { /* nonfatal error message */
+uerror( char *s, ... ) { /* nonfatal error message */
 	/* the routine where is different for pass 1 and pass 2;
 	/*  it tells where the error took place */
+	va_list ap;
 
 	++nerrors;
 	where('u');
-	fprintf( stderr, s, a );
+	va_start( ap, s );
+	vfprintf( stderr, s, ap );
+	va_end( ap );
 	fprintf( stderr, "\n" );
 #ifdef BUFSTDERR
 	fflush(stderr);
@@ -54,14 +70,18 @@ uerror( s, a ) char *s; { /* nonfatal error message */
 	}
 
 	/* VARARGS1 */
-cerror( s, a, b, c ) char *s; { /* compiler error: die */
+cerror( char *s, ... ) { /* compiler error: die */
+	va_list ap;
+
 	where('c');
 	if( nerrors && nerrors <= 30 ){ /* give the compiler the benefit of the doubt */
 		fprintf( stderr, "cannot recover from earlier errors: goodbye!\n" );
 		}
 	else {
 		fprintf( stderr, "compiler error: " );
-		fprintf( stderr, s, a, b, c );
+		va_start( ap, s );
+		vfprintf( stderr, s, ap );
+		va_end( ap );
 		fprintf( stderr, "\n" );
 		}
 #ifdef BUFSTDERR
@@ -73,11 +93,15 @@ cerror( s, a, b, c ) char *s; { /* compiler error: die */
 int Wflag = 0; /* Non-zero means do not print warnings */
 
 	/* VARARGS1 */
-werror( s, a, b ) char *s; {  /* warning */
+werror( char *s, ... ) {  /* warning */
+	va_list ap;
+
 	if(Wflag) return;
 	where('w');
 	fprintf( stderr, "warning: " );
-	fprintf( stderr, s, a, b );
+	va_start( ap, s );
+	vfprintf( stderr, s, ap );
+	va_end( ap );
 	fprintf( stderr, "\n" );
 #ifdef BUFSTDERR
 	fflush(stderr);
