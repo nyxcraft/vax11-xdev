@@ -325,6 +325,37 @@ which is a different and much larger job: gcc needs a working C compiler that
 handles ANSI C to build at all, so the chain would be pcc -> an ANSI-capable
 compiler -> gcc, and the middle step is the whole problem.
 
+### Can gcc be bootstrapped instead?
+
+Probably, and 4.4 ships what is needed: `usr/src/contrib/gcc-2.3.3`, 112 files
+and 273k lines, with `config/vax.c` and a 57k `config/vax.md`.
+
+gcc 2.x was written to be built BY a K&R compiler -- that is what the `PROTO()`
+macro is for, `ARGS` under `__STDC__` and `()` otherwise -- and it holds up when
+tested rather than assumed.  Compiled with our 1990 pcc, as shipped:
+
+    66 of 112 compiled
+    10 rejected by pcc
+    36 failed in cpp
+
+and the failures are not dialect.  29 of the 36 are `insn-config.h`, the rest
+`insn-codes.h`, `insn-flags.h`, `insn-attr.h` -- all GENERATED, by programs gcc
+builds first and runs on the machine description.  Of the eleven generators,
+eight compile straight away; `genattrtab` and `genextract` want `insn-config.h`,
+which `genconfig` produces, so they come in the second round.  That is precisely
+the order gcc's own build uses.
+
+The ten pcc rejections are `crtstuff`, `enquire`, `floatlib` and friends --
+target startup, a configuration probe, and soft float for machines without an
+FPU.  None is part of cc1 on a VAX.
+
+So the shape is: build the generators with pcc, run them on vax.md under apsim
+to produce the insn-* files, then build cc1.  What is NOT yet known is whether
+the generated C compiles, whether cc1 links, and whether it runs -- that is the
+real work and none of it has been attempted.  What can be said is that the
+obstacle is not the one that stops pcc at 4.4: gcc 2.3.3 does not need a
+compiler it cannot be built by.
+
 ### V7 / 32V
 
 32V is not on this machine -- no sources, no row in the syscall table, and apsim
