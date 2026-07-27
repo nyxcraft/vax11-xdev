@@ -240,4 +240,18 @@ a=$(cd "$tmp" && "$SIM" direct 2>&1)
 	&& bad mixed "linked a.out and ELF together" \
 	|| ok mixed "a.out and ELF inputs cannot be mixed"
 
+# ---- 23: as -melf assembles straight to ELF, and it links and runs ------
+# Same encoder as objcopy's -- as finishes its a.out and hands it to the shared
+# writer in src/common/vaxelfw.h -- so this checks the wiring, not the format.
+(cd "$tmp" && "$AS" -melf -o m3.elf m.s && "$AS" -melf -o h3.elf h.s) 2>/dev/null
+"$LD" -o "$tmp/p6" -e _start "$tmp/m3.elf" "$tmp/h3.elf" 2>/dev/null
+out=$(cd "$tmp" && "$SIM" p6 2>&1)
+[ "$out" = "linked and running" ] \
+	&& ok as-elf "as -melf output linked and ran" || bad as-elf "[$out]"
+
+# ---- 24: and without -melf the assembler still writes a.out -------------
+(cd "$tmp" && "$AS" -o m4.o m.s) 2>/dev/null
+"$BIN/vax11-readobj" -h "$tmp/m4.o" | grep -q 'a.out-bsd' \
+	&& ok as-default "the default output is unchanged" || bad as-default "default changed"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

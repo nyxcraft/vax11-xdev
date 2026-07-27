@@ -9,6 +9,8 @@ static char sccsid[] = "@(#)asmain.c 4.8 8/20/80";
 #include <unistd.h>
 
 #include "as.h"
+#include "vaxobj.h"
+#include "vaxelfw.h"
 #include "assyms.h"
 #include "asexpr.h"
 #include "asscan.h"
@@ -160,6 +162,8 @@ FILE *tmpfil; /* interpass communication file */
  *	block I/O library
  */
 char *outfile = "a.out";
+int elfout; /* -melf: rewrite the finished object as ELF32-VAX */
+static void to_elf(const char *path);
 FILE *a_out_file;
 off_t a_out_off; /* cumulative offsets for segments */
 /*
@@ -286,6 +290,21 @@ main(int argc, char **argv)
 
 	if (outcounters)
 		printcounters(stdout); /* 3BSD wrote the report to stdout */
+
+	/*
+	 *	-melf: convert the finished a.out in place.
+	 *
+	 *	The assembler builds its object through buffered streams and
+	 *	patches the header afterwards, so emitting ELF directly would
+	 *	mean a second output path -- and a second ELF encoder beside the
+	 *	one vax11-objcopy already has.  Two encoders can disagree, and
+	 *	the one that is wrong is whichever nobody tested that day.  So
+	 *	the object is finished as a.out and handed to the SAME encoder,
+	 *	which lives in src/common/vaxelfw.h.
+	 */
+	if (elfout && anyerrs == 0)
+		to_elf(outfile);
+
 	exit(anyerrs != 0);
 } /*end of UNIX main*/
 
@@ -474,6 +493,27 @@ argprocess(int argc, char *argv[])
 
 					tmpdirprefix = argv[2];
 					goto bumpone;
+
+				case 'm':
+					/* -melf: write the object as ELF32-VAX
+					 * instead of a.out.  Spelled like gas's
+					 * emulation flag rather than invented. */
+					/* cp already points past the `m' -- the
+					 * increment is in `switch (*cp++)', and
+					 * there is no second one at the loop
+					 * bottom -- so advance to the NUL to end
+					 * the scan.  Stopping one short leaves
+					 * the final character to be read as
+					 * another flag. */
+					if (!strcmp(cp, "elf")
+					    || !strcmp(cp, "elf32-vax")) {
+						elfout = 1;
+						cp += strlen(cp);
+						break;
+					}
+
+					yyerror("unknown -m target `%s'", cp);
+					exit(1);
 
 				case 'V':
 					useVM = 1;
@@ -1015,6 +1055,44 @@ onintr(int sig)
 {
 	(void)sig;
 	delexit();
+}
+
+/*
+ *	Read the a.out just written, convert it, and put the ELF back in its
+ *	place.  Failure leaves the a.out alone and says so: half a conversion
+ *	is worse than none, and the a.out is a perfectly good object.
+ */
+static void
+to_elf(const char *path)
+{
+	struct stat sb;
+	FILE *f = fopen(path, "rb");
+	unsigned char *d;
+	struct vo_exec e;
+	long n;
+
+	if (!f || stat(path, &sb) != 0) {
+		yyerror("-melf: cannot reread %s", path);
+		return;
+	}
+
+	n = (long)sb.st_size;
+	d = malloc((size_t)(n ? n : 1));
+
+	if (!d || fread(d, 1, (size_t)n, f) != (size_t)n) {
+		yyerror("-melf: short read on %s", path);
+		fclose(f);
+		free(d);
+		return;
+	}
+
+	fclose(f);
+
+	if (!vo_detect(d, n, &e) || e.fmt == VO_ELF32
+	    || vax_write_elf(d, n, &e, path, &sb) != 0)
+		yyerror("-melf: cannot convert %s", path);
+
+	free(d);
 }
 
 void

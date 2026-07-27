@@ -9,7 +9,7 @@ OBJS = asscan.o asmain.o asparse.o asexpr.o assyms.o \
 
 # Any header change rebuilds every object (small project; keep it simple).
 HDRS = as.h astoks.h asexpr.h asscan.h assyms.h \
-       $(COMMON)/pagsiz.h $(COMMON)/vaxfp.h $(COMMON)/vaxatof.h $(COMMON)/vaxatof41.h \
+       $(COMMON)/pagsiz.h $(COMMON)/vaxobj.h $(COMMON)/vaxelfw.h $(COMMON)/vaxfp.h $(COMMON)/vaxatof.h $(COMMON)/vaxatof41.h \
        $(COMMON)/instrs $(COMMON)/instrs.esc
 
 all: $(TARGET)
