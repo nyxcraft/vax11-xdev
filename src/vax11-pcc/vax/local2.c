@@ -101,7 +101,7 @@ int rstatus[] = {
 	SAREG, SAREG, SAREG, SAREG,
 	};
 
-tlen(p) NODE *p;
+tlen(NODE *p)
 {
 	switch(p->in.type) {
 		case CHAR:
@@ -120,7 +120,7 @@ tlen(p) NODE *p;
 		}
 }
 
-mixtypes(p, q) NODE *p, *q;
+mixtypes(NODE *p, NODE *q)
 {
 	register TWORD tp, tq;
 
@@ -131,7 +131,7 @@ mixtypes(p, q) NODE *p, *q;
 		(tq==FLOAT || tq==DOUBLE) );
 }
 
-prtype(n) NODE *n;
+prtype(NODE *n)
 {
 	switch (n->in.type)
 		{
@@ -1175,7 +1175,8 @@ adrput(register NODE *p)
 
 	}
 
-acon( p ) register NODE *p; { /* print out a constant */
+acon(register NODE *p)
+{ /* print out a constant */
 
 	if( p->in.name[0] == '\0' )
 		printf( CONFMT, p->tn.lval);

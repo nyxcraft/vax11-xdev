@@ -337,7 +337,8 @@ mkdope(void)
 		}
 	}
 # ifndef BUG4
-tprint( t )  TWORD t; { /* output a nice description of the type of t */
+tprint(TWORD t)
+{ /* output a nice description of the type of t */
 
 	static char * tnames[] = {
 		"undef",

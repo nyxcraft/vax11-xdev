@@ -373,7 +373,8 @@ setbin(register NODE *p)
 	return(0);
 	}
 
-setstr( p ) register NODE *p; { /* structure assignment */
+setstr(register NODE *p)
+{ /* structure assignment */
 	if( p->in.right->in.op != REG ){
 		order( p->in.right, INTAREG );
 		return(1);

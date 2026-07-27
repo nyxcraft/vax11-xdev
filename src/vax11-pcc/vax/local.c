@@ -206,7 +206,8 @@ cendarg(){ /* at the end of the arguments of a ftn, set the automatic offset */
 	autooff = AUTOINIT;
 	}
 
-cisreg( t ) TWORD t; { /* is an automatic variable of type t OK for a register variable */
+cisreg(TWORD t)
+{ /* is an automatic variable of type t OK for a register variable */
 
 #ifdef TRUST_REG_CHAR_AND_REG_SHORT
 	if( t==INT || t==UNSIGNED || t==LONG || t==ULONG	/* tbl */
@@ -356,7 +357,7 @@ exname(char *p)
 	return( text );
 	}
 
-ctype( type ) TWORD type;
+ctype(TWORD type)
 	{ /* map types which are not defined on the local machine */
 	switch( BTYPE(type) ){
 
@@ -431,7 +432,7 @@ ecode(NODE *p)
 	}
 
 #ifndef ONEPASS
-tlen(p) NODE *p; 
+tlen(NODE *p)
 {
 	switch(p->in.type) {
 		case CHAR:

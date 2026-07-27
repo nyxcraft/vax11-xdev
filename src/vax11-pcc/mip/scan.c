@@ -75,7 +75,8 @@ extern int lastloc;
 
 unsigned caloff();
 	/* ARGSUSED */
-mainp1( argc, argv ) int argc; char *argv[]; {  /* control multiple files */
+mainp1(int argc, char *argv[])
+{  /* control multiple files */
 
 	register i;
 	register char *cp;
@@ -222,7 +223,8 @@ lxenter(register char *s, int m)
 
 # define lxget(c,m) (lxgcp=yytext,lxmore(c,m))
 
-lxmore( c, m )  register c, m; {
+lxmore(register int c, register int m)
+{
 	register char *cp;
 
 	*(cp = lxgcp) = c;
