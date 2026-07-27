@@ -558,6 +558,9 @@ msgfl_h2g(int h)
  */
 #define NBSYS(n) (0x1000u + (n))
 #define NBSYS_COMPAT NBSYS(0) /* a NetBSD compat_* stub apsim does not implement */
+#define B44(n) (0x2000u + (n)) /* a 4.4BSD call whose number the earlier lineage
+				* spends on something unrelated; see the K44
+				* remap in do_syscall */
 
 /* The session login name the guest sees (NetBSD __getlogin/__setlogin).  A real
  * kernel keeps this per session, set by login(1); apsim seeds it from the
@@ -618,6 +621,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 	/* argbase points at ap+NBPW (first arg word), per kernel trap.c */
 	int e = 0;
 	long rv = 0, rv2 = 0;
+	int K44stat = 0; /* this call must marshal 4.4's 96-byte struct stat */
+	int K44quad = 0; /* ...and this one takes a quad length, not a long */
 
 	uint32_t ocode; /* the number the guest issued, for diagnostics */
 
@@ -626,7 +631,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 		argbase += 4;
 	} /* indirect: syscall(number, args...) */
 
-	if (Knetbsd && code == 198) { /* __syscall(quad_t number, args...): the
+	if ((Knetbsd || K44) && code == 198) { /* __syscall(quad_t number, args...): the
 				       * number occupies a full quadword, so the real
 				       * arguments start two longwords in */
 		code = r32(argbase);
@@ -679,6 +684,108 @@ do_syscall(uint32_t code, uint32_t argbase)
 			case 63: /* compat_43_ogetkerninfo  (SysIII 63 = ulimit) */
 				code = NBSYS_COMPAT;
 				break;
+		}
+	}
+
+	/* 4.4BSD renumbered the system call table more heavily than any release
+	 * since V7.  Three separate things happened, and they need separate
+	 * treatment here:
+	 *
+	 *   The sockets moved DOWN into 27-32, onto numbers the earlier lineage
+	 *   spent on alarm/fstat/pause/utime/stty/gtty.  NetBSD inherited this,
+	 *   so apsim already keeps its canonical socket handlers at the old
+	 *   compat_43 numbers and routes to them; 4.4 routes the same way.
+	 *
+	 *   Calls whose arguments outgrew their old shape moved UP into 188-204
+	 *   -- stat/fstat/lstat for the 96-byte struct, lseek/truncate/ftruncate
+	 *   and mmap for the quad off_t.  The old numbers stay behind with the
+	 *   old shape, which is why a 4.4 binary and a 4.3 binary can both be
+	 *   right about number 38.
+	 *
+	 *   Numbers 4.3 had retired as "old" came back with new meanings: 23 was
+	 *   old setuid and is now POSIX setuid, 25 was old stime and is now
+	 *   geteuid.  These are the ones that would silently do the wrong thing
+	 *   rather than fail, so they are remapped explicitly.
+	 *
+	 * Everything not listed keeps its number and meaning from 4.3 and falls
+	 * through to the canonical switch unchanged -- 92 of the 137 entries.
+	 */
+
+	if (K44) {
+		switch (code) {
+			/* sockets: 4.4 put these where V7 kept alarm/fstat/pause/
+			 * utime/stty/gtty.  Same destinations NetBSD uses, because
+			 * NetBSD inherited the numbering from here.
+			 */
+			case 27: code = 113; break; /* recvmsg     */
+			case 28: code = 114; break; /* sendmsg     */
+			case 29: code = 125; break; /* recvfrom    */
+			case 30: code = 99;  break; /* accept      */
+			case 31: code = 141; break; /* getpeername */
+			case 32: code = 150; break; /* getsockname */
+
+			/* moved up to carry the 96-byte struct stat.  Same operation
+			 * as 38/40/62, different marshalling -- hence a flag rather
+			 * than three more cases.
+			 */
+			case 188: code = 38; K44stat = 1; break; /* stat  */
+			case 189: code = 62; K44stat = 1; break; /* fstat */
+			case 190: code = 40; K44stat = 1; break; /* lstat */
+
+			/* ...and these to carry a quad length where 129/130 took a
+			 * long.  Only the argument fetch differs.
+			 */
+			case 200: code = 129; K44quad = 1; break; /* truncate  */
+			case 201: code = 130; K44quad = 1; break; /* ftruncate */
+
+			/* reinstated on numbers 4.3 had retired as "old".  apsim
+			 * keeps one uid and one gid, so the effective ids are the
+			 * real ones and these reach getuid/getgid.
+			 */
+			case 25: code = 24; break; /* geteuid (4.3 25 = old stime) */
+			case 43: code = 47; break; /* getegid (4.3 43 = times)     */
+
+			/* moved, unchanged in shape */
+			case 194: code = 144; break; /* getrlimit */
+			case 195: code = 145; break; /* setrlimit */
+			case 196: code = 164; break; /* getdirentries -- 164 already
+						      * serves the snapshot with a
+						      * basep, the same contract */
+			case 49:  code = NBSYS(49); break; /* getlogin: the call
+							    * NetBSD kept at this
+							    * number is 4.4's */
+
+			/* Numbers whose earlier meaning is unrelated, and where
+			 * running the old handler would do something plausible and
+			 * wrong rather than fail -- 46 would call setgid() with
+			 * sigaction's arguments.  These go to synthetic codes so the
+			 * two meanings cannot be confused, and are implemented at
+			 * B44(n) below.
+			 */
+			case 13:  code = B44(13);  break; /* fchdir   (V7 13 = time)  */
+			case 34:  code = B44(34);  break; /* chflags  (V7 34 = nice)  */
+			case 35:  code = B44(35);  break; /* fchflags (V7 35 = ftime) */
+			case 45:  code = B44(45);  break; /* ktrace  (SVR2 45 = lock) */
+			case 46:  code = B44(46);  break; /* sigaction  (46 = setgid) */
+			case 48:  code = B44(48);  break; /* sigprocmask (48 = ssig)  */
+			case 52:  code = B44(52);  break; /* sigpending (52 = shmsys) */
+			case 53:  code = B44(53);  break; /* sigaltstack(53 = semsys) */
+			case 111: code = B44(111); break; /* sigsuspend (= sigpause)  */
+			case 148: code = B44(148); break; /* quotactl (= setquota)    */
+			case 155: code = B44(155); break; /* nfssvc   [Ultrix 155]    */
+			case 157: code = B44(157); break; /* statfs   [Ultrix 157]    */
+			case 158: code = B44(158); break; /* fstatfs  (= uname)       */
+			case 161: code = B44(161); break; /* getfh    (= lockf)       */
+			case 7:   code = B44(7);   break; /* wait4    (4.1 7 = wait)  */
+			case 56:  code = B44(56);  break; /* revoke   (4.1 56 = ?)    */
+			case 65:  code = B44(65);  break; /* msync    (4.3 65 = mremap) */
+
+			/* shmsys: Lite1 multiplexes it at 171, which is exactly the
+			 * SVR2 call apsim implements at 52.  Lite2 dropped 171 and
+			 * split it into shmat/shmctl/shmdt/shmget at 228-231, so
+			 * under Lite2 the number means nothing at all.
+			 */
+			case 171: code = K44lite2 ? B44(171) : 52; break;
 		}
 	}
 
@@ -1391,8 +1498,9 @@ do_syscall(uint32_t code, uint32_t argbase)
 			e = EINTR;
 			break;
 
-		case 39: /* NetBSD getppid(39) vs old-4.1 setpgrp(39) -- the number was reused */
-			if (Knetbsd) {
+		case 39: /* getppid [4.4, NetBSD] vs old-4.1 setpgrp -- the number was reused.
+			  * 4.4 is where getppid took it; NetBSD inherited that. */
+			if (Knetbsd || K44) {
 				rv = getppid(); /* guest pids are host pids (real fork) */
 				break;
 			}
@@ -1792,6 +1900,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			if (stat(p, &st) < 0)
 				e = errno;
+			else if (K44stat)
+				put_guest_stat44(sysarg(argbase, 1), &st);
 			else
 				put_guest_stat42(sysarg(argbase, 1), &st);
 
@@ -1804,6 +1914,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			if (lstat(p, &st) < 0)
 				e = errno;
+			else if (K44stat)
+				put_guest_stat44(sysarg(argbase, 1), &st);
 			else
 				put_guest_stat42(sysarg(argbase, 1), &st);
 
@@ -1824,6 +1936,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 
 			if (fstat(sysarg(argbase, 0), &st) < 0)
 				e = errno;
+			else if (K44stat)
+				put_guest_stat44(sysarg(argbase, 1), &st);
 			else
 				put_guest_stat42(sysarg(argbase, 1), &st);
 
@@ -1868,7 +1982,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 				*/
 			int id;
 
-			if (code == 52 ? !Ksvr2 : !Kultrix) {
+			/* Under K44 the only way to reach 52 is the remap from
+			 * 4.4-Lite1's shmsys(171); Lite1 multiplexes it exactly
+			 * as SVR2 does, so the same body serves both. */
+			if (code == 52 ? (!Ksvr2 && !K44) : !Kultrix) {
 				e = code == 52 ? EINVAL : ENOSYS;
 				break;
 			}
@@ -3062,14 +3179,24 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
+		/* 4.4 arrives here from 200/201 with a quad length: the low
+		 * longword first, then the high one, little-endian like the
+		 * machine.  Everything before it passed a single long.
+		 */
 		case 129: /* truncate(path, length) */
-			if (truncate(hostpath(sysarg(argbase, 0)), (off_t)(int32_t)sysarg(argbase, 1)) < 0)
+			if (truncate(hostpath(sysarg(argbase, 0)),
+				     K44quad ? (off_t)((uint64_t)sysarg(argbase, 1)
+						       | ((uint64_t)sysarg(argbase, 2) << 32))
+					     : (off_t)(int32_t)sysarg(argbase, 1)) < 0)
 				e = errno;
 
 			break;
 
 		case 130: /* ftruncate(fd, length) */
-			if (ftruncate(sysarg(argbase, 0), (off_t)(int32_t)sysarg(argbase, 1)) < 0)
+			if (ftruncate(sysarg(argbase, 0),
+				      K44quad ? (off_t)((uint64_t)sysarg(argbase, 1)
+							| ((uint64_t)sysarg(argbase, 2) << 32))
+					      : (off_t)(int32_t)sysarg(argbase, 1)) < 0)
 				e = errno;
 
 			break;
@@ -3365,7 +3492,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 									* chunk alignment -- ignoring this corrupts the heap.
 									*/
 
-			if (!Knetbsd) {
+			if (!Knetbsd && !K44) { /* 4.4 mmap has the same 6-arg+pad
+						 * shape; NetBSD inherited it */
 				e = EINVAL;
 				break;
 			}
@@ -3492,7 +3620,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 		case 73: { /* munmap(addr, len) -- release the private pages in the range */
 			uint32_t addr = sysarg(argbase, 0), len = sysarg(argbase, 1);
 
-			if (!Knetbsd) {
+			if (!Knetbsd && !K44) {
 				e = EINVAL;
 				break;
 			}
@@ -5019,7 +5147,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			struct dirsnap *ds;
 			long avail;
 
-			if (!Kultrix) {
+			if (!Kultrix && !K44) { /* 4.4 reaches this from 196 */
 				e = ENOSYS;
 				break;
 			}
@@ -6846,6 +6974,210 @@ lockf_done:
 			e = ENOSYS;
 			break;
 
+		/* ---- 4.4BSD calls whose numbers the earlier lineage reuses ---- *
+		 * Reached only through the K44 remap above, so nothing here can be
+		 * hit by a 4.3 or SysV binary that happens to call the same number.
+		 * Argument counts are syscalls.master's.
+		 */
+
+		case B44(46): { /* sigaction(sig, act, oact) -- 3 args.
+				 * struct sigaction is {handler, sigset_t mask, int
+				 * flags}: the same three words in the same order as
+				 * 4.3's struct sigvec, and SA_ONSTACK/SA_RESTART are
+				 * bit 0 and bit 1 exactly as SV_ONSTACK/SV_INTERRUPT
+				 * were.  So this is 108's body, and a signal
+				 * installed through it is reliable -- which is the
+				 * whole point of sigaction over signal(3).
+				 */
+			int sig = sysarg(argbase, 0);
+			uint32_t act = sysarg(argbase, 1), oact = sysarg(argbase, 2);
+
+			if (sig < 1 || sig >= 32) {
+				e = EINVAL;
+				break;
+			}
+
+			if (oact) {
+				w32(oact + 0, Gsig[sig]);
+				w32(oact + 4, Gsig_mask[sig]);
+				w32(oact + 8, (Gsig_onstack[sig] ? 0x0001 : 0)
+						      | (Gsig_flags[sig] == 2 ? 0x0002 : 0));
+			}
+
+			if (act) {
+				uint32_t fl = r32(act + 8);
+
+				Gsig[sig] = r32(act + 0);
+				Gsig_mask[sig] = r32(act + 4);
+				Gsig_reliable[sig] = 1;
+				Gsig_onstack[sig] = (fl & 0x0001); /* SA_ONSTACK */
+				Gsig_flags[sig] = (fl & 0x0002) ? 2 : 0; /* SA_RESTART --
+									  * note the sense
+									  * is inverted from
+									  * sigvec's
+									  * SV_INTERRUPT */
+				sync_sigign(sig);
+			}
+
+			rv = 0;
+			break;
+		}
+
+		case B44(48): { /* sigprocmask(how, mask) -> old mask.  Both arguments
+				 * are by value; libc does the pointer work.
+				 */
+			uint32_t old = Gsigmask, m = sysarg(argbase, 1);
+
+			switch ((int)sysarg(argbase, 0)) {
+				case 1: Gsigmask |= m; break;  /* SIG_BLOCK   */
+				case 2: Gsigmask &= ~m; break; /* SIG_UNBLOCK */
+				case 3: Gsigmask = m; break;   /* SIG_SETMASK */
+				default: e = EINVAL; break;
+			}
+
+			if (!e) {
+				rv = old;
+				SigRaised = 1; /* unblocking may make one deliverable */
+				sync_tty_sigs();
+			}
+
+			break;
+		}
+
+		case B44(52): { /* sigpending() -> mask, no arguments */
+			uint32_t m = 0;
+			int i;
+
+			for (i = 1; i < 32; i++) {
+				if (Pending[i])
+					m |= sigbit(i);
+			}
+
+			rv = m & Gsigmask; /* "pending" means raised AND blocked */
+			break;
+		}
+
+		case B44(111): /* sigsuspend(mask) -- by value; always returns EINTR */
+			sig_suspend(sysarg(argbase, 0));
+			e = EINTR;
+			break;
+
+		case B44(53): { /* sigaltstack(nss, oss): struct sigaltstack is
+				 * {ss_sp, ss_size, ss_flags} where 4.3's sigstack
+				 * was {ss_sp, ss_onstack}.  apsim tracks only
+				 * whether a handler runs on the alternate stack,
+				 * per signal, so the stack itself is accepted and
+				 * remembered but never switched to -- the same
+				 * treatment case 112 gives sigstack.
+				 */
+			uint32_t nss = sysarg(argbase, 0), oss = sysarg(argbase, 1);
+
+			if (oss) {
+				w32(oss + 0, AltSp);
+				w32(oss + 4, AltSize);
+				w32(oss + 8, Gonstack ? 0x0001 : 0); /* SS_ONSTACK */
+			}
+
+			if (nss) {
+				AltBase = r32(nss + 0);
+				AltSize = r32(nss + 4);
+				AltSp = AltBase + AltSize; /* 4.4 names the base and a
+							    * size where sigstack named
+							    * the pointer */
+			}
+
+			rv = 0;
+			break;
+		}
+
+		case B44(13): /* fchdir(fd) */
+			if (fchdir((int)sysarg(argbase, 0)) < 0)
+				e = errno;
+
+			break;
+
+		case B44(34): /* chflags(path, flags) */
+		case B44(35): /* fchflags(fd, flags) -- no host equivalent worth
+			       * forwarding; the guest's flags are accepted and
+			       * dropped, and stat reports st_flags == 0, which is
+			       * self-consistent.  Failing instead would stop
+			       * install(1) and mtree(8) dead on a normal file.
+			       */
+			rv = 0;
+			break;
+
+		case B44(7): { /* wait4(pid, status, options, rusage) -- 4.4 gave
+				* wait4 a number of its own, where 4.1's 7 was
+				* wait() and told wait3 apart by condition codes.
+				*/
+			int st = 0;
+			pid_t wp = (pid_t)(int32_t)sysarg(argbase, 0);
+			uint32_t sp = sysarg(argbase, 1), ru = sysarg(argbase, 3);
+			pid_t got = blk_waitpid(wp, &st, (int)sysarg(argbase, 2)
+							 & (WNOHANG | WUNTRACED));
+
+			if (got < 0) {
+				e = errno;
+				break;
+			}
+
+			if (sp && got)
+				w32(sp, (uint32_t)wait_status_42(st));
+
+			if (ru) {
+				char z[72];
+
+				memset(z, 0, sizeof z);
+				guest_write(ru, z, sizeof z);
+			} /* rusage: zeroed, as case 84 does */
+
+			rv = got;
+			break;
+		}
+
+		case B44(157):	/* statfs(path, buf)  */
+		case B44(158): { /* fstatfs(fd, buf)   */
+			struct statvfs sv;
+			int ok;
+
+			if (code == B44(157))
+				ok = statvfs(hostpath(sysarg(argbase, 0)), &sv) == 0;
+			else
+				ok = fstatvfs((int)sysarg(argbase, 0), &sv) == 0;
+
+			if (!ok) {
+				e = errno;
+				break;
+			}
+
+			put_guest_statfs44(sysarg(argbase, 1), &sv);
+			break;
+		}
+
+		case B44(56): /* revoke(path) -- force all opens of a terminal shut.
+			       * apsim has no shared terminal state to revoke, so
+			       * there is nothing to do and nothing to report; the
+			       * caller (login, init) proceeds correctly on 0.
+			       */
+			rv = 0;
+			break;
+
+		case B44(65): /* msync(addr, len) -- apsim's mmap serves private
+			       * pages that were never file-backed, so they are
+			       * already coherent with everything that can observe
+			       * them.
+			       */
+			rv = 0;
+			break;
+
+		case B44(45):  /* ktrace   -- kernel trace facility */
+		case B44(148): /* quotactl -- disk quotas          */
+		case B44(155): /* nfssvc   -- NFS server           */
+		case B44(161): /* getfh    -- NFS file handle      */
+		case B44(171): /* shmsys under Lite2, which does not define it */
+			e = ENOSYS;
+			break;
+
 		case NBSYS(49): { /* __getlogin(namebuf, namelen) -- NetBSD 49 */
 			uint32_t lbuf = sysarg(argbase, 0), llen = sysarg(argbase, 1);
 			const char *ln = guest_login();
@@ -6961,14 +7293,16 @@ lockf_done:
 			break;
 		}
 
-		case 199: { /* lseek(fd, pad, off_t offset, whence) -- NetBSD 64-bit off_t;
-				* returns the new offset in r0(lo)/r1(hi)
+		case 199: { /* lseek(fd, pad, off_t offset, whence) -- 64-bit off_t;
+				* returns the new offset in r0(lo)/r1(hi).  4.4 is
+				* where this shape and this number began; NetBSD
+				* inherited both.
 				*/
 			int fd, wh;
 			int64_t off;
 			off_t r;
 
-			if (!Knetbsd) {
+			if (!Knetbsd && !K44) {
 				e = EINVAL;
 				break;
 			}

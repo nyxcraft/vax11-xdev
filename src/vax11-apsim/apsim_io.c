@@ -157,6 +157,7 @@ gstr(uint32_t gva)
 #define DIRBLKSIZ 512
 
 int Dir42; /* 0 = V7/4.1 16-byte, 1 = 4.2 struct direct */
+int Dir44; /* 4.2 record shape, but d_namlen split into d_type + d_namlen */
 
 /* Emulated-kernel era (APSIM_KERNEL): selects the few ABI defaults that aren't
  * already disambiguated by syscall number -- currently the directory format.
@@ -165,6 +166,10 @@ int Dir42; /* 0 = V7/4.1 16-byte, 1 = 4.2 struct direct */
  */
 
 int Kern = 41, KernAuto, DirfmtExplicit;
+int K44;      /* 4.4BSD: renumbered syscalls, 96-byte stat, d_type in dirent */
+int K44lite2; /* Lite2 respells shmsys 171 as shmat/shmctl/shmdt/shmget
+	       * 228-231 and adds undelete 205; nothing else moved.
+	       */
 int Ksys3; /* System III (AT&T/USG) personality: 57=utssys,
 	    * 62=fcntl, 63=ulimit instead of the BSD meanings
 	    */
@@ -269,8 +274,23 @@ dir_build(const char *hp, long *plen)
 			buf[len + 3] = ino >> 24;
 			buf[len + 4] = rl;
 			buf[len + 5] = rl >> 8;
-			buf[len + 6] = nl;
-			buf[len + 7] = nl >> 8;
+
+			/* 4.2 spends both of these bytes on a u_short d_namlen;
+			 * 4.4 split them into d_type then d_namlen, so writing
+			 * the 4.2 form to a 4.4 guest hands it type=namlen and
+			 * namlen=0 -- every name reads as empty.  d_type is left
+			 * DT_UNKNOWN: apsim would have to stat each entry to fill
+			 * it, and 4.4's own readdir(3) does not rely on it.
+			 */
+			if (Dir44) {
+				buf[len + 6] = 0; /* d_type = DT_UNKNOWN */
+				buf[len + 7] = nl;
+			}
+			else {
+				buf[len + 6] = nl;
+				buf[len + 7] = nl >> 8;
+			}
+
 			memcpy(buf + len + 8, de->d_name, nl); /* tail already zeroed */
 			last = len;
 			len += rl;
@@ -1284,6 +1304,92 @@ put_guest_stat42(uint32_t d, struct stat *st)
 	w32(d + 52, (uint32_t)((st->st_size + 511) / 512)); /* st_blocks */
 	w32(d + 56, 0);
 	w32(d + 60, 0); /* st_spare4[2] */
+}
+
+/* 4.4BSD struct stat.  Three changes from 4.2's that a guest can see: the
+ * times became struct timespec, st_size and st_blocks became quads, and
+ * st_flags/st_gen appeared -- so the layout is 96 bytes rather than 64, and
+ * stat/lstat/fstat moved to 188/190/189 to carry it.  4.2's 38/40/62 stay
+ * behind for old binaries, which is why both writers exist here.
+ *
+ * The offsets below were not read off the header; they were measured, by
+ * compiling `&((struct stat *)0)->field' against 4.4's own <sys/stat.h> with
+ * the cross compiler and running it under apsim:
+ *
+ *	dev 0  ino 4  mode 8  nlink 10  uid 12  gid 16  rdev 20
+ *	atimespec 24  mtimespec 32  ctimespec 40
+ *	size 48  blocks 56  blksize 64  flags 68  gen 72   sizeof 96
+ *
+ * uid_t/gid_t widened to 32 bits in 4.4; nlink_t stayed 16.  Only the low half
+ * of each quad is filled -- apsim has no file that needs the high one, and a
+ * guest reading st_size as a long gets the half it expects on a little-endian
+ * VAX either way.
+ */
+
+void
+put_guest_stat44(uint32_t d, struct stat *st)
+{
+	w32(d + 0, (uint32_t)st->st_dev);
+	w32(d + 4, (uint32_t)st->st_ino);
+	w16(d + 8, st->st_mode);
+	w16(d + 10, st->st_nlink);
+	w32(d + 12, st->st_uid);
+	w32(d + 16, st->st_gid);
+	w32(d + 20, (uint32_t)st->st_rdev);
+	w32(d + 24, (uint32_t)st->st_atime); /* st_atimespec.tv_sec  */
+	w32(d + 28, 0);			     /* .tv_nsec             */
+	w32(d + 32, (uint32_t)st->st_mtime);
+	w32(d + 36, 0);
+	w32(d + 40, (uint32_t)st->st_ctime);
+	w32(d + 44, 0);
+	w32(d + 48, (uint32_t)st->st_size); /* st_size, quad */
+	w32(d + 52, 0);
+	w32(d + 56, (uint32_t)((st->st_size + 511) / 512)); /* st_blocks, quad */
+	w32(d + 60, 0);
+	w32(d + 64, st->st_blksize ? (uint32_t)st->st_blksize : 1024);
+	w32(d + 68, 0); /* st_flags -- apsim has no chflags state to report */
+	w32(d + 72, 0); /* st_gen                                          */
+	w32(d + 76, 0); /* st_lspare                                       */
+	w32(d + 80, 0);
+	w32(d + 84, 0);
+	w32(d + 88, 0);
+	w32(d + 92, 0); /* st_qspare[2] */
+}
+
+/* 4.4BSD struct statfs, for statfs(157)/fstatfs(158).  256 bytes with
+ * MNAMELEN 90; measured the same way as struct stat above:
+ *
+ *	type 0 (short)  flags 2 (short)  bsize 4  iosize 8
+ *	blocks 12  bfree 16  bavail 20  files 24  ffree 28  fsid 32 (8)
+ *	spare 40..75    mntonname 76 (90)   mntfromname 166 (90)
+ *
+ * f_type is the filesystem number from <sys/mount.h>; MOUNT_UFS is 1, and
+ * reporting that is both true enough for anything apsim serves and what a
+ * guest's df(1) expects to be able to name.
+ */
+
+void
+put_guest_statfs44(uint32_t d, const struct statvfs *sv)
+{
+	int i;
+
+	w16(d + 0, 1); /* f_type = MOUNT_UFS */
+	w16(d + 2, 0); /* f_flags                */
+	w32(d + 4, (uint32_t)(sv->f_bsize ? sv->f_bsize : 1024));
+	w32(d + 8, (uint32_t)(sv->f_frsize ? sv->f_frsize : 1024));
+	w32(d + 12, (uint32_t)sv->f_blocks);
+	w32(d + 16, (uint32_t)sv->f_bfree);
+	w32(d + 20, (uint32_t)sv->f_bavail);
+	w32(d + 24, (uint32_t)sv->f_files);
+	w32(d + 28, (uint32_t)sv->f_ffree);
+	w32(d + 32, 0); /* f_fsid[0] */
+	w32(d + 36, 0); /* f_fsid[1] */
+
+	for (i = 40; i < 76; i += 4)
+		w32(d + i, 0); /* f_spare */
+
+	guest_write(d + 76, "/", 2);	 /* f_mntonname   */
+	guest_write(d + 166, "apsim", 6); /* f_mntfromname */
 }
 
 /* NetBSD "50" struct stat (64-bit dev/ino/off/time, 64-bit-time_t timespecs).

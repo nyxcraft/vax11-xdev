@@ -80,6 +80,45 @@ else
 	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
 fi
 
+# 4.4BSD personality: the renumbered table, the 96-byte struct stat, and the
+# reliable-signal calls on numbers the earlier lineage spends elsewhere.  Run
+# under every OTHER personality too -- the point of the test is that 4.4's
+# numbers must NOT be honoured unless 4.4 was asked for, since the alternative
+# is not a failure but a wrong success (46 = setgid vs sigaction).
+"$AS" -o "$here/bsd44.out" "$here/bsd44.s"
+printf '%-8s ' bsd44
+b44=ok
+for k in 4.4 lite1 lite2; do
+	out=$(APSIM_KERNEL=$k timeout 15 "$APSIM" "$here/bsd44.out" 2>&1)
+	[ "$out" = "ok" ] || { b44="FAIL under APSIM_KERNEL=$k: $out"; break; }
+done
+if [ "$b44" = ok ]; then
+	for k in 4.3 netbsd svr2 ultrix; do
+		out=$(APSIM_KERNEL=$k timeout 15 "$APSIM" "$here/bsd44.out" 2>&1 || true)
+		case $out in
+		*ok*) b44="FAIL: 4.4 numbering honoured under APSIM_KERNEL=$k"; break;;
+		esac
+	done
+fi
+if [ "$b44" = ok ]; then
+	echo "ok    4.4 numbering + 96-byte stat + sigaction/sigprocmask/sigpending"
+else
+	echo "FAIL"; echo "$b44" | sed 's/^/    /'; fail=1
+fi
+
+# 4.4's directory records and quad file offsets.  Both fail silently rather
+# than loudly when wrong -- a 4.2-format dirent read by a 4.4 caller reports
+# every name as zero-length, and an lseek that drops the high longword works
+# on any file under 4 GB.  Verified to catch it: forcing Dir44 off makes this
+# print "bad".
+"$AS" -o "$here/bsd44dir.out" "$here/bsd44dir.s"
+printf '%-8s ' bsd44dir
+if out=$(APSIM_KERNEL=4.4 timeout 15 "$APSIM" "$here/bsd44dir.out" 2>&1) && [ "$out" = "ok" ]; then
+	echo "ok    getdirentries d_type/d_namlen split, quad lseek + ftruncate"
+else
+	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
+fi
+
 # Guest-driven allocation cap: an oversized SysV semop nsops (~1.6 GiB of
 # sembuf) must be rejected with a prompt EINVAL by the gbuf_n guard, BEFORE the
 # bare malloc + 268M-iteration guest-read fill loop the unfixed path took.

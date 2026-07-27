@@ -293,6 +293,7 @@ extern _Thread_local uint32_t Susp_mask;
 extern const char *Progname;
 extern const char *Root;
 extern int Dir42;
+extern int Dir44;
 extern int ForceNetbsd;
 extern int Gil_held;
 extern int Gil_want;
@@ -302,6 +303,8 @@ extern int Gsig_onstack[32];
 extern int Gsig_reliable[32];
 extern int Guid, Ggid;
 extern int Kern, KernAuto, DirfmtExplicit;
+extern int K44;	     /* APSIM_KERNEL=4.4: the 4.4BSD renumbering (see apsim_syscall.c) */
+extern int K44lite2; /* ...specifically Lite2, which respells shmsys and adds undelete */
 extern int Knetbsd;
 extern int Ksvr2;
 extern int Kultrix; /* APSIM_KERNEL=ultrix: 4.2BSD + DEC's own additions */
@@ -456,6 +459,8 @@ void pt_seed_nonce(void);
 void sig_pipe_init(void);
 void put_guest_stat(uint32_t dst, struct stat *st);
 void put_guest_stat42(uint32_t d, struct stat *st);
+void put_guest_stat44(uint32_t d, struct stat *st);
+void put_guest_statfs44(uint32_t d, const struct statvfs *sv);
 void put_guest_stat_nb(uint32_t d, struct stat *st);
 void semid_h2g(uint32_t g, const struct semid_ds *s);
 void setNZ(int32_t v);

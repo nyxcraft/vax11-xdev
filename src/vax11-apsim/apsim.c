@@ -95,6 +95,11 @@ main(int argc, char **argv)
 	} /* System V R2 = sys3 core + SysV IPC */
 	else if (strstr(k, "sys3") || strstr(k, "iii") || strstr(k, "s3"))
 		Ksys3 = 1; /* System III */
+	else if (strstr(k, "4.4") || strstr(k, "44") || strstr(k, "lite")) {
+		K44 = 1;
+		Kern = 44;
+		K44lite2 = (strstr(k, "lite2") || strstr(k, "4.4.2")) != 0;
+	} /* 4.4BSD (== Lite1; Lite2 differs only in shmsys/undelete) */
 	else if (strstr(k, "4.3") || strstr(k, "43"))
 		Kern = 43;
 	else if (strstr(k, "4.2") || strstr(k, "42"))
@@ -114,6 +119,8 @@ main(int argc, char **argv)
 	}
 	else
 		Dir42 = (Kern >= 42);
+
+	Dir44 = K44; /* same record shape as 4.2, but d_type splits d_namlen */
 
 	/* era default; "auto" refines it at load */
 
