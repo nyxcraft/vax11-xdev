@@ -1,1 +1,1 @@
-char	*release = "PCC/2.1 (Berkeley) 10/15/86";
+char *release = "PCC/2.1 (Berkeley) 10/15/86";

@@ -1,5 +1,5 @@
 #ifndef lint
-static char *sccsid ="@(#)stab.c	1.13 (Berkeley) 12/11/87";
+static char *sccsid = "@(#)stab.c	1.13 (Berkeley) 12/11/87";
 #endif
 /*
  * Symbolic debugging info interface.
@@ -21,21 +21,36 @@ static char *sccsid ="@(#)stab.c	1.13 (Berkeley) 12/11/87";
  * are defined.  A K&R call site with no declaration in scope implies an
  * extern int, which then conflicts with the static definition further down.
  * Declaring them here keeps every one of them private, as intended. */
-private int entertype(TWORD type, int arrindex, int strindex, int strtag);
-private int geninfo(register struct symtab *p);
-private int genstruct(TWORD t, int structid, int index, char *name, int size);
-private int gentype(struct symtab *sym);
-private int inittypes(void);
-private int maketype(char *name, int tnum, int eqtnum, long lower, long upper);
-private int old_fixarg(struct symtab *p);
-private int old_outstab(struct symtab *p);
-private int old_pfstab(char *sname);
-private int old_plcstab(int level);
-private int old_poffs(register struct symtab *p);
-private int old_prcstab(int level);
-private int old_psline(void);
-private int old_pstab(char *name, int type);
-private int old_pstabdot(int type, int value);
+private
+int entertype(TWORD type, int arrindex, int strindex, int strtag);
+private
+int geninfo(register struct symtab *p);
+private
+int genstruct(TWORD t, int structid, int index, char *name, int size);
+private
+int gentype(struct symtab *sym);
+private
+int inittypes(void);
+private
+int maketype(char *name, int tnum, int eqtnum, long lower, long upper);
+private
+int old_fixarg(struct symtab *p);
+private
+int old_outstab(struct symtab *p);
+private
+int old_pfstab(char *sname);
+private
+int old_plcstab(int level);
+private
+int old_poffs(register struct symtab *p);
+private
+int old_prcstab(int level);
+private
+int old_psline(void);
+private
+int old_pstab(char *name, int type);
+private
+int old_pstabdot(int type, int value);
 
 #define and &&
 #define or ||
@@ -45,7 +60,7 @@ private int old_pstabdot(int type, int value);
 #define nil 0
 
 #define bytes(bits) ((bits) / SZCHAR)
-#define bsize(p) bytes(dimtab[p->sizoff])	/* size in bytes of a symbol */
+#define bsize(p) bytes(dimtab[p->sizoff]) /* size in bytes of a symbol */
 
 #define NILINDEX -1
 #define FORWARD -2
@@ -77,13 +92,14 @@ int oldway = false;
 int
 fixarg(struct symtab *p)
 {
-    if (oldway) {
-	old_fixarg(p);
-    } else if (gdebug) {
-	printf("\t.stabs\t\"%s:p", p->sname);
-	gentype(p);
-	printf("\",0x%x,0,%d,%d\n", N_PSYM, bsize(p), bytes(argoff));
-    }
+	if (oldway) {
+		old_fixarg(p);
+	}
+	else if (gdebug) {
+		printf("\t.stabs\t\"%s:p", p->sname);
+		gentype(p);
+		printf("\",0x%x,0,%d,%d\n", N_PSYM, bsize(p), bytes(argoff));
+	}
 }
 
 /*
@@ -94,24 +110,27 @@ fixarg(struct symtab *p)
  */
 
 #define isglobal(class) ( \
-    class == EXTDEF or class == EXTERN or class == STATIC \
-)
+	class == EXTDEF or class == EXTERN or class == STATIC)
 
-private Boolean zero_length_array(register struct symtab *p)
+private
+
+Boolean
+zero_length_array(register struct symtab *p)
 {
-    Boolean b;
-    int t;
+	Boolean b;
+	int t;
 
-    if (not isglobal(p->sclass)) {
-	b = false;
-    } else {
-	t = p->stype;
-	if (ISFTN(t)) {
-	    t = DECREF(t);
+	if (not isglobal(p->sclass)) {
+		b = false;
 	}
-	b = (Boolean) (ISARY(t) and dimtab[p->dimoff] == 0);
-    }
-    return b;
+	else {
+		t = p->stype;
+		if (ISFTN(t)) {
+			t = DECREF(t);
+		}
+		b = (Boolean)(ISARY(t) and dimtab[p->dimoff] == 0);
+	}
+	return b;
 }
 
 /*
@@ -121,82 +140,86 @@ private Boolean zero_length_array(register struct symtab *p)
 int
 outstab(struct symtab *sym)
 {
-    register struct symtab *p;
-    char *classname;
-    Boolean ignore;
-    static Boolean firsttime = true;
+	register struct symtab *p;
+	char *classname;
+	Boolean ignore;
+	static Boolean firsttime = true;
 
-    if (oldway) {
-	old_outstab(sym);
-    } else if (gdebug and not zero_length_array(sym)) {
-	if (firsttime) {
-	    firsttime = false;
-	    inittypes();
+	if (oldway) {
+		old_outstab(sym);
 	}
-	ignore = false;
-	p = sym;
-	switch (p->sclass) {
-	case REGISTER:
-	    classname = "r";
-	    break;
+	else if (gdebug and not zero_length_array(sym)) {
+		if (firsttime) {
+			firsttime = false;
+			inittypes();
+		}
+		ignore = false;
+		p = sym;
+		switch (p->sclass) {
+		case REGISTER:
+			classname = "r";
+			break;
 
-	/*
-	 * Locals are the default class.
-	 */
-	case AUTO:
-	    classname = "";
-	    break;
+		/*
+		 * Locals are the default class.
+		 */
+		case AUTO:
+			classname = "";
+			break;
 
-	case STATIC:
-	    if (ISFTN(p->stype)) {
-		ignore = true;
-	    } else if (p->slevel <= 1) {
-		classname = "S";
-	    } else {
-		classname = "V";
-	    }
-	    break;
+		case STATIC:
+			if (ISFTN(p->stype)) {
+				ignore = true;
+			}
+			else if (p->slevel <= 1) {
+				classname = "S";
+			}
+			else {
+				classname = "V";
+			}
+			break;
 
-	case EXTDEF:
-	case EXTERN:
-	    if (ISFTN(p->stype)) {
-		ignore = true;
-	    } else {
-		classname = "G";
-	    }
-	    break;
+		case EXTDEF:
+		case EXTERN:
+			if (ISFTN(p->stype)) {
+				ignore = true;
+			}
+			else {
+				classname = "G";
+			}
+			break;
 
-	case TYPEDEF:
-	    classname = "t";
-	    break;
+		case TYPEDEF:
+			classname = "t";
+			break;
 
-	case PARAM:
-	case MOS:
-	case MOU:
-	case MOE:
-	    ignore = true;
-	    break;
+		case PARAM:
+		case MOS:
+		case MOU:
+		case MOE:
+			ignore = true;
+			break;
 
-	case ENAME:
-	case UNAME:
-	case STNAME:
-	    (void) entertype(p->stype, NILINDEX, FORWARD, dimtab[p->sizoff + 3]);
-	    ignore = true;
-	    break;
+		case ENAME:
+		case UNAME:
+		case STNAME:
+			(void)entertype(p->stype, NILINDEX, FORWARD, dimtab[p->sizoff + 3]);
+			ignore = true;
+			break;
 
-	default:
-	    if ((p->sclass&FIELD) == 0) {
-		printf("/* no info for %s (%d) */\n", p->sname, p->sclass);
-	    }
-	    ignore = true;
-	    break;
+		default:
+			if ((p->sclass & FIELD) == 0) {
+				printf("/* no info for %s (%d) */\n", p->sname, p->sclass);
+			}
+			ignore = true;
+			break;
+		}
+		if (not ignore) {
+			printf("\t.stabs\t\"%s:%s", p->sname, classname);
+			gentype(p);
+			geninfo(p);
+		}
 	}
-	if (not ignore) {
-	    printf("\t.stabs\t\"%s:%s", p->sname, classname);
-	    gentype(p);
-	    geninfo(p);
-	}
-    }
 }
 
 /*
@@ -211,75 +234,85 @@ outstab(struct symtab *sym)
 typedef struct Typeid *Typeid;
 
 struct Typeid {
-    TWORD tword;
-    int tarray;
-    int tstruct;
-    int tstrtag;
-    int tnum;
-    Typeid chain;
+	TWORD tword;
+	int tarray;
+	int tstruct;
+	int tstrtag;
+	int tnum;
+	Typeid chain;
 };
 
 #define TABLESIZE 2003
 
-private int tcount = 1;
-private int t_int, t_char;
-private Typeid typetable[TABLESIZE];
+private
+int tcount = 1;
+private
+int t_int, t_char;
+private
+Typeid typetable[TABLESIZE];
 
 /*
  * Look for the given type word in the type table.
  */
 
-private Typeid typelookup(TWORD type, int arrindex, int strindex, int strtag)
-{
-    register TWORD tword;
-    register int i1, i2;
-    Typeid t;
+private
 
-    t = typetable[type mod TABLESIZE];
-    while (t != nil) {
-	if (t->tword == type and
-	  strindex == t->tstruct and strtag == t->tstrtag) {
-	    if (arrindex == NILINDEX) {
-		break;
-	    } else {
-		tword = type;
-		i1 = arrindex;
-		i2 = t->tarray;
-		while (ISARY(tword) and dimtab[i1] == dimtab[i2]) {
-		    ++i1;
-		    ++i2;
-		    tword >>= TSHIFT;
+Typeid
+typelookup(TWORD type, int arrindex, int strindex, int strtag)
+{
+	register TWORD tword;
+	register int i1, i2;
+	Typeid t;
+
+	t = typetable[type mod TABLESIZE];
+	while (t != nil) {
+		if (t->tword == type and
+		    strindex == t->tstruct and strtag == t->tstrtag) {
+			if (arrindex == NILINDEX) {
+				break;
+			}
+			else {
+				tword = type;
+				i1 = arrindex;
+				i2 = t->tarray;
+				while (ISARY(tword) and dimtab[i1] == dimtab[i2]) {
+					++i1;
+					++i2;
+					tword >>= TSHIFT;
+				}
+				if (!ISARY(tword)) {
+					break;
+				}
+			}
 		}
-		if (!ISARY(tword)) {
-		    break;
-		}
-	    }
+		t = t->chain;
 	}
-	t = t->chain;
-    }
-    return t;
+	return t;
 }
 
 /*
  * Enter a type word and associated symtab indices into the type table.
  */
 
-private int entertype(TWORD type, int arrindex, int strindex, int strtag)
-{
-    register Typeid t;
-    register int i;
+private
 
-    t = (Typeid) malloc(sizeof(struct Typeid));
-    t->tword = type;
-    t->tarray = arrindex;
-    t->tstruct = strindex;
-    t->tstrtag = strtag;
-    t->tnum = tcount;
-    ++tcount;
-    i = type mod TABLESIZE;
-    t->chain = typetable[i];
-    typetable[i] = t;
-    return t->tnum;
+int
+entertype(TWORD type, int arrindex, int strindex, int strtag)
+{
+	register Typeid t;
+	register int i;
+
+	t = (Typeid)malloc(sizeof(struct Typeid));
+	t->tword = type;
+	t->tarray = arrindex;
+	t->tstruct = strindex;
+	t->tstrtag = strtag;
+	t->tnum = tcount;
+	++tcount;
+	i = type mod TABLESIZE;
+	t->chain = typetable[i];
+	typetable[i] = t;
+	return t->tnum;
 }
 
 /*
@@ -288,21 +321,24 @@ private int entertype(TWORD type, int arrindex, int strindex, int strtag)
  * as the old one.
  */
 
-private int reentertype(Typeid typeid, TWORD type, int arrindex, int strindex,
-    int strtag)
-{
-    register Typeid t;
-    register int i;
+private
 
-    t = (Typeid) malloc(sizeof(struct Typeid));
-    t->tword = type;
-    t->tarray = arrindex;
-    t->tstruct = strindex;
-    t->tstrtag = strtag;
-    t->tnum = typeid->tnum;
-    i = type mod TABLESIZE;
-    t->chain = typetable[i];
-    typetable[i] = t;
+int
+reentertype(Typeid typeid, TWORD type, int arrindex, int strindex,
+	    int strtag)
+{
+	register Typeid t;
+	register int i;
+
+	t = (Typeid)malloc(sizeof(struct Typeid));
+	t->tword = type;
+	t->tarray = arrindex;
+	t->tstruct = strindex;
+	t->tstrtag = strtag;
+	t->tnum = typeid->tnum;
+	i = type mod TABLESIZE;
+	t->chain = typetable[i];
+	typetable[i] = t;
 }
 
 /*
@@ -311,214 +347,241 @@ private int reentertype(Typeid typeid, TWORD type, int arrindex, int strindex,
 
 #define builtintype(type) entertype(type, NILINDEX, NILINDEX, NILINDEX)
 
-private int inittypes(void)
-{
-    int t;
+private
 
-    t_int = builtintype(INT);
-    t_char = builtintype(CHAR);
-    maketype("int", t_int, t_int, 0x80000000L, 0x7fffffffL);
-    maketype("char", t_char, t_char, 0L, 127L);
-    maketype("long", builtintype(LONG), t_int, 0x80000000L, 0x7fffffffL);
-    maketype("short", builtintype(SHORT), t_int, 0xffff8000L, 0x7fffL);
-    maketype("unsigned char", builtintype(UCHAR), t_int, 0L, 255L);
-    maketype("unsigned short", builtintype(USHORT), t_int, 0L, 0xffffL);
-    maketype("unsigned long", builtintype(ULONG), t_int, 0L, 0xffffffffL);
-    maketype("unsigned int", builtintype(UNSIGNED), t_int, 0L, 0xffffffffL);
-    maketype("float", builtintype(FLOAT), t_int, 4L, 0L);
-    maketype("double", builtintype(DOUBLE), t_int, 8L, 0L);
-    t = builtintype(UNDEF);
-    printf("\t.stabs\t\"void:t%d=%d", t, t);
-    geninfo((struct symtab *)nil);
-    t = builtintype(FARG);
-    printf("\t.stabs\t\"???:t%d=%d", t, t_int);
-    geninfo((struct symtab *)nil);
+int
+inittypes(void)
+{
+	int t;
+
+	t_int = builtintype(INT);
+	t_char = builtintype(CHAR);
+	maketype("int", t_int, t_int, 0x80000000L, 0x7fffffffL);
+	maketype("char", t_char, t_char, 0L, 127L);
+	maketype("long", builtintype(LONG), t_int, 0x80000000L, 0x7fffffffL);
+	maketype("short", builtintype(SHORT), t_int, 0xffff8000L, 0x7fffL);
+	maketype("unsigned char", builtintype(UCHAR), t_int, 0L, 255L);
+	maketype("unsigned short", builtintype(USHORT), t_int, 0L, 0xffffL);
+	maketype("unsigned long", builtintype(ULONG), t_int, 0L, 0xffffffffL);
+	maketype("unsigned int", builtintype(UNSIGNED), t_int, 0L, 0xffffffffL);
+	maketype("float", builtintype(FLOAT), t_int, 4L, 0L);
+	maketype("double", builtintype(DOUBLE), t_int, 8L, 0L);
+	t = builtintype(UNDEF);
+	printf("\t.stabs\t\"void:t%d=%d", t, t);
+	geninfo((struct symtab *)nil);
+	t = builtintype(FARG);
+	printf("\t.stabs\t\"???:t%d=%d", t, t_int);
+	geninfo((struct symtab *)nil);
 }
 
 /*
  * Generate info for a new range type.
  */
 
-private int maketype(char *name, int tnum, int eqtnum, long lower, long upper)
+private
+
+int
+maketype(char *name, int tnum, int eqtnum, long lower, long upper)
 {
-    printf("\t.stabs\t\"%s:t%d=r%d;%d;%d;", name, tnum, eqtnum, lower, upper);
-    geninfo((struct symtab *)nil);
+	printf("\t.stabs\t\"%s:t%d=r%d;%d;%d;", name, tnum, eqtnum, lower, upper);
+	geninfo((struct symtab *)nil);
 }
 
 /*
  * Generate debugging information for the given type of the given symbol.
  */
 
-private int gentype(struct symtab *sym)
+private
+
+int
+gentype(struct symtab *sym)
 {
-    register struct symtab *p;
-    register TWORD t;
-    register TWORD basictype;
-    register Typeid typeid;
-    int i, arrindex, strindex, strtag;
+	register struct symtab *p;
+	register TWORD t;
+	register TWORD basictype;
+	register Typeid typeid;
+	int i, arrindex, strindex, strtag;
 
-    p = sym;
-    t = p->stype;
-    if (ISFTN(t)) {
-	t = DECREF(t);
-    }
-    basictype = BTYPE(t);
-    if (ISARY(t)) {
-	arrindex = p->dimoff;
-    } else {
-	arrindex = NILINDEX;
-    }
-    if (basictype == STRTY or basictype == UNIONTY or basictype == ENUMTY) {
-	strindex = dimtab[p->sizoff + 1];
-	if (strindex == -1) {
-	    strindex = FORWARD;
-	    strtag = dimtab[p->sizoff + 3];
-	} else {
-	    strtag = NILINDEX;
+	p = sym;
+	t = p->stype;
+	if (ISFTN(t)) {
+		t = DECREF(t);
 	}
-    } else {
-	strindex = NILINDEX;
-	strtag = NILINDEX;
-    }
-    i = arrindex;
-    typeid = typelookup(t, arrindex, strindex, strtag);
-    while (t != basictype and typeid == nil) {
-	printf("%d=", entertype(t, i, strindex, strtag));
-	switch (t&TMASK) {
-	case PTR:
-	    printf("*");
-	    break;
+	basictype = BTYPE(t);
+	if (ISARY(t)) {
+		arrindex = p->dimoff;
+	}
+	else {
+		arrindex = NILINDEX;
+	}
+	if (basictype == STRTY or basictype == UNIONTY or basictype == ENUMTY) {
+		strindex = dimtab[p->sizoff + 1];
+		if (strindex == -1) {
+			strindex = FORWARD;
+			strtag = dimtab[p->sizoff + 3];
+		}
+		else {
+			strtag = NILINDEX;
+		}
+	}
+	else {
+		strindex = NILINDEX;
+		strtag = NILINDEX;
+	}
+	i = arrindex;
+	typeid = typelookup(t, arrindex, strindex, strtag);
+	while (t != basictype and typeid == nil) {
+		printf("%d=", entertype(t, i, strindex, strtag));
+		switch (t & TMASK) {
+		case PTR:
+			printf("*");
+			break;
 
-	case FTN:
-	    printf("f");
-	    break;
+		case FTN:
+			printf("f");
+			break;
 
-	case ARY:
-	    printf("ar%d;0;%d;", t_int, dimtab[i++] - 1);
-	    break;
+		case ARY:
+			printf("ar%d;0;%d;", t_int, dimtab[i++] - 1);
+			break;
+		}
+		t = DECREF(t);
+		if (i == NILINDEX && ISARY(t)) {
+			i = p->dimoff;
+		}
+		if (t == basictype) {
+			typeid = typelookup(t, NILINDEX, strindex, strtag);
+		}
+		else {
+			typeid = typelookup(t, i, strindex, strtag);
+		}
 	}
-	t = DECREF(t);
-	if (i == NILINDEX && ISARY(t)) {
-	    i = p->dimoff;
+	if (typeid == nil) {
+		if (strindex == FORWARD) {
+			typeid = typelookup(t, NILINDEX, FORWARD, dimtab[p->sizoff + 3]);
+			if (typeid == nil) {
+				cerror("unbelievable forward reference");
+			}
+			printf("%d", typeid->tnum);
+		}
+		else {
+			genstruct(t, NILINDEX, strindex, p->sname, bsize(p));
+		}
 	}
-	if (t == basictype) {
-	    typeid = typelookup(t, NILINDEX, strindex, strtag);
-	} else {
-	    typeid = typelookup(t, i, strindex, strtag);
+	else {
+		printf("%d", typeid->tnum);
 	}
-    }
-    if (typeid == nil) {
-	if (strindex == FORWARD) {
-	    typeid = typelookup(t, NILINDEX, FORWARD, dimtab[p->sizoff + 3]);
-	    if (typeid == nil) {
-		cerror("unbelievable forward reference");
-	    }
-	    printf("%d", typeid->tnum);
-	} else {
-	    genstruct(t, NILINDEX, strindex, p->sname, bsize(p));
-	}
-    } else {
-	printf("%d", typeid->tnum);
-    }
 }
 
 /*
  * Generate type information for structures, unions, and enumerations.
  */
 
-private int genstruct(TWORD t, int structid, int index, char *name, int size)
+private
+
+int
+genstruct(TWORD t, int structid, int index, char *name, int size)
 {
-    register int i;
-    register struct symtab *field;
-    int id;
+	register int i;
+	register struct symtab *field;
+	int id;
 
-    if (structid == NILINDEX) {
-	id = entertype(t, NILINDEX, index, NILINDEX);
-    } else {
-	id = structid;
-    }
-    switch (t) {
-    case STRTY:
-    case UNIONTY:
-	printf("%d=%c%d", id, t == STRTY ? 's' : 'u', size);
-	i = index;
-	while (dimtab[i] != -1) {
-	    field = &stab[dimtab[i]];
-	    printf("%s:", field->sname);
-	    gentype(field);
-	    if (field->sclass > FIELD) {
-		printf(",%d,%d;", field->offset, field->sclass - FIELD);
-	    } else {
-		printf(",%d,%d;", field->offset,
-		    tsize(field->stype, field->dimoff, field->sizoff));
-	    }
-	    ++i;
+	if (structid == NILINDEX) {
+		id = entertype(t, NILINDEX, index, NILINDEX);
 	}
-	putchar(';');
-	break;
-
-    case ENUMTY:
-	printf("%d=e", id);
-	i = index;
-	while (dimtab[i] != -1) {
-	    field = &stab[dimtab[i]];
-	    printf("%s:%d,", field->sname, field->offset);
-	    i++;
+	else {
+		id = structid;
 	}
-	putchar(';');
-	break;
+	switch (t) {
+	case STRTY:
+	case UNIONTY:
+		printf("%d=%c%d", id, t == STRTY ? 's' : 'u', size);
+		i = index;
+		while (dimtab[i] != -1) {
+			field = &stab[dimtab[i]];
+			printf("%s:", field->sname);
+			gentype(field);
+			if (field->sclass > FIELD) {
+				printf(",%d,%d;", field->offset, field->sclass - FIELD);
+			}
+			else {
+				printf(",%d,%d;", field->offset,
+				       tsize(field->stype, field->dimoff, field->sizoff));
+			}
+			++i;
+		}
+		putchar(';');
+		break;
 
-    default:
-	cerror("couldn't find basic type %d for %s\n", t, name);
-	break;
-    }
+	case ENUMTY:
+		printf("%d=e", id);
+		i = index;
+		while (dimtab[i] != -1) {
+			field = &stab[dimtab[i]];
+			printf("%s:%d,", field->sname, field->offset);
+			i++;
+		}
+		putchar(';');
+		break;
+
+	default:
+		cerror("couldn't find basic type %d for %s\n", t, name);
+		break;
+	}
 }
 
 /*
  * Generate offset and size info.
  */
 
-private int geninfo(register struct symtab *p)
+private
+
+int
+geninfo(register struct symtab *p)
 {
-    int stabtype;
+	int stabtype;
 
-    if (p == nil) {
-	printf("\",0x%x,0,0,0\n", N_LSYM);
-    } else {
-	switch (p->sclass) {
-	    case EXTERN:
-	    case EXTDEF:
-		if (ISFTN(p->stype)) {
-		    printf("\",0x%x,0,%d,_%s\n", N_FUN, bsize(p), p->sname);
-		} else {
-		    printf("\",0x%x,0,%d,0\n", N_GSYM, bsize(p));
-		}
-		break;
-
-	    case STATIC:
-		stabtype = stabLCSYM ? N_LCSYM : N_STSYM;
-		if (ISFTN(p->stype)) {
-		    printf("\",0x%x,0,%d,_%s\n", N_FUN, bsize(p), p->sname);
-		} else if (p->slevel > 1) {
-		    printf("\",0x%x,0,%d,L%d\n", stabtype, bsize(p), p->offset);
-		} else {
-		    printf("\",0x%x,0,%d,_%s\n", stabtype, bsize(p), p->sname);
-		}
-		break;
-
-	    case REGISTER:
-		printf("\",0x%x,0,%d,%d\n", N_RSYM, bsize(p), p->offset);
-		break;
-
-	    case PARAM:
-		printf("\",0x%x,0,%d,%d\n", N_PSYM, bsize(p), bytes(argoff));
-		break;
-
-	    default:
-		printf("\",0x%x,0,%d,%d\n", N_LSYM, bsize(p), bytes(p->offset));
-		break;
+	if (p == nil) {
+		printf("\",0x%x,0,0,0\n", N_LSYM);
 	}
-    }
+	else {
+		switch (p->sclass) {
+		case EXTERN:
+		case EXTDEF:
+			if (ISFTN(p->stype)) {
+				printf("\",0x%x,0,%d,_%s\n", N_FUN, bsize(p), p->sname);
+			}
+			else {
+				printf("\",0x%x,0,%d,0\n", N_GSYM, bsize(p));
+			}
+			break;
+
+		case STATIC:
+			stabtype = stabLCSYM ? N_LCSYM : N_STSYM;
+			if (ISFTN(p->stype)) {
+				printf("\",0x%x,0,%d,_%s\n", N_FUN, bsize(p), p->sname);
+			}
+			else if (p->slevel > 1) {
+				printf("\",0x%x,0,%d,L%d\n", stabtype, bsize(p), p->offset);
+			}
+			else {
+				printf("\",0x%x,0,%d,_%s\n", stabtype, bsize(p), p->sname);
+			}
+			break;
+
+		case REGISTER:
+			printf("\",0x%x,0,%d,%d\n", N_RSYM, bsize(p), p->offset);
+			break;
+
+		case PARAM:
+			printf("\",0x%x,0,%d,%d\n", N_PSYM, bsize(p), bytes(argoff));
+			break;
+
+		default:
+			printf("\",0x%x,0,%d,%d\n", N_LSYM, bsize(p), bytes(p->offset));
+			break;
+		}
+	}
 }
 
 /*
@@ -529,213 +592,239 @@ private int geninfo(register struct symtab *p)
 int
 outstruct(int szindex, int paramindex)
 {
-    register Typeid typeid;
-    register struct symtab *p;
-    register int i, t, strindex;
+	register Typeid typeid;
+	register struct symtab *p;
+	register int i, t, strindex;
 
-    if (oldway) {
-	/* do nothing */;
-    } else if (gdebug) {
-	if ((i = dimtab[szindex + 3]) >= 0 && (p = &stab[i])->sname != nil) {
-	    strindex = dimtab[p->sizoff + 1];
-	    typeid = typelookup(p->stype, NILINDEX, FORWARD, i);
-	    if (typeid == nil) {
-		t = 0;
-	    } else {
-		t = typeid->tnum;
-		reentertype(typeid, p->stype, NILINDEX, strindex, NILINDEX);
-	    }
-	    printf("\t.stabs\t\"%s:T", p->sname);
-	    genstruct(p->stype, t, strindex, p->sname, bsize(p));
-	    geninfo(p);
+	if (oldway) {
+		/* do nothing */;
 	}
-    }
+	else if (gdebug) {
+		if ((i = dimtab[szindex + 3]) >= 0 && (p = &stab[i])->sname != nil) {
+			strindex = dimtab[p->sizoff + 1];
+			typeid = typelookup(p->stype, NILINDEX, FORWARD, i);
+			if (typeid == nil) {
+				t = 0;
+			}
+			else {
+				t = typeid->tnum;
+				reentertype(typeid, p->stype, NILINDEX, strindex, NILINDEX);
+			}
+			printf("\t.stabs\t\"%s:T", p->sname);
+			genstruct(p->stype, t, strindex, p->sname, bsize(p));
+			geninfo(p);
+		}
+	}
 }
 
 int
 pstab(char *name, int type)
 {
 #ifndef ASSTRINGS
-    register int i;
-    register char c;
+	register int i;
+	register char c;
 #endif
 
-    if (!gdebug) {
-	return;
-    } else if (oldway) {
-	old_pstab(name, type);
-	return;
-    }
-    /* locctr(PROG);  /* .stabs must appear in .text for c2 */
+	if (!gdebug) {
+		return;
+	}
+	else if (oldway) {
+		old_pstab(name, type);
+		return;
+	}
+	/* locctr(PROG);  /* .stabs must appear in .text for c2 */
 #ifdef ASSTRINGS
-    if ( name[0] == '\0')
-	printf("\t.stabn\t");
-    else
+	if (name[0] == '\0')
+		printf("\t.stabn\t");
+	else
 #ifndef FLEXNAMES
-	printf("\t.stabs\t\"%.8s\",", name);
+		printf("\t.stabs\t\"%.8s\",", name);
 #else
-	printf("\t.stabs\t\"%s\",", name);
+		printf("\t.stabs\t\"%s\",", name);
 #endif
 #else
-    printf("    .stab   ");
-    for(i=0; i<8; i++) 
-	if (c = name[i]) printf("'%c,", c);
-	else printf("0,");
+	printf("    .stab   ");
+	for (i = 0; i < 8; i++)
+		if (c = name[i])
+			printf("'%c,", c);
+		else
+			printf("0,");
 #endif
-    printf("0%o,", type);
+	printf("0%o,", type);
 }
 
 #ifdef STABDOT
 int
 pstabdot(int type, int value)
 {
-    if ( ! gdebug) {
-	return;
-    } else if (oldway) {
-	old_pstabdot(type, value);
-	return;
-    }
-    /* locctr(PROG);  /* .stabs must appear in .text for c2 */
-    printf("\t.stabd\t");
-    printf("0%o,0,0%o\n",type, value);
+	if (!gdebug) {
+		return;
+	}
+	else if (oldway) {
+		old_pstabdot(type, value);
+		return;
+	}
+	/* locctr(PROG);  /* .stabs must appear in .text for c2 */
+	printf("\t.stabd\t");
+	printf("0%o,0,0%o\n", type, value);
 }
 #endif
 
 #ifndef STABDOT
 extern char NULLNAME[8];
 #endif
-extern int  labelno;
-extern int  fdefflag;
+extern int labelno;
+extern int fdefflag;
 
 int
 psline(void)
 {
-    static int lastlineno;
-    register char *cp, *cq;
-    register int i;
-    
-    if (!gdebug) {
-	return;
-    } else if (oldway) {
-	old_psline();
-	return;
-    }
+	static int lastlineno;
+	register char *cp, *cq;
+	register int i;
 
-    cq = ititle;
-    cp = ftitle;
+	if (!gdebug) {
+		return;
+	}
+	else if (oldway) {
+		old_psline();
+		return;
+	}
 
-    while ( *cq ) if ( *cp++ != *cq++ ) goto neq;
-    if ( *cp == '\0' ) goto eq;
-    
-neq:    for (i=0; i<100; i++)
-	ititle[i] = '\0';
-    cp = ftitle;
-    cq = ititle;
-    while ( *cp )  
-	*cq++ = *cp++;
-    *cq = '\0';
-    *--cq = '\0';
+	cq = ititle;
+	cp = ftitle;
+
+	while (*cq)
+		if (*cp++ != *cq++)
+			goto neq;
+	if (*cp == '\0')
+		goto eq;
+
+neq:
+	for (i = 0; i < 100; i++)
+		ititle[i] = '\0';
+	cp = ftitle;
+	cq = ititle;
+	while (*cp)
+		*cq++ = *cp++;
+	*cq = '\0';
+	*--cq = '\0';
 #ifndef FLEXNAMES
-    for ( cp = ititle+1; *(cp-1); cp += 8 ) {
-	pstab(cp, N_SOL);
-	if (gdebug) printf("0,0,LL%d\n", labelno);
-    }
+	for (cp = ititle + 1; *(cp - 1); cp += 8) {
+		pstab(cp, N_SOL);
+		if (gdebug)
+			printf("0,0,LL%d\n", labelno);
+	}
 #else
-    pstab(ititle+1, N_SOL);
-    if (gdebug) printf("0,0,LL%d\n", labelno);
+	pstab(ititle + 1, N_SOL);
+	if (gdebug)
+		printf("0,0,LL%d\n", labelno);
 #endif
-    *cq = '"';
-    printf("LL%d:\n", labelno++);
-
-eq: if (lineno == lastlineno) return;
-    lastlineno = lineno;
-
-    if (fdefflag) {
-#ifdef STABDOT
-	pstabdot(N_SLINE, lineno);
-#else
-	pstab(NULLNAME, N_SLINE);
-	printf("0,%d,LL%d\n", lineno, labelno);
+	*cq = '"';
 	printf("LL%d:\n", labelno++);
+
+eq:
+	if (lineno == lastlineno)
+		return;
+	lastlineno = lineno;
+
+	if (fdefflag) {
+#ifdef STABDOT
+		pstabdot(N_SLINE, lineno);
+#else
+		pstab(NULLNAME, N_SLINE);
+		printf("0,%d,LL%d\n", lineno, labelno);
+		printf("LL%d:\n", labelno++);
 #endif
-    }
+	}
 }
-    
+
 int
 plcstab(int level)
 {
-    if (!gdebug) {
-	return;
-    } else if (oldway) {
-	old_plcstab(level);
-	return;
-    }
+	if (!gdebug) {
+		return;
+	}
+	else if (oldway) {
+		old_plcstab(level);
+		return;
+	}
 #ifdef STABDOT
-    pstabdot(N_LBRAC, level);
+	pstabdot(N_LBRAC, level);
 #else
-    pstab(NULLNAME, N_LBRAC);
-    printf("0,%d,LL%d\n", level, labelno);
-    printf("LL%d:\n", labelno++);
+	pstab(NULLNAME, N_LBRAC);
+	printf("0,%d,LL%d\n", level, labelno);
+	printf("LL%d:\n", labelno++);
 #endif
 }
-    
+
 int
 prcstab(int level)
 {
-    if (!gdebug) {
-	return;
-    } else if (oldway) {
-	old_prcstab(level);
-	return;
-    }
+	if (!gdebug) {
+		return;
+	}
+	else if (oldway) {
+		old_prcstab(level);
+		return;
+	}
 #ifdef STABDOT
-    pstabdot(N_RBRAC, level);
+	pstabdot(N_RBRAC, level);
 #else
-    pstab(NULLNAME, N_RBRAC);
-    printf("0,%d,LL%d\n", level, labelno);
-    printf("LL%d:\n", labelno++);
+	pstab(NULLNAME, N_RBRAC);
+	printf("0,%d,LL%d\n", level, labelno);
+	printf("LL%d:\n", labelno++);
 #endif
 }
-    
+
 int
 pfstab(char *sname)
 {
-    register struct symtab *p;
+	register struct symtab *p;
 
-    if (gdebug) {
-	if (oldway) {
-	    old_pfstab(sname);
-	} else {
-	    p = &stab[lookup(sname, 0)];
-	    printf("\t.stabs\t\"%s:", p->sname);
-	    putchar((p->sclass == STATIC) ? 'f' : 'F');
-	    gentype(p);
-	    geninfo(p);
+	if (gdebug) {
+		if (oldway) {
+			old_pfstab(sname);
+		}
+		else {
+			p = &stab[lookup(sname, 0)];
+			printf("\t.stabs\t\"%s:", p->sname);
+			putchar((p->sclass == STATIC) ? 'f' : 'F');
+			gentype(p);
+			geninfo(p);
+		}
 	}
-    }
 }
 
 /*
  * Old way of doing things.
  */
 
-private int old_fixarg(struct symtab *p)
+private
+
+int
+old_fixarg(struct symtab *p)
 {
 	if (gdebug) {
 		old_pstab(p->sname, N_PSYM);
-		if (gdebug) printf("0,%d,%d\n", p->stype, argoff/SZCHAR);
+		if (gdebug)
+			printf("0,%d,%d\n", p->stype, argoff / SZCHAR);
 		old_poffs(p);
 	}
 }
 
-private int old_outstab(struct symtab *p)
+private
+
+int
+old_outstab(struct symtab *p)
 {
 	register TWORD ptype;
 	register char *pname;
 	register char pclass;
 	register int poffset;
 
-	if (!gdebug) return;
+	if (!gdebug)
+		return;
 
 	ptype = p->stype;
 	pname = p->sname;
@@ -745,22 +834,21 @@ private int old_outstab(struct symtab *p)
 	if (ISFTN(ptype)) {
 		return;
 	}
-	
+
 	switch (pclass) {
-	
 	case AUTO:
 		old_pstab(pname, N_LSYM);
-		printf("0,%d,%d\n", ptype, (-poffset)/SZCHAR);
+		printf("0,%d,%d\n", ptype, (-poffset) / SZCHAR);
 		old_poffs(p);
 		return;
-	
+
 	case EXTDEF:
 	case EXTERN:
 		old_pstab(pname, N_GSYM);
 		printf("0,%d,0\n", ptype);
 		old_poffs(p);
 		return;
-			
+
 	case STATIC:
 #ifdef LCOMM
 		/* stabLCSYM is 1 during nidcl so we can get stab type right */
@@ -770,49 +858,55 @@ private int old_outstab(struct symtab *p)
 #endif
 		if (p->slevel > 1) {
 			printf("0,%d,L%d\n", ptype, poffset);
-		} else {
+		}
+		else {
 			printf("0,%d,%s\n", ptype, exname(pname));
 		}
 		old_poffs(p);
 		return;
-	
+
 	case REGISTER:
 		old_pstab(pname, N_RSYM);
 		printf("0,%d,%d\n", ptype, poffset);
 		old_poffs(p);
 		return;
-	
+
 	case MOS:
 	case MOU:
 		old_pstab(pname, N_SSYM);
-		printf("0,%d,%d\n", ptype, poffset/SZCHAR);
+		printf("0,%d,%d\n", ptype, poffset / SZCHAR);
 		old_poffs(p);
 		return;
-	
+
 	case PARAM:
 		/* parameter stab entries are processed in dclargs() */
 		return;
-	
+
 	default:
 #ifndef FLEXNAMES
-		if (ddebug) printf("	No .stab for %.8s\n", pname);
+		if (ddebug)
+			printf("	No .stab for %.8s\n", pname);
 #else
-		if (ddebug) printf("	No .stab for %s\n", pname);
+		if (ddebug)
+			printf("	No .stab for %s\n", pname);
 #endif
-		
 	}
 }
 
-private int old_pstab(char *name, int type)
+private
+
+int
+old_pstab(char *name, int type)
 {
 #ifndef ASSTRINGS
 	register int i;
 	register char c;
 #endif
-	if (!gdebug) return;
-	/* locctr(PROG);  /* .stabs must appear in .text for c2 */
+	if (!gdebug)
+		return;
+		/* locctr(PROG);  /* .stabs must appear in .text for c2 */
 #ifdef ASSTRINGS
-	if ( name[0] == '\0')
+	if (name[0] == '\0')
 		printf("\t.stabn\t");
 	else
 #ifndef FLEXNAMES
@@ -822,68 +916,90 @@ private int old_pstab(char *name, int type)
 #endif
 #else
 	printf("	.stab	");
-	for(i=0; i<8; i++) 
-		if (c = name[i]) printf("'%c,", c);
-		else printf("0,");
+	for (i = 0; i < 8; i++)
+		if (c = name[i])
+			printf("'%c,", c);
+		else
+			printf("0,");
 #endif
 	printf("0%o,", type);
 }
 
 #ifdef STABDOT
-private int old_pstabdot(int type, int value)
+private
+
+int
+old_pstabdot(int type, int value)
 {
-	if ( ! gdebug) return;
+	if (!gdebug)
+		return;
 	/* locctr(PROG);  /* .stabs must appear in .text for c2 */
 	printf("\t.stabd\t");
-	printf("0%o,0,0%o\n",type, value);
+	printf("0%o,0,0%o\n", type, value);
 }
 #endif
 
-private int old_poffs(register struct symtab *p)
+private
+
+int
+old_poffs(register struct symtab *p)
 {
 	int s;
-	if (!gdebug) return;
-	if ((s = dimtab[p->sizoff]/SZCHAR) > 1) {
+	if (!gdebug)
+		return;
+	if ((s = dimtab[p->sizoff] / SZCHAR) > 1) {
 		old_pstab(p->sname, N_LENG);
 		printf("1,0,%d\n", s);
 	}
 }
 
-private int old_psline(void)
+private
+
+int
+old_psline(void)
 {
 	static int lastlineno;
 	register char *cp, *cq;
 	register int i;
-	
-	if (!gdebug) return;
+
+	if (!gdebug)
+		return;
 
 	cq = ititle;
 	cp = ftitle;
 
-	while ( *cq ) if ( *cp++ != *cq++ ) goto neq;
-	if ( *cp == '\0' ) goto eq;
-	
-neq:	for (i=0; i<100; i++)
+	while (*cq)
+		if (*cp++ != *cq++)
+			goto neq;
+	if (*cp == '\0')
+		goto eq;
+
+neq:
+	for (i = 0; i < 100; i++)
 		ititle[i] = '\0';
 	cp = ftitle;
 	cq = ititle;
-	while ( *cp )  
+	while (*cp)
 		*cq++ = *cp++;
 	*cq = '\0';
 	*--cq = '\0';
 #ifndef FLEXNAMES
-	for ( cp = ititle+1; *(cp-1); cp += 8 ) {
+	for (cp = ititle + 1; *(cp - 1); cp += 8) {
 		old_pstab(cp, N_SOL);
-		if (gdebug) printf("0,0,LL%d\n", labelno);
-		}
+		if (gdebug)
+			printf("0,0,LL%d\n", labelno);
+	}
 #else
-	old_pstab(ititle+1, N_SOL);
-	if (gdebug) printf("0,0,LL%d\n", labelno);
+	old_pstab(ititle + 1, N_SOL);
+	if (gdebug)
+		printf("0,0,LL%d\n", labelno);
 #endif
 	*cq = '"';
 	printf("LL%d:\n", labelno++);
 
-eq:	if (lineno == lastlineno) return;
+eq:
+	if (lineno == lastlineno)
+		return;
 	lastlineno = lineno;
 
 	if (fdefflag) {
@@ -894,12 +1010,16 @@ eq:	if (lineno == lastlineno) return;
 		printf("0,%d,LL%d\n", lineno, labelno);
 		printf("LL%d:\n", labelno++);
 #endif
-		}
 	}
-	
-private int old_plcstab(int level)
+}
+
+private
+
+int
+old_plcstab(int level)
 {
-	if (!gdebug) return;
+	if (!gdebug)
+		return;
 #ifdef STABDOT
 	old_pstabdot(N_LBRAC, level);
 #else
@@ -907,11 +1027,15 @@ private int old_plcstab(int level)
 	printf("0,%d,LL%d\n", level, labelno);
 	printf("LL%d:\n", labelno++);
 #endif
-	}
-	
-private int old_prcstab(int level)
+}
+
+private
+
+int
+old_prcstab(int level)
 {
-	if (!gdebug) return;
+	if (!gdebug)
+		return;
 #ifdef STABDOT
 	pstabdot(N_RBRAC, level);
 #else
@@ -919,11 +1043,15 @@ private int old_prcstab(int level)
 	printf("0,%d,LL%d\n", level, labelno);
 	printf("LL%d:\n", labelno++);
 #endif
-	}
-	
-private int old_pfstab(char *sname)
+}
+
+private
+
+int
+old_pfstab(char *sname)
 {
-	if (!gdebug) return;
+	if (!gdebug)
+		return;
 	pstab(sname, N_FUN);
 #ifndef FLEXNAMES
 	printf("0,%d,_%.7s\n", lineno, sname);

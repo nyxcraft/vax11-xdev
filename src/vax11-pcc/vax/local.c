@@ -1,15 +1,14 @@
 #ifndef lint
-static char *sccsid ="@(#)local.c	1.17 (Berkeley) 5/11/88";
+static char *sccsid = "@(#)local.c	1.17 (Berkeley) 5/11/88";
 #endif lint
 
-# include "pass1.h"
+#include "pass1.h"
 
 /*	this file contains code which is dependent on the target machine */
 
 NODE *
 clocal(register NODE *p)
 {
-
 	/* this is called to do local transformations on
 	   an expression tree preparitory to its being
 	   written out in intermediate code.
@@ -27,28 +26,27 @@ clocal(register NODE *p)
 	register int o;
 	register int m, ml;
 
-	switch( o = p->in.op ){
-
+	switch (o = p->in.op) {
 	case NAME:
-		if( p->tn.rval < 0 ) { /* already processed; ignore... */
-			return(p);
-			}
+		if (p->tn.rval < 0) { /* already processed; ignore... */
+			return (p);
+		}
 		q = &stab[p->tn.rval];
-		switch( q->sclass ){
-
+		switch (q->sclass) {
 		case AUTO:
 		case PARAM:
 			/* fake up a structure reference */
-			r = block( REG, NIL, NIL, PTR+STRTY, 0, 0 );
+			r = block(REG, NIL, NIL, PTR + STRTY, 0, 0);
 			r->tn.lval = 0;
-			r->tn.rval = (q->sclass==AUTO?STKREG:ARGREG);
-			p = stref( block( STREF, r, p, 0, 0, 0 ) );
+			r->tn.rval = (q->sclass == AUTO ? STKREG : ARGREG);
+			p = stref(block(STREF, r, p, 0, 0, 0));
 			break;
 
 		case ULABEL:
 		case LABEL:
 		case STATIC:
-			if( q->slevel == 0 ) break;
+			if (q->slevel == 0)
+				break;
 			p->tn.lval = 0;
 			p->tn.rval = -q->offset;
 			break;
@@ -58,23 +56,23 @@ clocal(register NODE *p)
 			p->tn.lval = 0;
 			p->tn.rval = q->offset;
 			break;
-
-			}
+		}
 		break;
 
 	case LT:
 	case LE:
 	case GT:
 	case GE:
-		if( ISPTR( p->in.left->in.type ) || ISPTR( p->in.right->in.type ) ){
-			p->in.op += (ULT-LT);
-			}
+		if (ISPTR(p->in.left->in.type) || ISPTR(p->in.right->in.type)) {
+			p->in.op += (ULT - LT);
+		}
 		break;
 
 	case PCONV:
 		/* do pointer conversions for char and longs */
 		ml = p->in.left->in.type;
-		if( ( ml==CHAR || ml==UCHAR || ml==SHORT || ml==USHORT ) && p->in.left->in.op != ICON ) break;
+		if ((ml == CHAR || ml == UCHAR || ml == SHORT || ml == USHORT) && p->in.left->in.op != ICON)
+			break;
 
 		/* pointers all have the same representation; the type is inherited */
 
@@ -82,52 +80,48 @@ clocal(register NODE *p)
 		p->in.left->fn.cdim = p->fn.cdim;
 		p->in.left->fn.csiz = p->fn.csiz;
 		p->in.op = FREE;
-		return( p->in.left );
+		return (p->in.left);
 
 	case SCONV:
 		m = p->in.type;
 		ml = p->in.left->in.type;
-		if(m == ml)
+		if (m == ml)
 			goto clobber;
 		o = p->in.left->in.op;
-		if(m == FLOAT || m == DOUBLE) {
-			if(o==SCONV &&
-			 ml == DOUBLE &&
-			 p->in.left->in.left->in.type==m) {
+		if (m == FLOAT || m == DOUBLE) {
+			if (o == SCONV &&
+			    ml == DOUBLE &&
+			    p->in.left->in.left->in.type == m) {
 				p->in.op = p->in.left->in.op = FREE;
-				return(p->in.left->in.left);
-				}
+				return (p->in.left->in.left);
+			}
 			/* see makety() for constant conversions */
 			break;
-			}
-		if(ml == FLOAT || ml == DOUBLE){
-			if(o != FCON && o != DCON)
+		}
+		if (ml == FLOAT || ml == DOUBLE) {
+			if (o != FCON && o != DCON)
 				break;
 			ml = ISUNSIGNED(m) ? UNSIGNED : INT; /* LONG? */
-			r = block( ICON, (NODE *)NULL, (NODE *)NULL, ml, 0, 0 );
-			if( o == FCON )
-				r->tn.lval = ml == INT ?
-					(int) p->in.left->fpn.fval :
-					(unsigned) p->in.left->fpn.fval;
+			r = block(ICON, (NODE *)NULL, (NODE *)NULL, ml, 0, 0);
+			if (o == FCON)
+				r->tn.lval = ml == INT ? (int)p->in.left->fpn.fval : (unsigned)p->in.left->fpn.fval;
 			else
-				r->tn.lval = ml == INT ?
-					(int) p->in.left->dpn.dval :
-					(unsigned) p->in.left->dpn.dval;
+				r->tn.lval = ml == INT ? (int)p->in.left->dpn.dval : (unsigned)p->in.left->dpn.dval;
 			r->tn.rval = NONAME;
 			p->in.left->in.op = FREE;
 			p->in.left = r;
 			o = ICON;
-			if( m == ml )
+			if (m == ml)
 				goto clobber;
-			}
+		}
 		/* now, look for conversions downwards */
 
-		if( o == ICON ){ /* simulate the conversion here */
+		if (o == ICON) { /* simulate the conversion here */
 			CONSZ val;
 			val = p->in.left->tn.lval;
-			switch( m ){
+			switch (m) {
 			case CHAR:
-				p->in.left->tn.lval = (char) val;
+				p->in.left->tn.lval = (char)val;
 				break;
 			case UCHAR:
 				p->in.left->tn.lval = val & 0XFF;
@@ -144,69 +138,72 @@ clocal(register NODE *p)
 			case INT:
 				p->in.left->tn.lval = (int)val;
 				break;
-				}
-			p->in.left->in.type = m;
 			}
+			p->in.left->in.type = m;
+		}
 		else
 			break;
 
 	clobber:
 		p->in.op = FREE;
-		return( p->in.left );  /* conversion gets clobbered */
+		return (p->in.left); /* conversion gets clobbered */
 
 	case PVCONV:
 	case PMCONV:
-		if( p->in.right->in.op != ICON ) cerror( "bad conversion", 0);
+		if (p->in.right->in.op != ICON)
+			cerror("bad conversion", 0);
 		p->in.op = FREE;
-		return( buildtree( o==PMCONV?MUL:DIV, p->in.left, p->in.right ) );
+		return (buildtree(o == PMCONV ? MUL : DIV, p->in.left, p->in.right));
 
 	case RS:
 	case ASG RS:
 		/* convert >> to << with negative shift count */
 		/* only if type of left operand is not unsigned */
 
-		if( ISUNSIGNED(p->in.left->in.type) ) break;
-		if( p->in.right->in.op != UNARY MINUS )
-			p->in.right = buildtree( UNARY MINUS, p->in.right, NIL );
+		if (ISUNSIGNED(p->in.left->in.type))
+			break;
+		if (p->in.right->in.op != UNARY MINUS)
+			p->in.right = buildtree(UNARY MINUS, p->in.right, NIL);
 		else {
 			r = p->in.right;
 			p->in.right = p->in.right->in.left;
 			r->in.op = FREE;
 		}
-		if( p->in.op == RS ) p->in.op = LS;
-		else p->in.op = ASG LS;
+		if (p->in.op == RS)
+			p->in.op = LS;
+		else
+			p->in.op = ASG LS;
 		break;
 
 	case FLD:
 		/* make sure that the second pass does not make the
 		   descendant of a FLD operator into a doubly indexed OREG */
 
-		if( p->in.left->in.op == UNARY MUL
-				&& (r=p->in.left->in.left)->in.op == PCONV)
-			if( r->in.left->in.op == PLUS || r->in.left->in.op == MINUS ) 
-				if( ISPTR(r->in.type) ) {
-					if( ISUNSIGNED(p->in.left->in.type) )
+		if (p->in.left->in.op == UNARY MUL && (r = p->in.left->in.left)->in.op == PCONV)
+			if (r->in.left->in.op == PLUS || r->in.left->in.op == MINUS)
+				if (ISPTR(r->in.type)) {
+					if (ISUNSIGNED(p->in.left->in.type))
 						p->in.left->in.type = UCHAR;
 					else
 						p->in.left->in.type = CHAR;
 				}
 		break;
-		}
-
-	return(p);
 	}
+
+	return (p);
+}
 
 /*ARGSUSED*/
 int
 andable(NODE *p)
 {
-	return(1);  /* all names can have & taken on them */
-	}
+	return (1); /* all names can have & taken on them */
+}
 
 cendarg(void)
 { /* at the end of the arguments of a ftn, set the automatic offset */
 	autooff = AUTOINIT;
-	}
+}
 
 int
 cisreg(TWORD t)
@@ -214,24 +211,25 @@ cisreg(TWORD t)
 	/* is an automatic variable of type t OK for a register variable */
 
 #ifdef TRUST_REG_CHAR_AND_REG_SHORT
-	if( t==INT || t==UNSIGNED || t==LONG || t==ULONG	/* tbl */
-		|| t==CHAR || t==UCHAR || t==SHORT 		/* tbl */
-		|| t==USHORT || ISPTR(t)) return(1);		/* tbl */
+	if (t == INT || t == UNSIGNED || t == LONG || t == ULONG /* tbl */
+	    || t == CHAR || t == UCHAR || t == SHORT		 /* tbl */
+	    || t == USHORT || ISPTR(t))
+		return (1); /* tbl */
 #else
-	if( t==INT || t==UNSIGNED || t==LONG || t==ULONG	/* wnj */
+	if (t == INT || t == UNSIGNED || t == LONG || t == ULONG /* wnj */
 #ifdef SPRECC
-		|| t==FLOAT
+	    || t == FLOAT
 #endif
-		|| ISPTR(t)) return (1);			/* wnj */
+	    || ISPTR(t))
+		return (1); /* wnj */
 #endif
-	return(0);
-	}
+	return (0);
+}
 
 /*ARGSUSED*/
 NODE *
 offcon(OFFSZ off, TWORD t, int d, int s)
 {
-
 	/* return a node, for structure references, which is suitable for
 	   being added to a pointer of type t, in order to be off bits offset
 	   into a structure */
@@ -242,19 +240,16 @@ offcon(OFFSZ off, TWORD t, int d, int s)
 	/* in general they  are necessary for offcon, but not on VAX */
 
 	p = bcon(0);
-	p->tn.lval = off/SZCHAR;
-	return(p);
+	p->tn.lval = off / SZCHAR;
+	return (p);
+}
 
-	}
-
-
-static inwd	/* current bit offsed in word */;
-static CONSZ word	/* word being built from fields */;
+static inwd /* current bit offsed in word */;
+static CONSZ word /* word being built from fields */;
 
 int
 incode(register NODE *p, int sz)
 {
-
 	/* generate initialization code for assigning a constant c
 		to a field of width sz */
 	/* we assume that the proper alignment has been obtained */
@@ -262,15 +257,17 @@ incode(register NODE *p, int sz)
 	/* we also assume sz  < SZINT */
 
 	inoff += sz;
-	if(nerrors) return;
-	if((sz+inwd) > SZINT) cerror("incode: field > int");
-	word |= ((unsigned)(p->tn.lval<<(32-sz))) >> (32-sz-inwd);
+	if (nerrors)
+		return;
+	if ((sz + inwd) > SZINT)
+		cerror("incode: field > int");
+	word |= ((unsigned)(p->tn.lval << (32 - sz))) >> (32 - sz - inwd);
 	inwd += sz;
-	if(inoff%SZINT == 0) {
-		printf( "	.long	0x%lx\n", word);
+	if (inoff % SZINT == 0) {
+		printf("	.long	0x%lx\n", word);
 		word = inwd = 0;
-		}
 	}
+}
 
 int
 fincode(double d, int sz)
@@ -280,12 +277,11 @@ fincode(double d, int sz)
 	/* inoff is updated to have the proper final value */
 	/* on the target machine, write it out in octal! */
 
-
-	if(!nerrors)
-	printf("	%s	0%c%.20e\n", sz == SZDOUBLE ? ".double" : ".float",
-		sz == SZDOUBLE ? 'd' : 'f', d);
+	if (!nerrors)
+		printf("	%s	0%c%.20e\n", sz == SZDOUBLE ? ".double" : ".float",
+		       sz == SZDOUBLE ? 'd' : 'f', d);
 	inoff += sz;
-	}
+}
 
 int
 cinit(NODE *p, int sz)
@@ -307,8 +303,7 @@ cinit(NODE *p, int sz)
 			break;
 		l->in.op = FREE;
 		l = l->in.left;
-		l->tn.lval = l->tn.op == DCON ? (long)(l->dpn.dval) :
-			(long)(l->fpn.fval);
+		l->tn.lval = l->tn.op == DCON ? (long)(l->dpn.dval) : (long)(l->fpn.fval);
 		l->tn.rval = NONAME;
 		l->tn.op = ICON;
 		l->tn.type = INT;
@@ -318,23 +313,25 @@ cinit(NODE *p, int sz)
 	/* arrange for the initialization of p into a space of size sz */
 	/* the proper alignment has been opbtained */
 	/* inoff is updated to have the proper final value */
-	ecode( p );
+	ecode(p);
 	inoff += sz;
-	}
+}
 
 vfdzero(int n)
 { /* define n bits of zeros in a vfd */
 
-	if( n <= 0 ) return;
+	if (n <= 0)
+		return;
 
 	inoff += n;
-	if (nerrors) return;
+	if (nerrors)
+		return;
 	inwd += n;
-	if( inoff%ALINT ==0 ) {
-		printf( "	.long	0x%lx\n", word );
+	if (inoff % ALINT == 0) {
+		printf("	.long	0x%lx\n", word);
 		word = inwd = 0;
-		}
 	}
+}
 
 char *
 exname(char *p)
@@ -342,63 +339,63 @@ exname(char *p)
 	/* make a name look like an external name in the local machine */
 
 #ifndef FLEXNAMES
-	static char text[NCHNAM+1];
+	static char text[NCHNAM + 1];
 #else
-	static char text[BUFSIZ+1];
+	static char text[BUFSIZ + 1];
 #endif
 
 	register int i;
 
 	text[0] = '_';
 #ifndef FLEXNAMES
-	for( i=1; *p&&i<NCHNAM; ++i )
+	for (i = 1; *p && i < NCHNAM; ++i)
 #else
-	for( i=1; *p; ++i )
+	for (i = 1; *p; ++i)
 #endif
 		text[i] = *p++;
 
 	text[i] = '\0';
 #ifndef FLEXNAMES
-	text[NCHNAM] = '\0';  /* truncate */
+	text[NCHNAM] = '\0'; /* truncate */
 #endif
 
-	return( text );
-	}
+	return (text);
+}
 
 ctype(TWORD type)
-	{ /* map types which are not defined on the local machine */
-	switch( BTYPE(type) ){
-
+{ /* map types which are not defined on the local machine */
+	switch (BTYPE(type)) {
 	case LONG:
-		MODTYPE(type,INT);
+		MODTYPE(type, INT);
 		break;
 
 	case ULONG:
-		MODTYPE(type,UNSIGNED);
-		}
-	return( type );
+		MODTYPE(type, UNSIGNED);
 	}
+	return (type);
+}
 
-noinit() { /* curid is a variable which is defined but
-	is not initialized (and not a function );
-	This routine returns the stroage class for an uninitialized declaration */
+noinit()
+{ /* curid is a variable which is defined but
+is not initialized (and not a function );
+This routine returns the stroage class for an uninitialized declaration */
 
-	return(EXTERN);
-
-	}
+	return (EXTERN);
+}
 
 commdec(int id)
 { /* make a common declaration for id, if reasonable */
 	register struct symtab *q;
 	OFFSZ off, tsize();
 
-	if (nerrors) return;
+	if (nerrors)
+		return;
 	q = &stab[id];
-	printf( "	.comm	%s,", exname( q->sname ) );
-	off = tsize( q->stype, q->dimoff, q->sizoff );
-	printf( CONFMT, off/SZCHAR );
-	putchar( '\n' );
-	}
+	printf("	.comm	%s,", exname(q->sname));
+	off = tsize(q->stype, q->dimoff, q->sizoff);
+	printf(CONFMT, off / SZCHAR);
+	putchar('\n');
+}
 
 int
 prtdcon(register NODE *p)
@@ -434,32 +431,32 @@ prtdcon(register NODE *p)
 int
 ecode(NODE *p)
 {
-
 	/* walk the tree and write out the nodes.. */
 
-	if( nerrors ) return;
-	p2tree( p );
-	p2compile( p );
-	}
+	if (nerrors)
+		return;
+	p2tree(p);
+	p2compile(p);
+}
 
 #ifndef ONEPASS
 int
 tlen(NODE *p)
 {
-	switch(p->in.type) {
-		case CHAR:
-		case UCHAR:
-			return(1);
-			
-		case SHORT:
-		case USHORT:
-			return(SZSHORT/SZCHAR);
-			
-		case DOUBLE:
-			return(SZDOUBLE/SZCHAR);
-			
-		default:
-			return(SZINT/SZCHAR);
-		}
+	switch (p->in.type) {
+	case CHAR:
+	case UCHAR:
+		return (1);
+
+	case SHORT:
+	case USHORT:
+		return (SZSHORT / SZCHAR);
+
+	case DOUBLE:
+		return (SZDOUBLE / SZCHAR);
+
+	default:
+		return (SZINT / SZCHAR);
 	}
+}
 #endif
