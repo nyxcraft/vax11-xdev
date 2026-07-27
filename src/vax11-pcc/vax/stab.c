@@ -15,6 +15,27 @@ static char *sccsid ="@(#)stab.c	1.13 (Berkeley) 12/11/87";
 #include <stab.h>
 
 #define private static
+
+/* host: forward-declare the file-static helpers that are CALLED before they
+ * are defined.  A K&R call site with no declaration in scope implies an
+ * extern int, which then conflicts with the static definition further down.
+ * Declaring them here keeps every one of them private, as intended. */
+private int entertype();
+private int geninfo();
+private int genstruct();
+private int gentype();
+private int inittypes();
+private int maketype();
+private int old_fixarg();
+private int old_outstab();
+private int old_pfstab();
+private int old_plcstab();
+private int old_poffs();
+private int old_prcstab();
+private int old_psline();
+private int old_pstab();
+private int old_pstabdot();
+
 #define and &&
 #define or ||
 #define not !

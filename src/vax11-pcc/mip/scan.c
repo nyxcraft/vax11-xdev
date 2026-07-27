@@ -64,7 +64,10 @@ char * lxgcp;
 extern int proflg;
 extern int gdebug;
 extern void fpe();
+
+#ifdef vax
 struct sigvec fpe_sigvec;
+#endif
 int oldway;		/* allocate storage so lint will compile as well */
 #ifndef LINT
 extern int lastloc;
@@ -157,7 +160,9 @@ mainp1( argc, argv ) int argc; char *argv[]; {  /* control multiple files */
 
 	/* dimension table initialization */
 
-	dimtab[NULL] = 0;
+	/* host: NULL here is the TYPE CODE zero, not a pointer.  K&R's NULL was
+	 * plain 0 and indexed fine; glibc's is (void *)0 and does not. */
+	dimtab[0] = 0;
 	dimtab[CHAR] = SZCHAR;
 	dimtab[INT] = SZINT;
 	dimtab[FLOAT] = SZFLOAT;
@@ -172,8 +177,16 @@ mainp1( argc, argv ) int argc; char *argv[]; {  /* control multiple files */
 	curdim = 16;
 	reached = 1;
 
+	/* Catching SIGFPE matters: the compiler folds floating constants with
+	 * the HOST's arithmetic, so an overflow in the source becomes a trap
+	 * here rather than a diagnostic.  sigvec is the 4.2BSD interface and
+	 * does not exist on the host; signal(2) installs the same handler. */
+#ifdef vax
 	fpe_sigvec.sv_handler = fpe;
 	(void) sigvec(SIGFPE, &fpe_sigvec, (struct sigvec *) NULL);
+#else
+	(void) signal(SIGFPE, (void (*)(int))fpe);
+#endif
 
 	(void) yyparse();
 	yyaccpt();
