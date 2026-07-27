@@ -196,13 +196,28 @@ with the cross compiler and one differently, or instrument `tshape` to print the
 shape it was asked for and compare against the host build.  That is the next
 piece of work and it is a real one, not a loose end.
 
-### The bug that blocks it: `&=` emits no code
+### It bootstraps, and it is stable
+
+    stage 1   our cross vax11-pcc (CSRG source, runs on the host)
+    stage 2   3BSD pcc compiled by stage 1        94897 bytes
+    stage 3   3BSD pcc compiled by stage 2        95853 bytes   (under apsim)
+    stage 4   3BSD pcc compiled by stage 3        95853 bytes   (under apsim)
+
+    stage 3 vs stage 4:  all 16 assembly files identical
+                         binaries BYTE-IDENTICAL
+
+Stage 2 and stage 3 differ, and should: stage 2 was built by the CSRG compiler
+and stage 3 by 3BSD's, which are different compilers making different code.  The
+fixpoint is stage 3 against stage 4 -- a compiler compiled by itself producing
+exactly itself -- and that is the traditional test of a stable bootstrap.
+
+### The bug that had to be fixed first: `&=` emitted no code
 
 Bisected from the stage-2 failure.  The emitted loop for
 
     REGLOOP(j){ busy[j] &= ~TBUSY; }
 
-is an empty loop -- counter, compare, increment, branch, and no body.  So the
+was an empty loop -- counter, compare, increment, branch, and no body.  So the
 "temporarily busy" bit is never cleared, `tshape` then refuses every register
 because `busy[r] <= 1` is false, and the search in `allo.c` dies with
 `cannot reclaim`.
