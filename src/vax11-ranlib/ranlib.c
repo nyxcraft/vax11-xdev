@@ -36,6 +36,34 @@
 #include <time.h>
 #include <unistd.h>
 
+/* The date stamped on the symbol directory.  ranlib has always written the
+ * current time here, and that is still what happens by default; the variable
+ * is honoured because otherwise two runs over the same input produce
+ * different files whenever they straddle a second boundary.  That is a real
+ * and intermittent difference, not a theoretical one -- it is what made the
+ * idempotency test fail about one run in three.
+ *
+ * SOURCE_DATE_EPOCH is the usual reproducible-builds convention, so a build
+ * that already sets it gets byte-identical archives without asking. */
+static time_t
+dir_date(void)
+{
+	const char *e = getenv("SOURCE_DATE_EPOCH");
+	char *end;
+	long v;
+
+	if (!e || !*e)
+		return time(NULL);
+
+	v = strtol(e, &end, 10);
+
+	if (*end || v < 0)
+		return time(NULL);
+
+	return (time_t)v;
+}
+
+
 #include "a.out.h"
 #include "vaxar.h"
 
@@ -536,7 +564,7 @@ do_archive(const char *path)
 
 		memset(h, 0, sizeof h);
 		strncpy((char *)h, AR_BSD_SYM, AR_OLD_NAMELEN);
-		ple32(h + 16, (uint32_t)time(NULL));
+		ple32(h + 16, (uint32_t)dir_date());
 		ple32(h + 24, 0100644);
 		ple32(h + 28, (uint32_t)dirlen);
 		fwrite(h, 1, sizeof h, out);
@@ -548,7 +576,7 @@ do_archive(const char *path)
 		memset(h, ' ', AR_HDRSZ);
 		memcpy(h + ARH_NAME, fmt == AR_SYSV ? AR_SYSV_SYM : AR_BSD_SYM,
 		       strlen(fmt == AR_SYSV ? AR_SYSV_SYM : AR_BSD_SYM));
-		k = snprintf(t, sizeof t, "%ld", (long)time(NULL));
+		k = snprintf(t, sizeof t, "%ld", (long)dir_date());
 		memcpy(h + ARH_DATE, t, (size_t)k);
 		memcpy(h + ARH_UID, "0", 1);
 		memcpy(h + ARH_GID, "0", 1);

@@ -5,6 +5,12 @@
 here=$(cd "$(dirname "$0")" && pwd)
 BIN="$here/../../../bin"
 AR="$BIN/vax11-ar" RL="$BIN/vax11-ranlib" AS="$BIN/vax11-as"
+
+# Pin the clock for the whole suite.  ranlib stamps the symbol directory with
+# the current time, so two runs that straddle a second boundary differ for a
+# reason none of these tests is trying to measure -- which is what made the
+# idempotency check fail about one run in three.
+SOURCE_DATE_EPOCH=1000000000; export SOURCE_DATE_EPOCH
 fail=0
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
@@ -125,6 +131,20 @@ printf 'not an object\n' > "$tmp/plain.txt"
 got=$("$AR" t "$tmp/empty.a" | tr '\n' ' ')
 [ "$got" = "plain.txt " ] && ok empty "a non-object member indexes to nothing, harmlessly" \
 			  || bad empty "lists [$got]"
+
+# ---- SOURCE_DATE_EPOCH really is what pins it ---------------------------
+# Proves the mechanism rather than just benefiting from it: same epoch twice
+# must be byte-identical, and a different epoch must actually change the file.
+# Without the second half, a ranlib that ignored the variable entirely would
+# still pass the idempotency check whenever the clock happened to cooperate.
+cp "$tmp/bsd-portable.a" "$tmp/e1.a"; cp "$tmp/bsd-portable.a" "$tmp/e2.a"
+cp "$tmp/bsd-portable.a" "$tmp/e3.a"
+SOURCE_DATE_EPOCH=1000000000 "$RL" "$tmp/e1.a"
+SOURCE_DATE_EPOCH=1000000000 "$RL" "$tmp/e2.a"
+SOURCE_DATE_EPOCH=1400000000 "$RL" "$tmp/e3.a"
+cmp -s "$tmp/e1.a" "$tmp/e2.a" && ! cmp -s "$tmp/e1.a" "$tmp/e3.a" \
+	&& ok epoch "the stamp follows SOURCE_DATE_EPOCH, and nothing else moves" \
+	|| bad epoch "the epoch does not control the directory date"
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"
 exit $fail
