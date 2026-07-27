@@ -1,0 +1,7 @@
+=== exit status: 1
+=== flags: <none>
+=== diagnostics
+Assembler:
+"err-redef.s", line 6: dup redefined
+=== object
+  <no object file produced>

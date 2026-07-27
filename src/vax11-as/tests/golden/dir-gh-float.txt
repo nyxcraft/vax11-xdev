@@ -1,0 +1,45 @@
+=== exit status: 0
+=== flags: --std=bsd41c
+=== diagnostics
+Assembler:
+"dir-gh-float.s", line 3: WARNING: Converting from d_float to g_float: mixs exponent formats
+Assembler:
+"dir-gh-float.s", line 4: WARNING: Converting from d_float to g_float: mixs exponent formats
+Assembler:
+"dir-gh-float.s", line 5: WARNING: Converting from d_float to h_float: mixs exponent formats
+Assembler:
+"dir-gh-float.s", line 6: WARNING: Converting from d_float to h_float: mixs exponent formats
+Assembler:
+"dir-gh-float.s", line 3: WARNING: Converting from d_float to g_float: mixs exponent formats
+Assembler:
+"dir-gh-float.s", line 4: WARNING: Converting from d_float to g_float: mixs exponent formats
+Assembler:
+"dir-gh-float.s", line 5: WARNING: Converting from d_float to h_float: mixs exponent formats
+Assembler:
+"dir-gh-float.s", line 6: WARNING: Converting from d_float to h_float: mixs exponent formats
+=== object
+file size 120
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   84
+  a_data   0
+  a_bss    0
+  a_syms   0
+  a_entry  0
+  a_trsize 0
+  a_drsize 0
+text segment (84 bytes)
+  0000  10 40 00 00 00 00 00 00 24 c0 00 00 00 00 00 00 |.@......$.......|
+  0010  01 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 |.@..............|
+  0020  02 c0 00 40 00 00 00 00 00 00 00 00 00 00 00 00 |...@............|
+  0030  c0 40 00 00 c0 40 00 00 00 00 00 00 08 07 06 05 |.@...@..........|
+  0040  04 03 02 01 00 00 00 00 00 00 00 00 fd 50 08 50 |.............P.P|
+  0050  fd 70 08 52                                     |.p.R|
+data segment (0 bytes)
+  <empty>
+relocation (0 text + 0 data records)
+  <none>
+symbol table (0 bytes, 12-byte entries, 0 symbols)
+  <none>
+string table (4 bytes)
+  <empty>

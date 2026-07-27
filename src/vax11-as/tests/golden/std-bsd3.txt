@@ -1,0 +1,28 @@
+=== exit status: 0
+=== flags: --std=bsd3
+=== diagnostics
+  <none>
+=== object
+file size 128
+exec header
+  a_magic  0410 (NMAGIC)
+  a_text   40
+  a_data   8
+  a_bss    4
+  a_syms   48
+  a_entry  0
+  a_trsize 0
+  a_drsize 0
+text segment (40 bytes)
+  0000  d0 01 50 80 40 00 00 cc 3e cc cc 80 40 00 00 00 |..P.@...>...@...|
+  0010  00 00 00 cc 3e cc cc cc cc cd cc 50 08 50 50 8f |....>......P.PP.|
+  0020  ff ff ff ff 51 00 00 00                         |....Q...|
+data segment (8 bytes)
+  0000  44 33 22 11 01 00 00 00                         |D3".....|
+relocation (0 text + 0 data records)
+  <none>
+symbol table (48 bytes, 16-byte entries, 3 symbols)
+  entry                    TEXT|EXT     other=0 desc=0 value=0x00000000
+  cblk                     UNDF|EXT     other=0 desc=0 value=0x00000008
+  lblk                     BSS          other=0 desc=0 value=0x00000408
+string table (0 bytes)

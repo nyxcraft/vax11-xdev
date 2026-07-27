@@ -1,0 +1,29 @@
+=== exit status: 0
+=== flags: --std=bsd41
+=== diagnostics
+  <none>
+=== object
+file size 136
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   40
+  a_data   8
+  a_bss    4
+  a_syms   36
+  a_entry  0
+  a_trsize 0
+  a_drsize 0
+text segment (40 bytes)
+  0000  d0 01 50 80 40 00 00 cc 3e cd cc 80 40 00 00 00 |..P.@...>...@...|
+  0010  00 00 00 cc 3e cc cc cc cc cd cc 50 08 50 50 8f |....>......P.PP.|
+  0020  cc 3e cd cc 51 00 00 00                         |.>..Q...|
+data segment (8 bytes)
+  0000  44 33 22 11 01 00 00 00                         |D3".....|
+relocation (0 text + 0 data records)
+  <none>
+symbol table (36 bytes, 12-byte entries, 3 symbols)
+  entry                    TEXT|EXT     other=0 desc=0 value=0x00000000
+  cblk                     UNDF|EXT     other=0 desc=0 value=0x00000008
+  lblk                     BSS          other=0 desc=0 value=0x00000030
+string table (20 bytes)
+  entry cblk lblk

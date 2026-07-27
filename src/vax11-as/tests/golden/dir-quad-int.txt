@@ -1,0 +1,27 @@
+=== exit status: 0
+=== flags: --std=bsd41c
+=== diagnostics
+  <none>
+=== object
+file size 76
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   40
+  a_data   0
+  a_bss    0
+  a_syms   0
+  a_entry  0
+  a_trsize 0
+  a_drsize 0
+text segment (40 bytes)
+  0000  01 00 00 00 00 00 00 00 ff ff ff ff 00 00 00 00 |................|
+  0010  88 77 66 55 44 33 22 11 01 00 00 00 00 00 00 00 |.wfUD3".........|
+  0020  00 00 00 00 00 00 00 00                         |........|
+data segment (0 bytes)
+  <empty>
+relocation (0 text + 0 data records)
+  <none>
+symbol table (0 bytes, 12-byte entries, 0 symbols)
+  <none>
+string table (4 bytes)
+  <empty>

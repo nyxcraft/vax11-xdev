@@ -1,0 +1,28 @@
+=== exit status: 1
+=== flags: <none>
+=== diagnostics
+Assembler:
+"dir-org.s", line 8: Caution: absolute origins.
+
+=== object
+file size 56
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   20
+  a_data   0
+  a_bss    0
+  a_syms   0
+  a_entry  0
+  a_trsize 0
+  a_drsize 0
+text segment (20 bytes)
+  0000  11 00 00 00 00 00 00 00 22 00 00 00 00 00 00 00 |........".......|
+  0010  66 55 44 33                                     |fUD3|
+data segment (0 bytes)
+  <empty>
+relocation (0 text + 0 data records)
+  <none>
+symbol table (0 bytes, 12-byte entries, 0 symbols)
+  <none>
+string table (4 bytes)
+  <empty>

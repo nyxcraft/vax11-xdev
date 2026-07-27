@@ -1,0 +1,34 @@
+=== exit status: 0
+=== flags: -J
+=== diagnostics
+Assembler:
+"flag-j.s", line 11: WARNING: .align 3 in any segment is NOT preserved by the loader
+Assembler:
+"flag-j.s", line 11: WARNING: .align 3 converted to .align 2
+=== object
+file size 305
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   216
+  a_data   4
+  a_bss    0
+  a_syms   24
+  a_entry  0
+  a_trsize 16
+  a_drsize 0
+text segment (216 bytes)
+  0000  17 ef c8 00 00 00 00 00 00 00 00 00 00 00 00 00 |................|
+  0010  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 |................|
+  *
+  00c0  00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 |................|
+  00d0  01 d1 00 00 00 00 00 00                         |........|
+data segment (4 bytes)
+  0000  44 33 22 11                                     |D3".|
+relocation (2 text + 0 data records)
+  text 0x00000002 long pcrel local  seg=4
+  text 0x000000d1 long -     local  seg=4
+symbol table (24 bytes, 12-byte entries, 2 symbols)
+  gsym                     TEXT|EXT     other=0 desc=0 value=0x00000000
+  fwd                      TEXT         other=0 desc=0 value=0x000000ce
+string table (13 bytes)
+  gsym fwd

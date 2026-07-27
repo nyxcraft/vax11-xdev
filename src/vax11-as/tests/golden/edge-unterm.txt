@@ -1,0 +1,26 @@
+=== exit status: 0
+=== flags: <none>
+=== diagnostics
+Assembler:
+"edge-unterm.s", line 1: WARNING: New line embedded in a string constant.
+=== object
+file size 52
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   16
+  a_data   0
+  a_bss    0
+  a_syms   0
+  a_entry  0
+  a_trsize 0
+  a_drsize 0
+text segment (16 bytes)
+  0000  6e 65 76 65 72 20 63 6c 6f 73 65 64 0a 00 00 00 |never closed....|
+data segment (0 bytes)
+  <empty>
+relocation (0 text + 0 data records)
+  <none>
+symbol table (0 bytes, 12-byte entries, 0 symbols)
+  <none>
+string table (4 bytes)
+  <empty>

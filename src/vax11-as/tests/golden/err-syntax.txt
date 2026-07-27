@@ -1,0 +1,18 @@
+=== exit status: 1
+=== flags: <none>
+=== diagnostics
+Assembler:
+"err-syntax.s", line 4: "this_is_not_an_instruction" is not followed by a ':' for a label definition
+"err-syntax.s", line 5: Too few arguments
+"err-syntax.s", line 6: More than 6 arguments
+"err-syntax.s", line 7: Illegal register
+"err-syntax.s", line 7: Too few arguments
+"err-syntax.s", line 7: Unrecognized instruction or directive
+"err-syntax.s", line 8: token expected
+"err-syntax.s", line 9: Bad expression syntax
+"err-syntax.s", line 10: right parenthesis expected
+"err-syntax.s", line 11: "" is not followed by a ':' for a label definition
+"err-syntax.s", line 12: arg 2, modifying a constant
+"err-syntax.s", line 13: arg 1, branch displacement must be an expression
+=== object
+  <no object file produced>

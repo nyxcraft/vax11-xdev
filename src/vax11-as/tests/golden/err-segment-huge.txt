@@ -1,0 +1,8 @@
+=== exit status: 1
+=== flags: <none>
+=== diagnostics
+Assembler:
+"err-segment-huge.s", line 8: Segment too large for a 32-bit a.out (text 4294967300, data 0 bytes)
+=== object
+file size 0
+TRUNCATED: shorter than an exec header

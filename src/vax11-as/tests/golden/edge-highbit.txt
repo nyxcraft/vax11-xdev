@@ -1,0 +1,9 @@
+=== exit status: 1
+=== flags: <none>
+=== diagnostics
+Assembler:
+"edge-highbit.s", line 4: Illegal character mapped: 52, char read:(octal) 37777777703
+"edge-highbit.s", line 4: Illegal character mapped: 52, char read:(octal) 37777777651
+"edge-highbit.s", line 3: "no" is not followed by a ':' for a label definition
+=== object
+  <no object file produced>

@@ -1,0 +1,38 @@
+=== exit status: 0
+=== flags: <none>
+=== diagnostics
+  <none>
+=== object
+file size 303
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   24
+  a_data   0
+  a_bss    40
+  a_syms   120
+  a_entry  0
+  a_trsize 32
+  a_drsize 0
+text segment (24 bytes)
+  0000  34 12 00 00 38 12 00 00 00 00 00 00 18 00 00 00 |4...8...........|
+  0010  00 00 00 00 14 00 00 00                         |........|
+data segment (0 bytes)
+  <empty>
+relocation (4 text + 0 data records)
+  text 0x00000008 long -     extern sym=1
+  text 0x0000000c long -     local  seg=8
+  text 0x00000010 long -     extern sym=7
+  text 0x00000014 long -     local  seg=4
+symbol table (120 bytes, 12-byte entries, 10 symbols)
+  exported                 TEXT|EXT     other=0 desc=0 value=0x00000000
+  commonblk                UNDF|EXT     other=0 desc=0 value=0x00000010
+  commonbig                UNDF|EXT     other=0 desc=0 value=0x00000400
+  localbss                 BSS          other=0 desc=0 value=0x00000018
+  localbss2                BSS          other=0 desc=0 value=0x00000038
+  absval                   ABS          other=0 desc=0 value=0x00001234
+  derived                  ABS          other=0 desc=0 value=0x00001238
+  fwddecl                  UNDF|EXT     other=0 desc=0 value=0x00000000
+  notexported              TEXT         other=0 desc=0 value=0x00000014
+  lsymval                  ABS          other=0 desc=0 value=0x00000063
+string table (95 bytes)
+  exported commonblk commonbig localbss localbss2 absval derived fwddecl notexported lsymval

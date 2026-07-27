@@ -1,0 +1,8 @@
+=== exit status: 1
+=== flags: <none>
+=== diagnostics
+Assembler:
+"err-reloc-type.s", line 9: Relocation error
+"err-reloc-type.s", line 10: Relocation error
+=== object
+  <no object file produced>

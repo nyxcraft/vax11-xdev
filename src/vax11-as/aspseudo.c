@@ -1,21 +1,37 @@
 /* Copyright (c) 1980 Regents of the University of California */
-static	char sccsid[] = "@(#)aspseudo.c 4.3 8/16/80";
+static char sccsid[] = "@(#)aspseudo.c 4.3 8/16/80";
 #include <stdio.h>
 #include "as.h"
 
-#define	OP(name, opcode, nargs, arg1, arg2, arg3, arg4, arg5, arg6) \
-	{ \
-		name, (opcode)&0xff, nargs, arg1, arg2, arg3, arg4, arg5, arg6, \
-		(nargs == 0 ? INST0:INSTn), \
-		{ (char)(((opcode)>>8)==2 ? 0xff : ((opcode)>>8)==1 ? 0xfd : 0), 0, 0 }, \
+/*
+ * aspseudo.c -- the name table: directives, registers, jxxx forms, instructions.
+ *
+ * One array, instab[], holding every name the assembler recognises, which
+ * syminstall installs into the symbol table at startup.  The PSEUDO entries are
+ * directives, register names and the jxxx pseudo-branches; the OP entries are
+ * the machine instructions, included verbatim from the shared operand-signature
+ * tables in src/common (instrs and instrs.esc, the latter being the 0xFD-escape
+ * G/H floating instructions).  Those two files are the single source of truth
+ * shared with das and apsim, so the opcode table is never duplicated.
+ */
+
+#define OP(name, opcode, nargs, arg1, arg2, arg3, arg4, arg5, arg6)                          \
+	{                                                                                    \
+		name, (opcode) & 0xff, nargs, arg1, arg2, arg3, arg4, arg5, arg6,            \
+			(nargs == 0 ? INST0 : INSTn),                                        \
+			{(char)(((opcode) >> 8) == 2 ? 0xff : ((opcode) >> 8) == 1 ? 0xfd    \
+										   : 0),     \
+			 0, 0},                                                              \
 		/* I_pad[0] = 2-byte escape prefix: 0xFD (ESCD, G/H) or 0xFF (ESCF, bug*) */ \
 	}
-#define	PSEUDO(name, type, tag) \
-	{ \
-		name, type, 0,   0, 0, 0, 0, 0, 0, \
-		tag \
+#define PSEUDO(name, type, tag)                  \
+	{                                        \
+		name, type, 0, 0, 0, 0, 0, 0, 0, \
+			tag                      \
 	}
 
+/* Hand-laid table: the column layout is the documentation. */
+/* clang-format off */
 readonly struct Instab instab[] = {
 PSEUDO(".space",	0,	ISPACE),
 PSEUDO(".fill",		0,	IFILL),
@@ -105,3 +121,4 @@ PSEUDO("jlbs",		0xe8,	IJXXX),
 
 0
 };
+/* clang-format on */

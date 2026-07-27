@@ -23,7 +23,15 @@ $(OBJS): $(HDRS)
 %.o: %.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 
+# Golden-file regression suite; see tests/README.md.  `check-regen' re-blesses
+# the goldens -- read the resulting diff before committing it.
+check test: $(TARGET)
+	cd tests && ./run.sh
+
+check-regen: $(TARGET)
+	cd tests && ./run.sh --regen
+
 clean:
 	rm -f $(OBJS) $(TARGET)
 
-.PHONY: all clean
+.PHONY: all clean check test check-regen

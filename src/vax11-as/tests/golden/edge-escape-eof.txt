@@ -1,0 +1,27 @@
+=== exit status: 0
+=== flags: <none>
+=== diagnostics
+Assembler:
+"edge-escape-eof.s", line 1: WARNING: New line embedded in a string constant.
+=== object
+file size 56
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   20
+  a_data   0
+  a_bss    0
+  a_syms   0
+  a_entry  0
+  a_trsize 0
+  a_drsize 0
+text segment (20 bytes)
+  0000  74 72 61 69 6c 69 6e 67 20 65 73 63 61 70 65 20 |trailing escape |
+  0010  5c 0a 00 00                                     |\...|
+data segment (0 bytes)
+  <empty>
+relocation (0 text + 0 data records)
+  <none>
+symbol table (0 bytes, 12-byte entries, 0 symbols)
+  <none>
+string table (4 bytes)
+  <empty>

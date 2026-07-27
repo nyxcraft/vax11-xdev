@@ -1,0 +1,29 @@
+=== exit status: 0
+=== flags: <none>
+=== diagnostics
+  <none>
+=== object
+file size 134
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   12
+  a_data   0
+  a_bss    0
+  a_syms   60
+  a_entry  0
+  a_trsize 0
+  a_drsize 0
+text segment (12 bytes)
+  0000  11 11 11 11 22 22 22 22 33 33 33 33             |....""""3333|
+data segment (0 bytes)
+  <empty>
+relocation (0 text + 0 data records)
+  <none>
+symbol table (60 bytes, 12-byte entries, 5 symbols)
+  source.c                 stab(0x64)   other=0 desc=0 value=0x00000000
+  <bad strx 0>             stab(0x44)   other=0 desc=7 value=0x00000000
+  <bad strx 0>             stab(0x44)   other=0 desc=9 value=0x00000008
+  localvar                 stab(0x80)   other=0 desc=1 value=0x00000004
+  func:F1                  stab(0x24)   other=0 desc=0 value=0x00000000
+string table (30 bytes)
+  source.c localvar func:F1

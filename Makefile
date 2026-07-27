@@ -18,6 +18,7 @@ $(TOOLS):
 # tier (src/vax11-apsim/tests/netbsd/rescue.sh) needs downloaded binary sets and
 # is run separately -- see that directory's fetch-sets.sh.
 check test: all
+	$(MAKE) -C src/vax11-as check
 	$(MAKE) -C src/vax11-ar check
 	$(MAKE) -C src/vax11-ranlib check
 	$(MAKE) -C src/vax11-nm check

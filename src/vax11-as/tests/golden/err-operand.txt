@@ -1,0 +1,15 @@
+=== exit status: 1
+=== flags: <none>
+=== diagnostics
+Assembler:
+"err-operand.s", line 4: arg 2, modifying a constant
+"err-operand.s", line 5: arg 1, addressing a register
+"err-operand.s", line 6: arg 1, addressing an immediate operand
+"err-operand.s", line 7: Too few arguments
+"err-operand.s", line 7: Unrecognized instruction or directive
+"err-operand.s", line 8: arg 1, indexing a constant
+"err-operand.s", line 9: arg 1, PC used as index
+"err-operand.s", line 10: Too many arguments
+"err-operand.s", line 11: Too few arguments
+=== object
+  <no object file produced>

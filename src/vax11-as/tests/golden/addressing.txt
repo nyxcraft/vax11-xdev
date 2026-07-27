@@ -1,0 +1,37 @@
+=== exit status: 0
+=== flags: <none>
+=== diagnostics
+  <none>
+=== object
+file size 229
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   136
+  a_data   0
+  a_bss    0
+  a_syms   12
+  a_entry  0
+  a_trsize 40
+  a_drsize 0
+text segment (136 bytes)
+  0000  d0 00 50 d0 3f 50 d0 8f 40 00 00 00 50 d0 8f ff |..P.?P..@...P...|
+  0010  ff ff ff 50 d0 51 52 d0 61 52 d0 71 52 d0 81 52 |...P.QR.aR.qR..R|
+  0020  d0 91 52 d0 a1 04 52 d0 c1 e8 03 52 d0 e1 a0 86 |..R...R....R....|
+  0030  01 00 52 d0 b1 04 52 d0 a1 04 52 d0 a1 04 52 d0 |..R...R...R...R.|
+  0040  a1 04 52 d0 43 ef b6 ff ff ff 50 d0 43 a1 04 50 |..R.C.....P.C..P|
+  0050  d0 9f 00 01 00 00 50 d0 ef a3 ff ff ff 50 d0 ff |......P......P..|
+  0060  9c ff ff ff 50 9e ef 95 ff ff ff 50 df ef 8e ff |....P......P....|
+  0070  ff ff d4 50 7d 50 52 90 01 50 b0 01 50 c1 50 51 |...P}PR..P..P.PQ|
+  0080  52 d5 50 01 04 00 00 00                         |R.P.....|
+data segment (0 bytes)
+  <empty>
+relocation (5 text + 0 data records)
+  text 0x00000046 long pcrel local  seg=4
+  text 0x00000059 long pcrel local  seg=4
+  text 0x00000060 long pcrel local  seg=4
+  text 0x00000067 long pcrel local  seg=4
+  text 0x0000006e long pcrel local  seg=4
+symbol table (12 bytes, 12-byte entries, 1 symbols)
+  base                     TEXT         other=0 desc=0 value=0x00000000
+string table (9 bytes)
+  base

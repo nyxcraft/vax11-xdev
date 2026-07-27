@@ -1,0 +1,39 @@
+=== exit status: 0
+=== flags: <none>
+=== diagnostics
+  <none>
+=== object
+file size 252
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   84
+  a_data   4
+  a_bss    0
+  a_syms   60
+  a_entry  0
+  a_trsize 40
+  a_drsize 8
+text segment (84 bytes)
+  0000  11 00 00 00 07 00 00 00 3c 00 00 00 02 00 00 00 |........<.......|
+  0010  02 00 00 00 04 00 00 00 0d 00 00 00 09 00 00 00 |................|
+  0020  fe ff ff ff 30 00 00 00 03 00 00 00 f3 ff ff ff |....0...........|
+  0030  f4 ff ff ff 16 00 00 00 22 00 00 00 09 00 00 00 |........".......|
+  0040  40 00 00 00 48 00 00 00 3c 00 00 00 00 00 00 00 |@...H...<.......|
+  0050  10 00 00 00                                     |....|
+data segment (4 bytes)
+  0000  54 00 00 00                                     |T...|
+relocation (5 text + 1 data records)
+  text 0x00000040 long -     local  seg=4
+  text 0x00000044 long -     local  seg=4
+  text 0x00000048 long -     local  seg=4
+  text 0x0000004c long -     extern sym=3
+  text 0x00000050 long -     extern sym=3
+  data 0x00000000 long -     local  seg=6
+symbol table (60 bytes, 12-byte entries, 5 symbols)
+  a                        ABS          other=0 desc=0 value=0x0000000c
+  b                        ABS          other=0 desc=0 value=0x00000005
+  lbl                      TEXT         other=0 desc=0 value=0x00000040
+  extsym                   UNDF|EXT     other=0 desc=0 value=0x00000000
+  dlbl                     DATA         other=0 desc=0 value=0x00000054
+string table (24 bytes)
+  a b lbl extsym dlbl

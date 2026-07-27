@@ -1,0 +1,44 @@
+=== exit status: 0
+=== flags: -C
+=== diagnostics
+Assembler:
+"flag-C.s", line 11: WARNING: .align 3 in any segment is NOT preserved by the loader
+Assembler:
+"flag-C.s", line 11: WARNING: .align 3 converted to .align 2
+Assembly of files: flag-C.s
+NOT using Virtual Memory for the interpass temporary file.
+181 hashing collisions
+476 hash table accesses
+3 values entered in the hash table
+8200 byte length of the temporary file
+5 symbols in the symbol table
+1 labels in the symbol table
+0 forgotten symbols
+9 iterations through all symbols to remove jxxxes
+0 jumps resolved via tunnelling
+=== object
+file size 293
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   212
+  a_data   4
+  a_bss    0
+  a_syms   24
+  a_entry  0
+  a_trsize 8
+  a_drsize 0
+text segment (212 bytes)
+  0000  31 c8 00 00 00 00 00 00 00 00 00 00 00 00 00 00 |1...............|
+  0010  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 |................|
+  *
+  00c0  00 00 00 00 00 00 00 00 00 00 00 01 01 cd 00 00 |................|
+  00d0  00 00 00 00                                     |....|
+data segment (4 bytes)
+  0000  44 33 22 11                                     |D3".|
+relocation (1 text + 0 data records)
+  text 0x000000cd long -     local  seg=4
+symbol table (24 bytes, 12-byte entries, 2 symbols)
+  gsym                     TEXT|EXT     other=0 desc=0 value=0x00000000
+  fwd                      TEXT         other=0 desc=0 value=0x000000cb
+string table (13 bytes)
+  gsym fwd

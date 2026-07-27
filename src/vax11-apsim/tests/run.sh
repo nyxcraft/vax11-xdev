@@ -34,6 +34,41 @@ run pgrp     run      jcpgrp
 run stop     stopcont jcstop
 run shell    shell    jcshell
 
+# Assembler, no simulator: the object file must not depend on how long the
+# source PATHNAME is.  The scanner injects the name as a STRING token, and it
+# used to do so without the MAXSTRLG clamp every other producer applies; the
+# oversized length then overflowed struct strdesc's length field and the
+# parser wrote its NUL terminator outside UDotsname, silently corrupting the
+# generated code.  Roughly half of all path lengths produced a wrong .out (a
+# few segfaulted).  Assemble the same file through progressively longer paths
+# and require every result to equal the short-path one.
+printf '%-8s ' aspath
+lp_tmp=$(mktemp -d) || exit 1
+"$AS" -o "$lp_tmp/ref" "$here/intalu.s"
+lp_want=$(sha256sum < "$lp_tmp/ref" | cut -d' ' -f1)
+lp_bad=""
+lp_dir=$lp_tmp
+while [ ${#lp_dir} -lt 700 ]; do
+	lp_dir=$lp_dir/ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+	mkdir -p "$lp_dir" || break
+	cp "$here/intalu.s" "$lp_dir/a.s"
+	rm -f "$lp_tmp/o"
+	lp_rc=0
+	"$AS" -o "$lp_tmp/o" "$lp_dir/a.s" >/dev/null 2>&1 || lp_rc=$?
+	if [ -f "$lp_tmp/o" ]; then
+		lp_got=$(sha256sum < "$lp_tmp/o" | cut -d' ' -f1)
+	else
+		lp_got=none
+	fi
+	[ "$lp_rc" = 0 ] && [ "$lp_got" = "$lp_want" ] || lp_bad="$lp_bad ${#lp_dir}(rc=$lp_rc)"
+done
+rm -rf "$lp_tmp"
+if [ -z "$lp_bad" ]; then
+	echo "ok    object file is identical through source paths up to 700 chars"
+else
+	echo "FAIL  wrong/failed output at path lengths:$lp_bad"; fail=1
+fi
+
 # SVR2 shared memory: the child writes through a FRESH attachment (by id,
 # after fork) and detaches before the parent attaches -- the bytes can only
 # arrive via the host SysV segment the guest page table points into

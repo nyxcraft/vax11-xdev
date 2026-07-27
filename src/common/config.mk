@@ -1,18 +1,27 @@
 # Shared build configuration for the VAX-11 host tools (as / das / apsim).
 #
-# The as/das sources are vintage (K&R-era) C; apsim is modern C.  The COMPAT
-# flags below build the whole set cleanly on a current host compiler:
+# All three tools are now ANSI C: as was converted from its 1980 K&R form (every
+# definition prototyped, every call site declared, style(9) layout under
+# src/vax11-as/.clang-format, matching apsim).  COMPAT is what as and das build
+# with; apsim sets its own flags in its Makefile.
 #   -std=gnu17  modern C in the GNU dialect.  gnu17 (not strict c17) keeps
 #               __STRICT_ANSI__ unset, so glibc still exposes the POSIX.1-2008 /
 #               BSD library surface the tools use (openat & the *at family,
 #               readlink, strdup, pread, clock_nanosleep, AT_*/O_*/CLD_* ...);
 #               it also makes our mixed declarations, __VA_ARGS__ and long long
 #               the standard features they now are rather than gnu89 extensions.
-#   -fcommon    the vintage as/das globals rely on tentative-definition merging
+#   -fcommon    the as/das globals still rely on tentative-definition merging
 #               (apsim no longer does -- its globals are single-sourced)
 #   -fwrapv / -fno-strict-aliasing  signed-overflow wrap + type-punning the
 #               interpreters depend on (UB in every ISO C -- not a dialect knob)
-#   -Wno-*      silence the expected noise from the old-style as/das declarations
+#
+# There are deliberately no -Wno-* entries: as and das both compile without a
+# single warning at this level.  The long list that used to live here existed
+# only for as's K&R declarations, and every one of those suppressions could hide
+# a real LP64 defect -- one of them did.  -Wno-implicit-function-declaration was
+# hiding an undeclared Calloc() whose char * return was being truncated to int,
+# which is why `as -V` segfaulted on any input large enough to need a second
+# token buffer.  Keep this list empty; if something new warns, fix the code.
 #
 # Paths are relative to a tool directory (src/vax11-<tool>/), which is the CWD
 # both for `make -C src/vax11-<tool>` and for a plain `make` run inside it.
@@ -26,20 +35,13 @@ OPT    ?= -O2
 COMMON  = ../common
 BIN     = ../../bin
 
-# as/das are built by GCC.  Clang is deliberately NOT accommodated here: it
-# treats a declaration without a prototype as a zero-parameter prototype, which
-# miscompiles this K&R code's call sites -- a clang-built as compiles but then
-# fails to parse any input.  Its ~85 -Wdeprecated-non-prototype warnings are the
-# signal for that, so they are left loud rather than suppressed; silencing them
-# would turn a visible problem into a silently broken assembler.  (apsim, which
-# is modern C, does build clean under both compilers.)
+# Clang used to be unusable for as: it treats a declaration without a prototype
+# as a zero-parameter prototype, which miscompiled the K&R call sites, so a
+# clang-built as compiled but then failed to parse any input.  Now that every
+# function is prototyped that hazard is gone and both compilers work.
 #
-# -Wparentheses and -Wunused-value are likewise NOT suppressed.  They earn their
-# keep: they are what exposed `e_xtype & XTYPE != XABS` (& binds looser than !=,
-# so it tested the wrong bits) and a bare `("Illegal lsym");` that had lost its
-# call verb -- both real bugs, fixed in asparse.c rather than silenced.
-COMPAT  = -std=gnu17 -fcommon -fwrapv -fno-strict-aliasing \
-          -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-unused-result \
-          -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast -Wno-format \
-          -Wno-endif-labels -Wno-builtin-declaration-mismatch -Wno-return-type \
-          -Wno-implicit-int -Wno-implicit-function-declaration
+# -Wparentheses and -Wunused-value earn their keep: they are what exposed
+# `e_xtype & XTYPE != XABS` (& binds looser than !=, so it tested the wrong
+# bits) and a bare `("Illegal lsym");` that had lost its call verb -- both real
+# bugs, fixed in asparse.c rather than silenced.
+COMPAT  = -std=gnu17 -fcommon -fwrapv -fno-strict-aliasing

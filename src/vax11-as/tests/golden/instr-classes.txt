@@ -1,0 +1,32 @@
+=== exit status: 0
+=== flags: <none>
+=== diagnostics
+  <none>
+=== object
+file size 173
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   96
+  a_data   0
+  a_bss    0
+  a_syms   12
+  a_entry  0
+  a_trsize 24
+  a_drsize 0
+text segment (96 bytes)
+  0000  01 00 04 05 d6 50 dd 50 fb 00 ef f1 ff ff ff fa |.....P.P........|
+  0010  60 ef ea ff ff ff c0 50 51 c1 50 51 52 ee 50 51 |`......PQ.PQR.PQ|
+  0020  52 53 f0 50 51 52 53 28 50 61 62 2c 50 61 00 52 |RS.PQRS(Pab,Pa.R|
+  0030  63 13 cd 12 cb 11 c9 31 c6 ff 17 ef c0 ff ff ff |c......1........|
+  0040  f2 50 51 bc f5 50 b9 cf 50 00 01 fd 40 50 52 fd |.PQ..P..P...@PR.|
+  0050  60 50 54 fd 56 50 52 ff fe 01 ff fd 02 00 00 00 |`PT.VPR.........|
+data segment (0 bytes)
+  <empty>
+relocation (3 text + 0 data records)
+  text 0x0000000b long pcrel local  seg=4
+  text 0x00000012 long pcrel local  seg=4
+  text 0x0000003c long pcrel local  seg=4
+symbol table (12 bytes, 12-byte entries, 1 symbols)
+  here                     TEXT         other=0 desc=0 value=0x00000000
+string table (9 bytes)
+  here

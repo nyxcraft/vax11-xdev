@@ -1,0 +1,41 @@
+# Identical to src/vax11-apsim/.clang-format -- BSD KNF / style(9) with extra
+# vertical breathing room:
+#  - blank line between every top-level definition (SeparateDefinitionBlocks)
+#  - break before else / while / catch, so every closing brace sits on its own line
+# The hand-laid tables (the instab[] instruction table in aspseudo.c, the
+# character-class tables in asscan.c, the operand-size tables in ascode.c and
+# the token-name table in asexpr.c) opt out via /* clang-format off */: their
+# column layout is the documentation.
+Language: Cpp
+BasedOnStyle: LLVM
+UseTab: Always
+TabWidth: 8
+IndentWidth: 8
+ContinuationIndentWidth: 8
+ColumnLimit: 0
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterFunction: true
+  AfterControlStatement: false
+  AfterEnum: false
+  AfterStruct: false
+  AfterUnion: false
+  BeforeElse: true
+  BeforeWhile: true
+  IndentBraces: false
+AlwaysBreakAfterReturnType: TopLevelDefinitions
+SeparateDefinitionBlocks: Always
+IndentCaseLabels: false
+PointerAlignment: Right
+SpaceBeforeParens: ControlStatements
+SortIncludes: Never
+IndentPPDirectives: None
+AllowShortFunctionsOnASingleLine: None
+AllowShortBlocksOnASingleLine: Never
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortEnumsOnASingleLine: false
+AlignTrailingComments: true
+KeepEmptyLinesAtTheStartOfBlocks: false
+MaxEmptyLinesToKeep: 1

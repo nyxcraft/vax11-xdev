@@ -1,0 +1,27 @@
+=== exit status: 0
+=== flags: <none>
+=== diagnostics
+  <none>
+=== object
+file size 6036
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   6000
+  a_data   0
+  a_bss    0
+  a_syms   0
+  a_entry  0
+  a_trsize 0
+  a_drsize 0
+text segment (6000 bytes)
+  0000  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 |................|
+  *
+  1760  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 |................|
+data segment (0 bytes)
+  <empty>
+relocation (0 text + 0 data records)
+  <none>
+symbol table (0 bytes, 12-byte entries, 0 symbols)
+  <none>
+string table (4 bytes)
+  <empty>

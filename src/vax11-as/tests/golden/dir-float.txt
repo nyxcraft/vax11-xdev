@@ -1,0 +1,28 @@
+=== exit status: 0
+=== flags: <none>
+=== diagnostics
+  <none>
+=== object
+file size 100
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   64
+  a_data   0
+  a_bss    0
+  a_syms   0
+  a_entry  0
+  a_trsize 0
+  a_drsize 0
+text segment (64 bytes)
+  0000  80 40 00 00 80 c0 00 00 00 40 00 00 49 41 d0 0f |.@.......@..IA..|
+  0010  00 00 00 00 80 40 00 00 00 00 00 00 20 c1 00 00 |.....@...... ...|
+  0020  00 00 00 00 15 51 f9 02 00 00 00 00 50 08 50 50 |.....Q......P.PP|
+  0030  00 51 50 8f 49 41 d0 0f 52 70 08 54 70 1f 56 00 |.QP.IA..Rp.Tp.V.|
+data segment (0 bytes)
+  <empty>
+relocation (0 text + 0 data records)
+  <none>
+symbol table (0 bytes, 12-byte entries, 0 symbols)
+  <none>
+string table (4 bytes)
+  <empty>

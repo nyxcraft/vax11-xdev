@@ -1,0 +1,31 @@
+=== exit status: 0
+=== flags: <none>
+=== diagnostics
+Assembler:
+"dir-data.s", line 14: WARNING: .align 3 in any segment is NOT preserved by the loader
+Assembler:
+"dir-data.s", line 14: WARNING: .align 3 converted to .align 2
+=== object
+file size 98
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   52
+  a_data   8
+  a_bss    0
+  a_syms   0
+  a_entry  0
+  a_trsize 0
+  a_drsize 0
+text segment (52 bytes)
+  0000  00 01 7f ff 80 ff 00 00 01 00 ff ff 34 12 ff 7f |............4...|
+  0010  00 80 00 00 00 00 01 00 00 00 ff ff ff ff 78 56 |..............xV|
+  0020  34 12 0d 0c 0b 0a 00 00 00 00 00 cd ab cd ab cd |4...............|
+  0030  ab 44 33 22                                     |.D3"|
+data segment (8 bytes)
+  0000  11 44 33 22 11 00 ee 00                         |.D3"....|
+relocation (0 text + 0 data records)
+  <none>
+symbol table (0 bytes, 12-byte entries, 0 symbols)
+  <none>
+string table (6 bytes)
+  <empty>

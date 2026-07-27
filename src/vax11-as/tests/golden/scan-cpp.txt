@@ -1,0 +1,8 @@
+=== exit status: 1
+=== flags: <none>
+=== diagnostics
+Assembler:
+"widget.c", line 500: "bogus_instruction_here" is not followed by a ':' for a label definition
+"other.c", line 1: "another_bogus_one" is not followed by a ':' for a label definition
+=== object
+  <no object file produced>

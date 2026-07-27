@@ -1,119 +1,127 @@
 /* Copyright (c) 1980 Regents of the University of California */
 /* "@(#)as.h 4.8 11/5/80" */
+
+#ifndef AS_H
+#define AS_H
+
 #ifdef VMS
-# define	vax	1
-# define	VAX	1
-#endif VMS
+
+#define vax 1
+#define VAX 1
+#endif /* VMS */
 
 #include <sys/types.h>
 #include <stdint.h>
 #ifdef UNIX
 
 #ifdef FLEXNAMES
-#  include <a.out.h>
-#  include <stab.h>
-#else not FLEXNAMES
-#  define ONLIST
-#  include "a.out.h"
-#  include <stab.h>
-#endif FLEXNAMES
+#include <a.out.h>
+#include <stab.h>
+#else /* not FLEXNAMES */
+#define ONLIST
+#include "a.out.h"
+#include <stab.h>
+#endif /* FLEXNAMES */
 
-#endif UNIX 
+#endif /* UNIX */
 #ifdef VMS
 
 #ifdef UNIXDEVEL
-#  include <a.out.h>
-#else not UNIXDEVEL
-#  include <aout.h>
-#endif not UNIXDEVEL
+#include <a.out.h>
+#else /* not UNIXDEVEL */
+#include <aout.h>
+#endif /* not UNIXDEVEL */
 
-#endif VMS
+#endif /* VMS */
 
 #define readonly
-#define	NINST		768	/* itab: 0x000-0x0ff base, 0x100-0x1ff = 0xFD escape (G/H), 0x200-0x2ff = 0xFF escape (bugw/bugl) */
+#define NINST 768 /* itab: 0x000-0x0ff base, 0x100-0x1ff = 0xFD escape (G/H), 0x200-0x2ff = 0xFF escape (bugw/bugl) */
 
-#define	NEXP		20	/* max number of expr. terms per instruction */
-#define	NARG		6	/* max number of args per instruction */
-#define	NHASH		1103	/* hash table is dynamically extended */
-#define	TNAMESIZE	32	/* maximum length of temporary file names */
-#define	NLOC		4	/* number of location ctrs */
+#define NEXP 20	   /* max number of expr. terms per instruction */
+#define NARG 6	   /* max number of args per instruction */
+#define NHASH 1103 /* hash table is dynamically extended */
+/* Holds "<-t directory>/asXXXXXX".  The vintage value was 32, which fits the
+ * default /tmp/ but not much else -- see i_pass1, which now rejects a -t
+ * argument too long for this buffer instead of running off the end of it. */
+#define TNAMESIZE 1024 /* maximum length of temporary file names */
+#define NLOC 4	       /* number of location ctrs */
 
 #ifdef UNIX
-# ifndef	FLEXNAMES
-#	ifndef	NCPS
-#		define	NCPS	8	/* number of characters per symbol*/
-#	endif
-# else
-#	ifdef NCPS
-#		undef	NCPS
-#	endif
-#	define	NCPS	BUFSIZ	/* needed to allocate yytext */
-# endif
-# endif UNIX
+#ifndef FLEXNAMES
+#ifndef NCPS
+#define NCPS 8 /* number of characters per symbol*/
+#endif
+#else
+#ifdef NCPS
+#undef NCPS
+#endif
+#define NCPS BUFSIZ /* needed to allocate yytext */
+#endif
+#endif /* UNIX */
 
-# ifdef VMS
-# ifdef NCPS
-#	undef	NCPS
-# endif NCPS
-#	define	NCPS	15
-# endif VMS
+#ifdef VMS
+#ifdef NCPS
+#undef NCPS
+#endif /* NCPS */
+#define NCPS 15
+#endif /* VMS */
 
 /*
  * Symbol types
  */
-#define	XUNDEF	0x0
-#define	XABS	0x2
-#define	XTEXT	0x4
-#define	XDATA	0x6
-#define	XBSS	0x8
+#define XUNDEF 0x0
+#define XABS 0x2
+#define XTEXT 0x4
+#define XDATA 0x6
+#define XBSS 0x8
 
-#define	XXTRN	0x1
-#define	XTYPE	0x1E
+#define XXTRN 0x1
+#define XTYPE 0x1E
 
-#define	XFORW	0x20	/* Was forward-referenced when undefined */
+#define XFORW 0x20 /* Was forward-referenced when undefined */
 
-#define	ERR	(-1)
-#define	NBPW	32	/* Bits per word */
+#define ERR (-1)
+#define NBPW 32 /* Bits per word */
 
-#define	AMASK	017
+#define AMASK 017
 
 /*
  * Actual argument syntax types
  */
-#define	AREG	1	/* %r */
-#define	ABASE	2	/* (%r) */
-#define	ADECR	3	/* -(%r) */
-#define	AINCR	4	/* (%r)+ */
-#define	ADISP	5	/* expr(%r) */
-#define	AEXP	6	/* expr */
-#define	AIMM	7	/* $ expr */
-#define	ASTAR	8	/* * */
-#define	AINDX	16	/* [%r] */
+#define AREG 1	 /* %r */
+#define ABASE 2	 /* (%r) */
+#define ADECR 3	 /* -(%r) */
+#define AINCR 4	 /* (%r)+ */
+#define ADISP 5	 /* expr(%r) */
+#define AEXP 6	 /* expr */
+#define AIMM 7	 /* $ expr */
+#define ASTAR 8	 /* * */
+#define AINDX 16 /* [%r] */
 
 /*
  * Argument access types used to test validity of operands to operators
  */
-#define	ACCR	(1<<3)				/* read */
-#define	ACCW	(2<<3)				/* write */
-#define	ACCB	(4<<3)				/* branch displacement */
-#define	ACCA	(8<<3)				/* address only */
-#define	ACCM	(ACCR | ACCW)			/* modify */
-#define	ACCI	(ACCB | ACCR)			/* XFC code */
+#define ACCR (1 << 3)	   /* read */
+#define ACCW (2 << 3)	   /* write */
+#define ACCB (4 << 3)	   /* branch displacement */
+#define ACCA (8 << 3)	   /* address only */
+#define ACCM (ACCR | ACCW) /* modify */
+#define ACCI (ACCB | ACCR) /* XFC code */
 
-#define ACCESSMASK	(ACCA | ACCR | ACCW | ACCB)	/* the mask */
+#define ACCESSMASK (ACCA | ACCR | ACCW | ACCB) /* the mask */
 
 /*
  *	Argument data types
  *	Also used to tell outrel what it is relocating
  *	(possibly in combination with RELOC_PCREL and TYPNONE)
  */
-#define	TYPB		0	/* byte */
-#define	TYPW		1	/* word */
-#define	TYPL		2	/* long */
-#define	TYPQ		3	/* quad */
-#define	TYPF		4	/* floating */
-#define	TYPD		5	/* double floating */
-#define	TYPNONE		6	/* when nothing */
+#define TYPB 0	  /* byte */
+#define TYPW 1	  /* word */
+#define TYPL 2	  /* long */
+#define TYPQ 3	  /* quad */
+#define TYPF 4	  /* floating */
+#define TYPD 5	  /* double floating */
+#define TYPNONE 6 /* when nothing */
 /*
  * G_floating / H_floating operand types (0xFD-escape instrs, see instrs.esc).
  * TYPG deliberately shares value 6 with TYPNONE: the two are never both live
@@ -121,48 +129,48 @@
  * NON-escape ops), TYPG only ever in a G instruction's argt.  (They would only
  * clash for a 0g/0h IMMEDIATE, which as does not yet assemble.)
  */
-#define	TYPG		6	/* G_floating */
-#define	TYPH		7	/* H_floating */
-#define	RELOC_PCREL	8	/* implicit argument to outrel; ==> PCREL */
+#define TYPG 6	      /* G_floating */
+#define TYPH 7	      /* H_floating */
+#define RELOC_PCREL 8 /* implicit argument to outrel; ==> PCREL */
 
-#define	TYPMASK	7
+#define TYPMASK 7
 
 /*
  *	reference types for loader
  */
-#define	PCREL	1
-#define	LEN1	2
-#define	LEN2	4
-#define	LEN4	6
-#define	LEN8	8
+#define PCREL 1
+#define LEN1 2
+#define LEN2 4
+#define LEN4 6
+#define LEN8 8
 
-extern	int	reflen[];	/* {LEN*+PCREL} ==> number of bytes */
-extern	int	lgreflen[];	/* {LEN*+PCREL} ==> lg number of bytes */
-extern	int	len124[];	/* {1,2,4,8} ==> {LEN1, LEN2, LEN4, LEN8} */
-extern	char	mod124[];	/* {1,2,4,8} ==> {bits to construct operands */
-extern	int	type_124[];	/* {1,2,4,8} ==> {TYPB, TYPW, TYPL, TYPQ} */
-extern	int	ty_NORELOC[];	/* {TYPB..TYPD} ==> {1 if relocation not OK */
-extern	int	ty_LEN[];	/* {TYPB..TYPD} ==> {LEN1..LEN8} */
-extern	int	ty_nbyte[];	/* {TYPB..TYPD} ==> {1,2,4,8} */
-extern	int	ty_nlg[];	/* {TYPB..TYPD} ==> lg{1,2,4,8} */
+extern int reflen[];	 /* {LEN*+PCREL} ==> number of bytes */
+extern int lgreflen[];	 /* {LEN*+PCREL} ==> lg number of bytes */
+extern int len124[];	 /* {1,2,4,8} ==> {LEN1, LEN2, LEN4, LEN8} */
+extern char mod124[];	 /* {1,2,4,8} ==> {bits to construct operands */
+extern int type_124[];	 /* {1,2,4,8} ==> {TYPB, TYPW, TYPL, TYPQ} */
+extern int ty_NORELOC[]; /* {TYPB..TYPD} ==> {1 if relocation not OK */
+extern int ty_LEN[];	 /* {TYPB..TYPD} ==> {LEN1..LEN8} */
+extern int ty_nbyte[];	 /* {TYPB..TYPD} ==> {1,2,4,8} */
+extern int ty_nlg[];	 /* {TYPB..TYPD} ==> lg{1,2,4,8} */
 
-#define	TMPC	7	
-#define	HW	01
-#define	FW	03
-#define	DW	07
+#define TMPC 7
+#define HW 01
+#define FW 03
+#define DW 07
 
 #ifdef UNIX
-#  include <pagsiz.h>
-#endif UNIX
+#include <pagsiz.h>
+#endif /* UNIX */
 
 #ifdef VMS
-#  define PAGRND	0x1FFL
-#endif VMS
+#define PAGRND 0x1FFL
+#endif /* VMS */
 
-#define	round(x,y)	(((x)+(y)) & ~(y))
+#define round(x, y) (((x) + (y)) & ~(y))
 
-#define	STABTYPS	0340
-#define	STABFLAG	0200
+#define STABTYPS 0340
+#define STABFLAG 0200
 
 /*
  *	Follows are the definitions for the symbol table tags, which are
@@ -184,24 +192,24 @@ extern	int	ty_nlg[];	/* {TYPB..TYPD} ==> lg{1,2,4,8} */
  *			must get turned into their long form.
  */
 
-#define	TAGMASK		0xFF
+#define TAGMASK 0xFF
 
-#	define	JXACTIVE	0xFF	/*jxxx size unknown*/
-#	define	JXNOTYET	0xFE	/*jxxx size known, but not yet expanded*/
-#	define	JXALIGN		0xFD	/*align jxxx entry*/
-#	define	JXINACTIVE	0xFC	/*jxxx size known and expanded*/
+#define JXACTIVE 0xFF	/*jxxx size unknown*/
+#define JXNOTYET 0xFE	/*jxxx size known, but not yet expanded*/
+#define JXALIGN 0xFD	/*align jxxx entry*/
+#define JXINACTIVE 0xFC /*jxxx size known and expanded*/
 
-#define	JXQUESTIONABLE		0xFB
+#define JXQUESTIONABLE 0xFB
 
-#	define	JXTUNNEL	0xFA	/*jxxx that jumps to another*/
-#	define	OBSOLETE	0xF9	/*erroneously entered symbol*/
+#define JXTUNNEL 0xFA /*jxxx that jumps to another*/
+#define OBSOLETE 0xF9 /*erroneously entered symbol*/
 
-#define	IGNOREBOUND	0xF8		/*symbols greater than this are ignored*/
-#	define	STABFLOATING	0xF7
-#	define	LABELID		0xF6
+#define IGNOREBOUND 0xF8 /*symbols greater than this are ignored*/
+#define STABFLOATING 0xF7
+#define LABELID 0xF6
 
-#define	OKTOBUMP	0xF5
-#	define	STABFIXED	0xF4
+#define OKTOBUMP 0xF5
+#define STABFIXED 0xF4
 
 /*
  *	astoks.h contains reserved word codings the parser should
@@ -222,44 +230,46 @@ extern	int	ty_nlg[];	/* {TYPB..TYPD} ==> lg{1,2,4,8} */
  *	have to be changed.
  */
 
-struct symtab{
-		struct	nlist	s_nm;
-		u_char	s_tag;		/* assembler tag */
-		u_char	s_ptype;	/* if tag == NAME */
-		u_char	s_jxoveralign;	/* if a JXXX, jumped over align */
-		short	s_index;	/* which segment */
-		struct	symtab *s_dest;	/* if JXXX, where going to */
+struct symtab {
+	struct nlist s_nm;
+	u_char s_tag;	       /* assembler tag */
+	u_char s_ptype;	       /* if tag == NAME */
+	u_char s_jxoveralign;  /* if a JXXX, jumped over align */
+	short s_index;	       /* which segment */
+	struct symtab *s_dest; /* if JXXX, where going to */
 #ifdef DJXXX
-		short	s_jxline;	/* source line of the jump from */
+	short s_jxline; /* source line of the jump from */
 #endif
 };
+
 /*
  *	Redefinitions of the fields in symtab for
  *	use when the symbol table entry marks a jxxx instruction.
  */
-#define	s_jxbump	s_ptype		/* tag == JX..., how far to expand */
-#define	s_jxfear	s_desc		/* how far needs to be bumped */
+#define s_jxbump s_ptype /* tag == JX..., how far to expand */
+#define s_jxfear s_desc	 /* how far needs to be bumped */
 /*
  *	Redefinitions of fields in the struct nlist for symbols so that
- *	one saves typing, and so that they conform 
+ *	one saves typing, and so that they conform
  *	with the old naming conventions.
  */
-#ifdef	FLEXNAMES
-#define	s_name	s_nm.n_un.n_name	/* name pointer */
-#define	s_nmx	s_nm.n_un.n_strx	/* string table index */
-#else 	not FLEXNAMES
-#define	s_name	s_nm.n_name
+#ifdef FLEXNAMES
+#define s_name s_nm.n_un.n_name /* name pointer */
+#define s_nmx s_nm.n_un.n_strx	/* string table index */
+#else				/* not FLEXNAMES */
+#define s_name s_nm.n_name
 #endif
-#define	s_type	s_nm.n_type		/* type of the symbol */
-#define	s_other	s_nm.n_other		/* other information for sdb */
-#define	s_desc	s_nm.n_desc		/* type descriptor */
-#define	s_value	s_nm.n_value		/* value of the symbol, or sdb delta */
+#define s_type s_nm.n_type   /* type of the symbol */
+#define s_other s_nm.n_other /* other information for sdb */
+#define s_desc s_nm.n_desc   /* type descriptor */
+#define s_value s_nm.n_value /* value of the symbol, or sdb delta */
 
-struct	instab{
-	struct	nlist	s_nm;		/* instruction name, type (opcode) */
-	u_char	s_tag;			
-	char	s_pad[3];		/* round to 20 bytes */
+struct instab {
+	struct nlist s_nm; /* instruction name, type (opcode) */
+	u_char s_tag;
+	char s_pad[3]; /* round to 20 bytes */
 };
+
 /*
  *	The fields nm.n_desc and nm.n_value total 6 bytes; this is
  *	just enough for the 6 bytes describing the argument types.
@@ -270,51 +280,54 @@ struct	instab{
  *	Instab is cleverly declared to look very much like the combination of
  *	a struct symtab and a struct nlist.
  */
-struct	Instab{
+struct Instab {
 #ifdef FLEXNAMES
-	char	*I_name;
-#else not FLEXNAMES
-	char	I_name[NCPS];
+	char *I_name;
+#else /* not FLEXNAMES */
+	char I_name[NCPS];
 #endif
-	u_char	I_opcode;
-	char	I_nargs;
-	char	I_args[6];
-	u_char	I_s_tag;
-	char	I_pad[3];		/* round to 20 bytes */
+	u_char I_opcode;
+	char I_nargs;
+	char I_args[6];
+	u_char I_s_tag;
+	char I_pad[3]; /* round to 20 bytes */
 };
+
 /*
  *	Redefinitions of fields in the struct nlist for instructions so that
  *	one saves typing, and conforms to the old naming conventions
  */
-#define	i_opcode	s_nm.n_type	/* use the same field as symtab.type */
-#define	i_nargs		s_nm.n_other	/* number of arguments */
-#define	fetcharg(ptr, n) ((struct Instab *)ptr)->I_args[n]
+#define i_opcode s_nm.n_type /* use the same field as symtab.type */
+#define i_nargs s_nm.n_other /* number of arguments */
+#define fetcharg(ptr, n) ((struct Instab *)ptr)->I_args[n]
 
-struct	arg {				/*one argument to an instruction*/
-	char	a_atype;
-	char	a_areg1;
-	char	a_areg2;
-	char	a_dispsize;		/*usually d124, unless have B^, etc*/
-	struct	exp *a_xp;
+struct arg { /*one argument to an instruction*/
+	char a_atype;
+	char a_areg1;
+	char a_areg2;
+	char a_dispsize; /*usually d124, unless have B^, etc*/
+	struct exp *a_xp;
 };
 
-struct	exp {
-	long	e_xvalue;		/* MUST be the first field (look at union Double) */
-	long	e_yvalue;		/* MUST be second field; least sig word of a double */
-	char	e_xtype;
-	char	e_xloc;
-	struct	symtab *e_xname;
+struct exp {
+	long e_xvalue; /* MUST be the first field (look at union Double) */
+	long e_yvalue; /* MUST be second field; least sig word of a double */
+	char e_xtype;
+	char e_xloc;
+	struct symtab *e_xname;
 };
 
 #define doub_MSW e_xvalue
 #define doub_LSW e_yvalue
 
-union	Double {
-	struct{
-		long	doub_MSW;
-		long	doub_LSW;
+union Double {
+	struct {
+		long doub_MSW;
+		long doub_LSW;
 	} dis_dvalue;
-	double	dvalue;
+
+	double dvalue;
+
 	/*
 	 * VAX F_FLOATING/D_FLOATING bits, already converted from the
 	 * full-precision (long double) parse of the literal's text at
@@ -325,26 +338,26 @@ union	Double {
 	 * populated, so anything placed at/after byte 16 gets clobbered.
 	 */
 	struct {
-		uint32_t	vf_single;
-		uint32_t	vf_dmsw;
-		uint32_t	vf_dlsw;
+		uint32_t vf_single;
+		uint32_t vf_dmsw;
+		uint32_t vf_dlsw;
 	} vaxflt;
 };
 
-struct	Quad {
-	long	quad_low_long;
-	long	quad_high_long;
+struct Quad {
+	long quad_low_long;
+	long quad_high_long;
 };
 
 /*
  *	Magic layout macros
  */
-#define 	MINBYTE	-128
-#define		MAXBYTE	127
-#define		MINWORD	-32768
-#define		MAXWORD	32767
+#define MINBYTE -128
+#define MAXBYTE 127
+#define MINWORD -32768
+#define MAXWORD 32767
 
-#define		LITFLTMASK 0x000043F0	/*really magic*/
+#define LITFLTMASK 0x000043F0 /*really magic*/
 /*
  *		Is the floating point double word in xp a
  *		short literal floating point number?
@@ -357,137 +370,142 @@ struct	Quad {
  *	was that "$0d1.0e+0" never took the 6-bit short-literal encoding
  *	(and outrel wrote a corrupted 8-byte immediate; see assyms.c).
  */
-#define 	slitflt(xp) \
-			(    (((union Double *)(xp))->vaxflt.vf_dlsw == 0) \
-			 &&  ( (((union Double *)(xp))->vaxflt.vf_dmsw & LITFLTMASK) \
-			      == ((union Double *)(xp))->vaxflt.vf_dmsw) )
+#define slitflt(xp) \
+	((((union Double *)(xp))->vaxflt.vf_dlsw == 0) && ((((union Double *)(xp))->vaxflt.vf_dmsw & LITFLTMASK) == ((union Double *)(xp))->vaxflt.vf_dmsw))
 /*
  *	If it is a slitflt, then extract the 6 interesting bits
  */
-#define		extlitflt(xp) \
-			(((union Double *)(xp))->vaxflt.vf_dmsw >> 4)
+#define extlitflt(xp) \
+	(((union Double *)(xp))->vaxflt.vf_dmsw >> 4)
 
-	extern	struct	arg	arglist[NARG];	/*building operands in instructions*/
-	extern	struct	exp	explist[NEXP];	/*building up a list of expressions*/
-	extern	struct	exp	*xp;		/*current free expression*/
-	/*
-	 *	Communication between the scanner and the jxxx handlers.
-	 *	lastnam:	the last name seen on the input
-	 *	lastjxxx:	pointer to the last symbol table entry for
-	 *			a jump from
-	 */
-	extern	struct	symtab	*lastnam;
-	extern	struct	symtab	*lastjxxx;	
+extern struct arg arglist[NARG]; /*building operands in instructions*/
+extern struct exp explist[NEXP]; /*building up a list of expressions*/
+extern struct exp *xp;		 /*current free expression*/
+/*
+ *	Communication between the scanner and the jxxx handlers.
+ *	lastnam:	the last name seen on the input
+ *	lastjxxx:	pointer to the last symbol table entry for
+ *			a jump from
+ */
+extern struct symtab *lastnam;
+extern struct symtab *lastjxxx;
 
 #ifdef VMS
-	extern	char	*vms_obj_ptr;		/* object buffer pointer */
-	extern	char	sobuf[];		/* object buffer         */
-	extern	int	objfil;			/* VMS object file descriptor */
-#endif VMS
+extern char *vms_obj_ptr; /* object buffer pointer */
+extern char sobuf[];	  /* object buffer         */
+extern int objfil;	  /* VMS object file descriptor */
+#endif			  /* VMS */
 
-	/*
-	 *	Lgensym is used to make up funny names for local labels.
-	 *	lgensym[i] is the current funny number to put after
-	 *	references to if, lgensym[i]-1 is for ib.
-	 *	genref[i] is set when the label is referenced before
-	 *	it is defined (i.e. 2f) so that we can be sure these
-	 *	labels are always defined to avoid weird diagnostics
-	 *	from the loader later.
-	 */
-	extern	int	lgensym[10];
-	extern	char	genref[10];
+/*
+ *	Lgensym is used to make up funny names for local labels.
+ *	lgensym[i] is the current funny number to put after
+ *	references to if, lgensym[i]-1 is for ib.
+ *	genref[i] is set when the label is referenced before
+ *	it is defined (i.e. 2f) so that we can be sure these
+ *	labels are always defined to avoid weird diagnostics
+ *	from the loader later.
+ */
+extern int lgensym[10];
+extern char genref[10];
 
-	extern	char	tmpn1[TNAMESIZE];	/* Interpass temporary */
-	extern	struct	exp	*dotp;		/* the current dot location */
-	extern	int	loctr;
+extern char tmpn1[TNAMESIZE]; /* Interpass temporary */
+extern struct exp *dotp;      /* the current dot location */
+extern int loctr;
 
-	extern	struct	exec	hdr;		/* a.out header */
-	extern	u_long	tsize;			/* total text size */
-	extern	u_long	dsize;			/* total data size */
-	extern	u_long	trsize;			/* total text relocation size */
-	extern	u_long	drsize;			/* total data relocation size */
-	extern	u_long	datbase;		/* base of the data segment */
-	/*
-	 *	Bitoff and bitfield keep track of the packing into 
-	 *	bytes mandated by the expression syntax <expr> ':' <expr>
-	 */
-	extern	int	bitoff;	
-	extern	long	bitfield;
-	
-	/*
-	 *	The lexical analyzer builds up symbols in yytext.  Lookup
-	 *	expects its argument in this buffer
-	 */
-	extern	char	yytext[NCPS+2];		/* text buffer for lexical */
-	/*
-	 *	Variables to manage the input assembler source file
-	 */
-	extern	int	lineno;			/*the line number*/
-	extern	char	*dotsname;		/*the name of the as source*/
+extern struct exec hdr; /* a.out header */
+extern u_long tsize;	/* total text size */
+extern u_long dsize;	/* total data size */
+extern u_long trsize;	/* total text relocation size */
+extern u_long drsize;	/* total data relocation size */
+extern u_long datbase;	/* base of the data segment */
+/*
+ *	Bitoff and bitfield keep track of the packing into
+ *	bytes mandated by the expression syntax <expr> ':' <expr>
+ */
+extern int bitoff;
+extern long bitfield;
 
-	extern	FILE	*tmpfil;		/* interpass communication*/
+/*
+ *	The lexical analyzer builds up symbols in yytext.  Lookup
+ *	expects its argument in this buffer
+ */
+extern char yytext[NCPS + 2]; /* text buffer for lexical */
+/*
+ *	Variables to manage the input assembler source file
+ */
+extern int lineno;     /*the line number*/
+extern char *dotsname; /*the name of the as source*/
 
-	extern	int	passno;			/* 1 or 2 */
+extern FILE *tmpfil; /* interpass communication*/
 
-	extern	int	anyerrs;		/*errors assembling arguments*/
-	extern	int	silent;			/*don't mention the errors*/
-	extern	int	savelabels;		/*save labels in a.out*/
-	extern	int	orgwarn;		/* questionable origin ? */
-	extern	int	useVM;			/*use virtual memory temp file*/
-	extern	int	jxxxJUMP;		/*use jmp instead of brw for jxxx */
-	extern	int	readonlydata;		/*initialized data into text space*/
-	extern	int	maxalign;		/*-a: cap on .align (default 2)*/
-	/* --- byte-visible codegen feature gates (set by --std presets) ---------
-	 * Each gate reproduces ONE BSD-era behavior; --std=<release>
-	 * (setstdformat, asmain.c) selects the combination.  The default (every
-	 * gate at its zero/4bsd value) is the native 4.0/4.1 output.  See the
-	 * as-variance study for the full era->gate matrix. */
-#define	FLTENG_ATOF41	0		/* 4.0/4.1 libc atof.s (== 4.1c-4.3 natof.c in-range) */
-#define	FLTENG_ATOFO	1		/* 3BSD/32V libc atofo.s */
-	extern	int	feat_nmagic;		/* a.out magic 0410 (NMAGIC) not 0407 (OMAGIC) */
-	extern	int	feat_symtab_inline;	/* 16-byte inline-name nlist, no string table */
-	extern	long	feat_datbase_mask;	/* data-base round mask (FW / 0x3FF / 0x1FF) */
-	extern	int	feat_float_engine;	/* FLTENG_ATOF41 (4.x) / FLTENG_ATOFO (pre-4.0) */
-	extern	int	feat_float_chop;	/* .float chops D high longword (pre-4.0) vs cvtdf round */
-	extern	int	feat_float_shortlit_all;/* short-literal TYPD/TYPF immediates (pre-4.0) */
-	extern	int	feat_float_reloc;	/* permit relocating float/double/quad (pre-4.0) */
-	extern	int	feat_fwdref_float_slot;	/* forward-ref float immediate stale-slot (pre-4.0) */
-	extern	int	feat_float_imm_garbage;	/* non-short float immediate -> 0xffffffff (3BSD only) */
-	extern	int	feat_quad_integer;	/* .quad is an 8-byte integer (4.1c+) vs D_float (4.0/4.1) */
-	extern	int	feat_fill_dotp;		/* .fill loc-counter: 0=none(4.0/4.1 bug) 1=pass1(4.1c/4.2) 2=both(4.3) */
-	extern	int	feat_new_float_directives; /* recognize .ffloat/.dfloat/.gfloat/.hfloat/.octa (4.1c+) */
-	extern	long	magicoverride;		/*-M: explicit a.out magic, or -1*/
-	extern	int	outcounters;		/*-C: 3BSD-compatible assembler stats*/
-	extern	int	extstats;		/*--stats: extended report + instr histogram*/
-	extern	long	instrcounts[];		/*per-opcode use counts (indexed like itab)*/
-	extern	long	nhashed, nhcollisions, nentered;	/*hash-table stats*/
-	extern	long	jxxxiterate, jxxxtunnel, lgtmpfile;
-	extern	int	nbadjxsegs;
+extern int passno; /* 1 or 2 */
+
+extern int anyerrs;			     /*errors assembling arguments*/
+extern int silent;			     /*don't mention the errors*/
+extern int savelabels;			     /*save labels in a.out*/
+extern int orgwarn;			     /* questionable origin ? */
+extern int useVM;			     /*use virtual memory temp file*/
+extern int jxxxJUMP;			     /*use jmp instead of brw for jxxx */
+extern int readonlydata;		     /*initialized data into text space*/
+extern int maxalign;			     /*-a: cap on .align (default 2)*/
+					     /* --- byte-visible codegen feature gates (set by --std presets) ---------
+					      * Each gate reproduces ONE BSD-era behavior; --std=<release>
+					      * (setstdformat, asmain.c) selects the combination.  The default (every
+					      * gate at its zero/4bsd value) is the native 4.0/4.1 output.  See the
+					      * as-variance study for the full era->gate matrix. */
+#define FLTENG_ATOF41 0			     /* 4.0/4.1 libc atof.s (== 4.1c-4.3 natof.c in-range) */
+#define FLTENG_ATOFO 1			     /* 3BSD/32V libc atofo.s */
+extern int feat_nmagic;			     /* a.out magic 0410 (NMAGIC) not 0407 (OMAGIC) */
+extern int feat_symtab_inline;		     /* 16-byte inline-name nlist, no string table */
+extern long feat_datbase_mask;		     /* data-base round mask (FW / 0x3FF / 0x1FF) */
+extern int feat_float_engine;		     /* FLTENG_ATOF41 (4.x) / FLTENG_ATOFO (pre-4.0) */
+extern int feat_float_chop;		     /* .float chops D high longword (pre-4.0) vs cvtdf round */
+extern int feat_float_shortlit_all;	     /* short-literal TYPD/TYPF immediates (pre-4.0) */
+extern int feat_float_reloc;		     /* permit relocating float/double/quad (pre-4.0) */
+extern int feat_fwdref_float_slot;	     /* forward-ref float immediate stale-slot (pre-4.0) */
+extern int feat_float_imm_garbage;	     /* non-short float immediate -> 0xffffffff (3BSD only) */
+extern int feat_quad_integer;		     /* .quad is an 8-byte integer (4.1c+) vs D_float (4.0/4.1) */
+extern int feat_fill_dotp;		     /* .fill loc-counter: 0=none(4.0/4.1 bug) 1=pass1(4.1c/4.2) 2=both(4.3) */
+extern int feat_new_float_directives;	     /* recognize .ffloat/.dfloat/.gfloat/.hfloat/.octa (4.1c+) */
+extern long magicoverride;		     /*-M: explicit a.out magic, or -1*/
+extern int outcounters;			     /*-C: 3BSD-compatible assembler stats*/
+extern int extstats;			     /*--stats: extended report + instr histogram*/
+extern long instrcounts[];		     /*per-opcode use counts (indexed like itab)*/
+extern long nhashed, nhcollisions, nentered; /*hash-table stats*/
+extern long jxxxiterate, jxxxtunnel, lgtmpfile;
+extern int nbadjxsegs;
 #ifdef DEBUG
-	extern	int	debug;
-	extern	int	toktrace;
+extern int debug;
+extern int toktrace;
 #endif
-	/*
-	 *	Information about the instructions
-	 */
-	extern	struct	instab	*itab[NINST];	/*maps opcodes to instructions*/
-	extern  readonly struct Instab instab[];
+/*
+ *	Information about the instructions
+ */
+extern struct instab *itab[NINST]; /*maps opcodes to instructions*/
+extern readonly struct Instab instab[];
 
-	extern	int	curlen;			/*current literal storage size*/
-	extern	int	d124;			/*current pointer storage size*/
-	
-	struct	symtab	**lookup();		/*argument in yytext*/
-	struct 	symtab	*symalloc();
+extern int curlen; /*current literal storage size*/
+extern int d124;   /*current pointer storage size*/
 
-#define outb(val) {dotp->e_xvalue++; if (passno==2) bputc((val), (txtfil));}
+#define outb(val)                               \
+	{                                       \
+		dotp->e_xvalue++;               \
+		if (passno == 2)                \
+			bputc((val), (txtfil)); \
+	}
 
-#define outs(cp, lg) dotp->e_xvalue += (lg); if (passno == 2) bwrite((cp), (lg), (txtfil))
+#define outs(cp, lg)            \
+	dotp->e_xvalue += (lg); \
+	if (passno == 2)        \
+	bwrite((cp), (lg), (txtfil))
 
 /*
  *	Most of the time, the argument to flushfield is a power of two constant,
  *	the calculations involving it can be optimized to shifts.
  */
-#define flushfield(n) if (bitoff != 0)  Flushfield( ( (bitoff+n-1) /n ) * n)
+#define flushfield(n)    \
+	if (bitoff != 0) \
+	Flushfield(((bitoff + n - 1) / n) * n)
 
 /*
  * The biobuf structure and associated routines are used to write
@@ -497,39 +515,78 @@ struct	Quad {
  * to stuff characters in the stream, much like ``fwrite'' and ``fputc''.
  * Calling bflush drains all the buffers and MUST be done before exit.
  */
-struct	biobuf {
-	short	b_nleft;		/* Number free spaces left in b_buf */
-/* Initialize to be less than BUFSIZ initially, to boundary align in file */
-	char	*b_ptr;			/* Next place to stuff characters */
-	char	b_buf[BUFSIZ];		/* The buffer itself */
-	off_t	b_off;			/* Current file offset */
-	struct	biobuf *b_link;		/* Link in chain for bflush() */
+struct biobuf {
+	short b_nleft;	       /* Number free spaces left in b_buf */
+			       /* Initialize to be less than BUFSIZ initially, to boundary align in file */
+	char *b_ptr;	       /* Next place to stuff characters */
+	char b_buf[BUFSIZ];    /* The buffer itself */
+	off_t b_off;	       /* Current file offset */
+	struct biobuf *b_link; /* Link in chain for bflush() */
 };
-#define	bputc(c,b) ((b)->b_nleft ? (--(b)->b_nleft, *(b)->b_ptr++ = (c)) \
-		       : bflushc(b, c))
-#define BFILE	struct biobuf
 
-	extern	BFILE	*biobufs;	/* head of the block I/O buffer chain */
-	extern	int	biofd;		/* file descriptor for block I/O file */
-	extern	off_t	boffset;	/* physical position in logical file */
+/* Both arms are cast to void: bflushc has no useful result (it was an implicit
+ * int that never returned one), and no bputc call site uses the value. */
+#define bputc(c, b) ((b)->b_nleft ? (void)(--(b)->b_nleft, *(b)->b_ptr++ = (c)) \
+				  : bflushc(b, c))
+#define BFILE struct biobuf
 
-	/*
-	 *	For each of the named .text .data segments
-	 *	(introduced by .text <expr>), we maintain
-	 *	the current value of the dot, and the BFILE where
-	 *	the information for each of the segments is placed
-	 *	during the second pass.
-	 */
-	extern	struct	exp	usedot[NLOC + NLOC];
-	extern		BFILE	*usefile[NLOC + NLOC];
-	extern		BFILE	*txtfil;/* file for text and data: into usefile */
-	/*
-	 *	Relocation information for each segment is accumulated
-	 *	seperately from the others.  Writing the relocation
-	 *	information is logically viewed as writing to one
-	 *	relocation saving file for  each segment; physically
-	 *	we have a bunch of buffers allocated internally that
-	 *	contain the relocation information.
-	 */
-	struct	relbufdesc	*rusefile[NLOC + NLOC];
-	struct	relbufdesc	*relfil;
+extern BFILE *biobufs; /* head of the block I/O buffer chain */
+extern int biofd;      /* file descriptor for block I/O file */
+extern off_t boffset;  /* physical position in logical file */
+
+/*
+ *	For each of the named .text .data segments
+ *	(introduced by .text <expr>), we maintain
+ *	the current value of the dot, and the BFILE where
+ *	the information for each of the segments is placed
+ *	during the second pass.
+ */
+extern struct exp usedot[NLOC + NLOC];
+extern BFILE *usefile[NLOC + NLOC];
+extern BFILE *txtfil; /* file for text and data: into usefile */
+/*
+ *	Relocation information for each segment is accumulated
+ *	seperately from the others.  Writing the relocation
+ *	information is logically viewed as writing to one
+ *	relocation saving file for  each segment; physically
+ *	we have a bunch of buffers allocated internally that
+ *	contain the relocation information.
+ */
+struct relbufdesc *rusefile[NLOC + NLOC];
+struct relbufdesc *relfil;
+
+/* ---- cross-module function prototypes ----------------------------------
+ * The routines from the files that have no header of their own: ascode.c,
+ * asio.c, asjxxx.c, asmain.c and asparse.c.  asexpr.c, asscan.c and assyms.c
+ * declare theirs in asexpr.h, asscan.h and assyms.h.  These must sit after
+ * struct arg / struct exp / struct symtab / struct biobuf above, which they
+ * refer to.
+ */
+void Flushfield(int n);
+void bflush(void);
+void bflush1(struct biobuf *bp);
+void bflushc(struct biobuf *bp, char c);
+void bopen(struct biobuf *bp, off_t off);
+void bwrite(char *p, int cnt, struct biobuf *bp);
+void buildtokensets(void);
+void delexit(void);
+int funnyreg(int val, int *regnoback); /*regnoback: call by return*/
+void ijxout(int op, struct arg *ap, int nact);
+void initijxxx(void);
+void insout(int op, struct arg *ap, int nact);
+void jalign(struct exp *xp, struct symtab *sp);
+void jxxxfix(void);
+_Noreturn void panic(char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void printcounters(FILE *f);
+void printversion(FILE *f);
+void putins(int op, struct arg *ap, int n);
+void sawabort(void);
+void setstdformat(char *s);
+void yyparse(void);
+/* yyerror/yywarning take a printf format; the attribute checks every call
+ * site's arguments against it, which is what makes the LP64 %s truncation
+ * that used to crash the assembler a compile-time error rather than a fault. */
+void yyerror(char *s, ...) __attribute__((format(printf, 1, 2)));
+void yywarning(char *s, ...) __attribute__((format(printf, 1, 2)));
+
+#endif /* AS_H */

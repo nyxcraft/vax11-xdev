@@ -1,0 +1,11 @@
+=== exit status: 1
+=== flags: <none>
+=== diagnostics
+Assembler:
+"err-fill.s", line 4: Fill count not in in 1..8
+"err-fill.s", line 5: Fill count not in in 1..8
+"err-fill.s", line 6: Fill repetition count not absolute
+"err-fill.s", line 7: Fill size not absolute
+"err-fill.s", line 7: Fill count not in in 1..8
+=== object
+  <no object file produced>

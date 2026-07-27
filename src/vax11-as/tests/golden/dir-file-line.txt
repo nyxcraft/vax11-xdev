@@ -1,0 +1,7 @@
+=== exit status: 1
+=== flags: <none>
+=== diagnostics
+Assembler:
+"renamed.c", line 43: "this_is_not_an_instruction" is not followed by a ':' for a label definition
+=== object
+  <no object file produced>

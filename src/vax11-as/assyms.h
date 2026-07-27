@@ -7,34 +7,57 @@
  *	the particular segment points to the first word in that segment.
  */
 
-extern	struct	symtab	**symptrs;		/*dynamically allocated*/
-extern	struct	symtab	**symdelim[NLOC + NLOC + 1];
-extern	struct	symtab	**symptrub;
-extern	int	nsyms;			/*number in the symbol table*/
-extern	int	njxxx;			/*the number of jxxx entries in the table*/
-extern	int	nforgotten;		/*how many entries erroneously entered*/
-extern	int	nlabels;		/*how many labels in the symbol table*/
-extern	int	hshused;		/*how many hash slots used*/
+#ifndef ASSYMS_H
+#define ASSYMS_H
+
+extern struct symtab **symptrs; /*dynamically allocated*/
+
+extern struct symtab **symdelim[NLOC + NLOC + 1];
+extern struct symtab **symptrub;
+extern int nsyms;      /*number in the symbol table*/
+extern int njxxx;      /*the number of jxxx entries in the table*/
+extern int nforgotten; /*how many entries erroneously entered*/
+extern int nlabels;    /*how many labels in the symbol table*/
+extern int hshused;    /*how many hash slots used*/
 
 /*
- * Without these, callers in other files see an implicit declaration
- * defaulting to int, which truncates the returned pointer on LP64 hosts.
+ *	The symbol-table entry points.  Calloc/ClearCalloc/savealloc in
+ *	particular must be prototyped: without a declaration a caller in
+ *	another file assumes int and truncates the returned pointer on an
+ *	LP64 host.
  */
-extern	char	*Calloc();
-extern	char	*ClearCalloc();
+char *Calloc(int number, int size);
+char *ClearCalloc(int number, int size);
+u_long Closeoutrel(struct relbufdesc *relfil, BFILE *relocfile);
+off_t closeoutrel(BFILE *relocfile);
+void freezesymtab(void);
+void htaballoc(void);
+void initoutrel(void);
+struct symtab **lookup(int instflg);	    /*name in yytext; 0: don't install*/
+void outrel(struct exp *xp, int reloc_how); /*TYPB..TYPD (+RELOC_PCREL)*/
+char *savestr(char *str);
+int sizesymtab(void);
+void sortsymtab(void);
+void stabfix(void);
+void strpoolalloc(void);
+struct symtab *symalloc(void);
+int symcmp(const void *Pptr, const void *Qptr);
+void syminstall(void);
+void symtabinit(void);
+void symwrite(BFILE *symfile);
 
 #define SEGITERATE(segno, start, end, copointer, walkpointer, ubpointer, direction) \
-	for(copointer = start == 0? symdelim[segno]:start,\
-	    ubpointer = end == 0 ? *symdelim[segno+1] : *(symdelim[segno]-1),\
-	    walkpointer = *copointer;\
-	    walkpointer != ubpointer;\
-	    walkpointer = * direction copointer)
+	for (copointer = start == 0 ? symdelim[segno] : start,                      \
+	    ubpointer = end == 0 ? *symdelim[segno + 1] : *(symdelim[segno] - 1),   \
+	    walkpointer = *copointer;                                               \
+	     walkpointer != ubpointer;                                              \
+	     walkpointer = *direction copointer)
 
 #define SYMITERATE(copointer, walkpointer) \
-	for(copointer = symptrs, \
-	    walkpointer = *copointer; \
-	    copointer < symptrub; \
-	    walkpointer = * ++ copointer)
+	for (copointer = symptrs,          \
+	    walkpointer = *copointer;      \
+	     copointer < symptrub;         \
+	     walkpointer = *++copointer)
 /*
  *	Symbols are allocated in non contiguous chunks by extending
  *	the data area.  This way, it is extremely easy to
@@ -43,10 +66,11 @@ extern	char	*ClearCalloc();
  *	allocation
  */
 
-#define SYMDALLOP	200
-struct 	allocbox{
-	struct		allocbox	*nextalloc;
-	struct		symtab		symslots[SYMDALLOP];
+#define SYMDALLOP 200
+
+struct allocbox {
+	struct allocbox *nextalloc;
+	struct symtab symslots[SYMDALLOP];
 };
 
 #ifdef FLEXNAMES
@@ -54,38 +78,41 @@ struct 	allocbox{
  *	Names are allocated in a string pool.  String pools are linked
  *	together and are allocated dynamically by Calloc.
  */
-#define	STRPOOLDALLOP	NCPS
-struct	strpool{
-	struct	strpool	*str_next;
-	int		str_nalloc;
-	char		str_names[STRPOOLDALLOP];
+#define STRPOOLDALLOP NCPS
+
+struct strpool {
+	struct strpool *str_next;
+	int str_nalloc;
+	char str_names[STRPOOLDALLOP];
 };
 
-extern	struct	strpool *strplhead;
+extern struct strpool *strplhead;
 #endif
 
-extern	struct	allocbox	*allochead;
-extern	struct	allocbox	*alloctail;
-extern	struct	symtab		*nextsym;
-extern	struct	allocbox	*newbox;
-extern	char			*namebuffer;
-extern	int			symsleft;
+extern struct allocbox *allochead;
+extern struct allocbox *alloctail;
+extern struct symtab *nextsym;
+extern struct allocbox *newbox;
+extern char *namebuffer;
+extern int symsleft;
 
-#define ALLOCQTY 	sizeof (struct allocbox)
+#define ALLOCQTY sizeof(struct allocbox)
 /*
  *	Iterate through all symbols in the symbol table in declaration
  *	order
  */
-#define DECLITERATE(allocwalk, walkpointer, ubpointer) \
-	for(allocwalk = allochead; \
-	    allocwalk != 0; \
-	    allocwalk = allocwalk->nextalloc) \
-		for (walkpointer = &allocwalk->symslots[0],\
-		        ubpointer = &allocwalk->symslots[SYMDALLOP], \
-		        ubpointer = ubpointer > ( (struct symtab *)alloctail) \
-				 ? nextsym : ubpointer ;\
-		     walkpointer < ubpointer; \
-		     walkpointer++ )
+#define DECLITERATE(allocwalk, walkpointer, ubpointer)                   \
+	for (allocwalk = allochead;                                      \
+	     allocwalk != 0;                                             \
+	     allocwalk = allocwalk->nextalloc)                           \
+		for (walkpointer = &allocwalk->symslots[0],              \
+		    ubpointer = &allocwalk->symslots[SYMDALLOP],         \
+		    ubpointer = ubpointer > ((struct symtab *)alloctail) \
+					? nextsym                        \
+					: ubpointer;                     \
+		     walkpointer < ubpointer;                            \
+		     walkpointer++)
+
 /*
  *	The hash table is segmented, and dynamically extendable.
  *	We have a linked list of hash table segments; within each
@@ -100,7 +127,9 @@ extern	int			symsleft;
  *	to hopefully gain something by locality of reference.
  */
 struct hashdallop {
-	int	h_nused;
-	struct	hashdallop	*h_next;
-	struct	symtab		*h_htab[NHASH];
+	int h_nused;
+	struct hashdallop *h_next;
+	struct symtab *h_htab[NHASH];
 };
+
+#endif /* ASSYMS_H */

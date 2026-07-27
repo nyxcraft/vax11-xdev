@@ -1,0 +1,41 @@
+=== exit status: 0
+=== flags: <none>
+=== diagnostics
+Assembler:
+"expr-shift-range.s", line 7: WARNING: Shift count 64 out of range; result is 0
+Assembler:
+"expr-shift-range.s", line 8: WARNING: Shift count 124 out of range; result is 0
+Assembler:
+"expr-shift-range.s", line 9: WARNING: Shift count 99 out of range; result is 0
+Assembler:
+"expr-shift-range.s", line 10: WARNING: Shift count -4 out of range; result is 0
+Assembler:
+"expr-shift-range.s", line 7: WARNING: Shift count 64 out of range; result is 0
+Assembler:
+"expr-shift-range.s", line 8: WARNING: Shift count 124 out of range; result is 0
+Assembler:
+"expr-shift-range.s", line 9: WARNING: Shift count 99 out of range; result is 0
+Assembler:
+"expr-shift-range.s", line 10: WARNING: Shift count -4 out of range; result is 0
+=== object
+file size 68
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   32
+  a_data   0
+  a_bss    0
+  a_syms   0
+  a_entry  0
+  a_trsize 0
+  a_drsize 0
+text segment (32 bytes)
+  0000  01 00 00 00 10 00 00 00 00 00 00 80 10 00 00 00 |................|
+  0010  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 |................|
+data segment (0 bytes)
+  <empty>
+relocation (0 text + 0 data records)
+  <none>
+symbol table (0 bytes, 12-byte entries, 0 symbols)
+  <none>
+string table (4 bytes)
+  <empty>

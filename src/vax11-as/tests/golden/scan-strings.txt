@@ -1,0 +1,28 @@
+=== exit status: 0
+=== flags: <none>
+=== diagnostics
+Assembler:
+"scan-strings.s", line 1: WARNING: New line embedded in a string constant.
+=== object
+file size 80
+exec header
+  a_magic  0407 (OMAGIC)
+  a_text   44
+  a_data   0
+  a_bss    0
+  a_syms   0
+  a_entry  0
+  a_trsize 0
+  a_drsize 0
+text segment (44 bytes)
+  0000  00 01 07 08 3f 7f ff 08 0a 0d 09 0c 5c 22 27 6f |....?.......\"'o|
+  0010  63 74 61 6c 3a 41 42 43 00 6c 69 6e 65 20 6f 6e |ctal:ABC.line on|
+  0020  65 0a 6c 69 6e 65 20 74 77 6f ee 00             |e.line two..|
+data segment (0 bytes)
+  <empty>
+relocation (0 text + 0 data records)
+  <none>
+symbol table (0 bytes, 12-byte entries, 0 symbols)
+  <none>
+string table (4 bytes)
+  <empty>
