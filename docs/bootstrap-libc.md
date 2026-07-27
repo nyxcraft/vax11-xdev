@@ -245,6 +245,29 @@ code is correct.  14 of those 137 files contain `&=` -- `_flag &= ~_IONBF` in
 stdio, `sg_flags &= ~ECHO` in gen -- and every one of those statements was
 silently dropped.  The files compile; they would not work.
 
+### V7 / 32V
+
+32V is not on this machine -- no sources, no row in the syscall table, and apsim
+has no 32V personality.  What it does have is `v7', and 32V is the VAX port of
+V7 with the same kernel interface, so that is the personality to use.
+
+V7's numbers were added to numbers.tsv by extracting them from V7's OWN libc
+stubs, which write them as `.lseek	= 19.' in PDP-11 assembler.  48 calls.  Of
+the 43 that 3BSD also has, **all 43 are identical** -- 3BSD kept 32V's interface
+unchanged, which is the historical claim and now a measured one.
+
+So the bootstrap needs nothing new for V7/32V.  The generated stubs are
+byte-identical to the 3BSD ones apart from the comment naming the personality,
+and:
+
+    stage 3 compiling all 16 sources under APSIM_KERN=v7
+      -> 16 of 16 identical to the 3bsd run
+
+    stage 3 vs stage 4 under v7 -> agree
+
+`sbrk` is reported absent for V7, correctly: V7 has `break` (17) and no sbrk
+syscall, exactly as 3BSD does, and 3BSD's sbrk.s builds one on top of it.
+
 ### What this does NOT test
 
 Our pcc is ANSI now and pcc is a K&R compiler, so ours can never compile itself.
