@@ -97,4 +97,8 @@ grep -q 'warning' "$tmp/w" \
 	&& ok diagwarn "a warning survives the same path" \
 	|| bad diagwarn "no warning: [$(cat "$tmp/w")]"
 
+# ---- real 4.3BSD libc, when the tree is on hand -------------------------
+# Separate script because it needs an external tree and skips without it.
+"$here/libc.sh" || fail=1
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail
