@@ -151,4 +151,14 @@ printf '#ifdef X\nunclosed\n' > "$tmp/in.c"
 [ $? -ne 0 ] && ok unterm "an unterminated #ifdef fails the run" \
 	     || bad unterm "exited 0 on an unterminated conditional"
 
+# ---- 12: a high-bit byte does not index outside the tables --------------
+# COFF is the character tables' midpoint, needed because they are indexed by
+# plain char and a signed char runs -128..127.  It was defined twice, in cpp.c
+# and in yylex.c, which are separate translation units -- one builds the tables
+# and the other reads them, so the two disagreeing meant writing fastab[c+128]
+# and reading fastab[c+0].  A byte with the high bit set is what tells the
+# difference, and comments are where one legitimately appears.
+printf '#define A 1\n/* caf\303\251 */\nA\n' > "$tmp/in.c"
+expect highbit "a high-bit byte in a comment preprocesses cleanly" '1'
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

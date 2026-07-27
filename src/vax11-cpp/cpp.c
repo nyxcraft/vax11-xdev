@@ -41,42 +41,7 @@ char *outp, *inp;
 char *newp;
 char cinit;
 
-/* Some code depends on whether characters are sign or zero extended: the
- * character tables are indexed by plain char, so where char is signed the
- * index runs -128..127 and an access needs the table's midpoint rather than
- * its base.  That is COFF.
- *
- * This tests the TARGET machine macros, which for a cross tool describe the
- * wrong machine, and gcc is right to warn: (fastab+COFF)[warnc] writes outside
- * the array when COFF is 0 and warnc is 0xFE, which is -2 in a signed char.
- *
- * Do not raise COFF to fix that.  Doing so breaks lexing outright -- `defined'
- * stops being recognised, with "Illegal character d in preprocessor if" -- and
- * tests/run.sh catches it.  The reason is NOT known.  Two explanations have
- * been written here and both were wrong:
- *
- *   That the tables are built at one offset and read at another.  They are
- *   not: fastab, slotab and toktyp apply COFF at every character-indexed use,
- *   and the two raw ones (slotab[i] = fastab[i] | SB, and the macbit clear)
- *   walk whole tables by position and are correct at any COFF.
- *
- *   That macbit is indexed by a hash with COFF wrongly added -- true of xmac2,
- *   but scw2 is 0, so that code is not compiled.  The live path is xmac1,
- *   which indexes by a character like the rest.
- *
- * So the tables look consistent and raising COFF still breaks the lexer, which
- * means something not yet found does not follow the rule.  Anyone changing
- * this should start by locating that, not by adjusting the constant: the test
- * will tell you immediately that you are wrong, which is the one part of this
- * that is now reliable.  Meanwhile the out-of-bounds write is latent -- the
- * tables that follow absorb it -- and every input this preprocessor is given
- * is ASCII.
- */
-#if pdp11 | vax | mc68000 | tahoe
-#define COFF 128
-#else
-#define COFF 0
-#endif
+#include "chartab.h"		/* COFF, and why it is not defined here */
 
 #if gcos
 #define ALFSIZ 512 /* alphabet size */
