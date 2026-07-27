@@ -161,7 +161,8 @@ tfree1(NODE *p)
 	else p->in.op = FREE;
 	}
 
-fwalk( t, f, down ) register NODE *t; int (*f)(); {
+fwalk(register NODE *t, int (*f)(), int down)
+{
 
 	int down1, down2;
 
@@ -187,7 +188,8 @@ fwalk( t, f, down ) register NODE *t; int (*f)(); {
 	}
 
 #ifndef vax
-walkf( t, f ) register NODE *t;  int (*f)(); {
+walkf(register NODE *t, int (*f)())
+{
 	register opty;
 
 	opty = optype(t->in.op);
@@ -203,9 +205,7 @@ walkf( t, f ) register NODE *t;  int (*f)(); {
  * Deliberately avoids recursion -- use this version on machines with
  * expensive procedure calls.
  */
-walkf(t, f)
-	register NODE *t;
-	register int (*f)();
+walkf(register NODE *t, register int (*f)())
 {
 	NODE *Aat[NR];
 	int Aao[NR];

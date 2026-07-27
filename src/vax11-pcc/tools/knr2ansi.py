@@ -42,6 +42,17 @@ def split_decl(text):
     return out
 
 def name_of(declarator):
+    """The identifier being declared, in any declarator shape here.
+
+    `(*f)()' is the one that matters: a function-pointer parameter.  A pattern
+    that only looks for a name before `[' or `(' or at end-of-string misses it
+    entirely, the parameter falls through to the implicit-int default, and
+    `int (*f)()' silently becomes `int f' -- which compiles, and calls through
+    an integer.
+    """
+    m = re.search(r'\(\s*\*+\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)', declarator)  # (*f)() or (*a)[N]
+    if m:
+        return m.group(1)
     m = re.search(r'([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[|\()', declarator) \
         or re.search(r'([A-Za-z_][A-Za-z0-9_]*)\s*$', declarator)
     return m.group(1) if m else None
@@ -54,6 +65,17 @@ def convert(lines):
         if not m or m.group(1) in ('if', 'for', 'while', 'switch', 'return', 'sizeof'):
             out.append(lines[i]); i += 1; continue
         fname, params = m.group(1), m.group(2)
+
+        # Already a prototype: `f(void)' or anything with a type in it.  The
+        # converter is run more than once as files are worked through, and
+        # without this it reads `void' as a parameter NAME and produces
+        # `f(int void)'.  Idempotence is not optional for a tool like this.
+        # A space BETWEEN parameters (`p, n') is K&R; a space WITHIN one
+        # (`int n') is a type, so the definition is already converted.
+        if (params.strip() == 'void' or '*' in params
+                or any(' ' in q.strip() for q in params.split(','))):
+            out.append(lines[i]); i += 1; continue
+
         pnames = [p.strip() for p in params.split(',') if p.strip()]
         # gather the declaration text up to the opening brace
         if m.re is DEF_SAME:
@@ -83,14 +105,12 @@ def convert(lines):
         # `register OFFSZ *poff', so when the word it took for a type turns out
         # to be one of the parameters, the reading is wrong -- refuse rather
         # than emit `register alignment *poff', which is a different function.
-        for base, decl in parsed:
-            if base.split() and base.split()[-1] in pnames:
-                skipped.append((fname, 'storage class without a type: %r' % base))
-                out.append(lines[i]); i += 1; break
-        else:
-            pass
-        if skipped and skipped[-1][0] == fname and 'storage class' in skipped[-1][1]:
-            continue
+        untyped = [b for b, _ in parsed
+                   if b.split() and b.split()[-1] in pnames]
+
+        if untyped:
+            skipped.append((fname, 'storage class without a type: %r' % untyped[0]))
+            out.append(lines[i]); i += 1; continue
 
         table = {}
         for base, decl in parsed:

@@ -210,7 +210,8 @@ mainp1( argc, argv ) int argc; char *argv[]; {  /* control multiple files */
 
 short lxmask[CSSZ+1];
 
-lxenter( s, m ) register char *s; register short m; {
+lxenter(register char *s, int m)
+{
 	/* enter a mask into lxmask */
 	register c;
 
@@ -330,7 +331,8 @@ lxinit(void)
 
 int lxmatch = 0;  /* character to be matched in char or string constant */
 
-lxstr(ct){
+lxstr(int ct)
+{
 	/* match a string or character constant, up to lxmatch */
 
 	register c;

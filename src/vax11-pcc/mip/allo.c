@@ -152,7 +152,8 @@ freetemp( k ){ /* allocate k integers worth of temp space */
 # endif
 	}
 
-freereg( p, n ) NODE *p; {
+freereg(NODE *p, int n)
+{
 	/* allocate a register of type n */
 	/* p gives the type, if floating */
 
@@ -187,7 +188,8 @@ freereg( p, n ) NODE *p; {
 	}
 
 # ifndef USABLE
-usable( p, n, r ) NODE *p; {
+usable(NODE *p, int n, int r)
+{
 	/* decide if register r is usable in tree p to satisfy need n */
 
 	/* checks, for the moment */
@@ -240,7 +242,8 @@ usable( p, n, r ) NODE *p; {
 	}
 # endif
 
-shareit( p, r, n ) NODE *p; {
+shareit(NODE *p, int r, int n)
+{
 	/* can we make register r available by sharing from p
 	   given that the need is n */
 	if( (n&(NASL|NBSL)) && ushare( p, 'L', r ) ) return(1);
@@ -248,7 +251,8 @@ shareit( p, r, n ) NODE *p; {
 	return(0);
 	}
 
-ushare( p, f, r ) NODE *p; {
+ushare(NODE *p, int f, int r)
+{
 	/* can we find a register r to share on the left or right
 		(as f=='L' or 'R', respectively) of p */
 	p = getlr( p, f );
@@ -299,7 +303,8 @@ recl2(register NODE *p)
 int rdebug = 0;
 
 # ifndef RFREE
-rfree( r, t ) TWORD t; {
+rfree(int r, TWORD t)
+{
 	/* mark register r free, if it is legal to do so */
 	/* t is the type */
 
@@ -326,7 +331,8 @@ rfree( r, t ) TWORD t; {
 # endif
 
 # ifndef RBUSY
-rbusy(r,t) TWORD t; {
+rbusy(int r, TWORD t)
+{
 	/* mark register r busy */
 	/* t is the type */
 
@@ -385,7 +391,8 @@ rwprint( rw ){ /* print rewriting rule */
 	}
 # endif
 
-reclaim( p, rw, cookie ) NODE *p; {
+reclaim(NODE *p, int rw, int cookie)
+{
 	register NODE **qq;
 	register NODE *q;
 	register i;

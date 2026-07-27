@@ -80,7 +80,8 @@ lopen(char *s)
 # endif
 
 # ifndef NOLCREAD
-lcread( cp, n ) char *cp; {
+lcread(char *cp, int n)
+{
 	if( n > 0 ){
 		if( fread( cp, 4, n, lrd ) != n ) cerror( "intermediate file read error" );
 		}
@@ -88,7 +89,8 @@ lcread( cp, n ) char *cp; {
 # endif
 
 # ifndef NOLCCOPY
-lccopy( n ) register n; {
+lccopy(int n)
+{
 	register i;
 	static char fbuf[BUFSIZ];
 	if( n > 0 ){
@@ -111,7 +113,8 @@ NODE ** fsp;  /* points to next free position on the stack */
 
 unsigned int offsz;
 unsigned int caloff();
-mainp2( argc, argv ) char *argv[]; {
+mainp2(int argc, char *argv[])
+{
 	int files;
 	register long x;
 	register NODE *p;

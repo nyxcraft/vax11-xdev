@@ -7,7 +7,8 @@ static char *sccsid ="@(#)order.c	1.20 (Berkeley) 5/31/88";
 int maxargs = { -1 };
 
 /*ARGSUSED*/
-stoasg( p, o ) NODE *p; {
+stoasg(NODE *p, int o)
+{
 	/* should the assignment op p be stored,
 	   given that it lies as the right operand of o
 	   (or the left, if o==UNARY MUL) */
@@ -73,7 +74,8 @@ mkadrs(register NODE *p)
 	}
 
 /*ARGSUSED*/
-notoff( t, r, off, cp) TWORD t; CONSZ off; char *cp; {
+notoff(TWORD t, int r, CONSZ off, char *cp)
+{
 	/* is it legal to make an OREG or NAME entry which has an
 	/* offset of off, (from a register of r), if the
 	/* resulting thing had type t */
@@ -224,7 +226,8 @@ sucomp(register NODE *p)
 
 int radebug = 0;
 
-rallo( p, down ) NODE *p; {
+rallo(NODE *p, int down)
+{
 	/* do register allocation */
 	register int o, down1, down2, ty;
 
@@ -464,7 +467,8 @@ getlab(void)
 	return( crslab-- );
 	}
 
-deflab( l ){
+deflab(int l)
+{
 	if (nerrors) return;
 	printf( "L%d:\n", l );
 	}

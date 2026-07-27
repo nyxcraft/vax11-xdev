@@ -41,7 +41,8 @@ static int mamask[] = { /* masks for matching dope with shapes */
 
 int sdebug = 0;
 
-tshape( p, shape ) NODE *p; {
+tshape(NODE *p, int shape)
+{
 	/* return true if shape is appropriate for the node p
 	   side effect for SFLD is to set up fldsz,etc */
 	register o, mask;
@@ -167,7 +168,8 @@ tshape( p, shape ) NODE *p; {
 
 int tdebug = 0;
 
-ttype( t, tword ) TWORD t; {
+ttype(TWORD t, int tword)
+{
 	/* does the type t match tword */
 
 	if( tword & TANY ) return(1);
@@ -292,7 +294,8 @@ struct matchstats {
 #define CMS(x) continue;
 #endif
 
-match( p, cookie ) NODE *p; {
+match(NODE *p, int cookie)
+{
 	/* called by: order, gencall
 	   look for match in table and generate code if found unless
 	   entry specified REWRITE.
@@ -363,7 +366,8 @@ match( p, cookie ) NODE *p; {
 
 int rtyflg = 0;
 
-expand( p, cookie, cp ) NODE *p;  register char *cp; {
+expand(NODE *p, int cookie, register char *cp)
+{
 	/* generate code by interpreting table entry */
 
 # ifdef NEWZZZ
@@ -463,7 +467,8 @@ expand( p, cookie, cp ) NODE *p;  register char *cp; {
 	}
 
 NODE *
-getlr( p, c ) NODE *p; {
+getlr(NODE *p, int c)
+{
 
 	/* return the pointer to the left or right side of p, or p itself,
 	   depending on the optype of p */

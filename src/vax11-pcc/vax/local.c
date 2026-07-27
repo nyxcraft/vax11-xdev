@@ -224,7 +224,8 @@ cisreg( t ) TWORD t; { /* is an automatic variable of type t OK for a register v
 
 /*ARGSUSED*/
 NODE *
-offcon( off, t, d, s ) OFFSZ off; TWORD t; {
+offcon(OFFSZ off, TWORD t, int d, int s)
+{
 
 	/* return a node, for structure references, which is suitable for
 	   being added to a pointer of type t, in order to be off bits offset
@@ -245,7 +246,8 @@ offcon( off, t, d, s ) OFFSZ off; TWORD t; {
 static inwd	/* current bit offsed in word */;
 static CONSZ word	/* word being built from fields */;
 
-incode( p, sz ) register NODE *p; {
+incode(register NODE *p, int sz)
+{
 
 	/* generate initialization code for assigning a constant c
 		to a field of width sz */
@@ -264,7 +266,8 @@ incode( p, sz ) register NODE *p; {
 		}
 	}
 
-fincode( d, sz ) double d; {
+fincode(double d, int sz)
+{
 	/* output code to initialize space of size sz to the value d */
 	/* the proper alignment has been obtained */
 	/* inoff is updated to have the proper final value */
@@ -277,7 +280,8 @@ fincode( d, sz ) double d; {
 	inoff += sz;
 	}
 
-cinit( p, sz ) NODE *p; {
+cinit(NODE *p, int sz)
+{
 	NODE *l;
 
 	/*
