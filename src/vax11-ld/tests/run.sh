@@ -254,4 +254,38 @@ out=$(cd "$tmp" && "$SIM" p6 2>&1)
 "$BIN/vax11-readobj" -h "$tmp/m4.o" | grep -q 'a.out-bsd' \
 	&& ok as-default "the default output is unchanged" || bad as-default "default changed"
 
+# ---- 25: -R records a DT_NEEDED, and the file still runs -----------------
+# Slice two of dynamic support.  The whole value of this test is the SECOND
+# assertion: emitting .dynamic must not change what the program does, because
+# nothing about it is being resolved dynamically yet.  If the image moved or
+# the program header got the wrong filesz, this is where it shows.
+"$LD" -o "$tmp/pdyn" -e _start -R libc.so.12 -R libm.so.0 \
+	"$tmp/m.elf" "$tmp/h.elf" 2>/dev/null
+d=$("$BIN/vax11-readobj" -d "$tmp/pdyn" 2>&1)
+case $d in
+*libc.so.12*libm.so.0*) ok dt-needed "both DT_NEEDED entries read back by name";;
+*) bad dt-needed "[$d]";;
+esac
+
+out=$(cd "$tmp" && "$SIM" pdyn 2>&1)
+[ "$out" = "linked and running" ] \
+	&& ok dyn-runs "a .dynamic section changed nothing about execution" \
+	|| bad dyn-runs "[$out]"
+
+# ---- 26: and PT_INTERP is deliberately NOT there yet ---------------------
+# Emitting it would hand the file to ld.elf_so, which has no .dynsym to work
+# from.  This test fails the day someone adds PT_INTERP without the rest.
+"$BIN/vax11-readobj" -l "$tmp/pdyn" 2>&1 | grep -q PT_INTERP \
+	&& bad no-interp "PT_INTERP emitted before there is anything to resolve" \
+	|| ok no-interp "no PT_INTERP until the loader has work to do"
+
+# ---- 27: the host agrees about the dynamic section ----------------------
+if command -v readelf >/dev/null 2>&1; then
+	h=$(readelf -d "$tmp/pdyn" 2>&1)
+	case $h in
+	*libc.so.12*libm.so.0*) ok host-dyn "the host readelf reads it too";;
+	*) bad host-dyn "host readelf disagrees";;
+	esac
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

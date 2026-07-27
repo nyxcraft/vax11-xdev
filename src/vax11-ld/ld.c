@@ -45,6 +45,18 @@ static const char *Prog = "vax11-ld";
 static const char *Outname = "a.out";
 static const char *Entrysym;
 static int Sflag, Rflag, Errors;
+
+/* -R name: record a DT_NEEDED.  Slice two of dynamic support -- the structures
+ * ld.elf_so reads are emitted and verifiable, while every symbol is still
+ * resolved statically, so the program must behave EXACTLY as before.  That is
+ * the point: prove the headers before anything depends on them.
+ *
+ * PT_INTERP is deliberately not emitted yet.  It is what hands the file to
+ * ld.elf_so, and there is nothing for the loader to resolve until .dynsym, the
+ * GOT and the PLT exist.  Emitting it now would produce a file that loads and
+ * fails inside the loader -- the exact failure mode this decomposition avoids. */
+static char *Needed[32];
+static int   Nneeded;
 static uint32_t Omagic = 0407;
 
 /* The VAX page is 512 bytes, and that is what decides the data address for
@@ -896,8 +908,44 @@ elf_link(void)
 		die("%d error%s", Errors, Errors == 1 ? "" : "s");
 
 	{
-		unsigned char eh[VO_EHDRSZ], ph[VO_PHDRSZ];
-		long fileoff = VO_EHDRSZ + VO_PHDRSZ;
+		unsigned char eh[VO_EHDRSZ], ph[VO_PHDRSZ * 2];
+		int nph = Nneeded ? 2 : 1;
+		long fileoff = VO_EHDRSZ + (long)VO_PHDRSZ * nph;
+		unsigned char *dyn = NULL;
+		char *dstr = NULL;
+		long ndyn = 0, dstrn = 1, dynoff = 0, dstroff = 0;
+
+		/* .dynstr then .dynamic, both inside the loaded image so the
+		 * addresses DT_STRTAB names are real ones.  They go after the
+		 * text and data, which is why fileoff had to be known first. */
+		if (Nneeded) {
+			int k;
+
+			dstr = calloc(1, 4096);
+			dyn = calloc((size_t)Nneeded + 4, 8);
+
+			if (!dstr || !dyn)
+				die("out of memory");
+
+			for (k = 0; k < Nneeded; k++) {
+				ple32(dyn + ndyn * 8, 1); /* DT_NEEDED */
+				ple32(dyn + ndyn * 8 + 4, (uint32_t)dstrn);
+				strcpy(dstr + dstrn, Needed[k]);
+				dstrn += (long)strlen(Needed[k]) + 1;
+				ndyn++;
+			}
+
+			dstroff = imgsz;
+			dynoff = dstroff + dstrn;
+			ple32(dyn + ndyn * 8, 5); /* DT_STRTAB, an ADDRESS */
+			ple32(dyn + ndyn * 8 + 4, (uint32_t)(base + dstroff));
+			ndyn++;
+			ple32(dyn + ndyn * 8, 10); /* DT_STRSZ */
+			ple32(dyn + ndyn * 8 + 4, (uint32_t)dstrn);
+			ndyn++;
+			ple32(dyn + ndyn * 8, 0); /* DT_NULL */
+			ndyn++;
+		}
 
 		memset(eh, 0, sizeof eh);
 		eh[0] = 0x7f;
@@ -911,7 +959,7 @@ elf_link(void)
 		ple32(eh + 28, VO_EHDRSZ);   /* e_phoff */
 		eh[40] = VO_EHDRSZ; eh[41] = 0;
 		eh[42] = VO_PHDRSZ; eh[43] = 0;
-		eh[44] = 1; eh[45] = 0;	     /* e_phnum */
+		eh[44] = (unsigned char)nph; eh[45] = 0; /* e_phnum */
 		eh[46] = VO_SHDRSZ; eh[47] = 0;
 
 		memset(ph, 0, sizeof ph);
@@ -919,10 +967,25 @@ elf_link(void)
 		ple32(ph + 4, (uint32_t)fileoff);
 		ple32(ph + 8, base);
 		ple32(ph + 12, base);
-		ple32(ph + 16, (uint32_t)imgsz);
-		ple32(ph + 20, (uint32_t)imgsz + bsssz);
+		ple32(ph + 16, (uint32_t)(imgsz + dstrn * !!Nneeded
+					  + ndyn * 8));
+		ple32(ph + 20, (uint32_t)(imgsz + dstrn * !!Nneeded
+					  + ndyn * 8) + bsssz);
 		ple32(ph + 24, 7);	     /* rwx */
 		ple32(ph + 28, 0x1000);
+
+		if (Nneeded) {
+			unsigned char *q = ph + VO_PHDRSZ;
+
+			ple32(q, 2); /* PT_DYNAMIC */
+			ple32(q + 4, (uint32_t)(fileoff + dynoff));
+			ple32(q + 8, base + (uint32_t)dynoff);
+			ple32(q + 12, base + (uint32_t)dynoff);
+			ple32(q + 16, (uint32_t)(ndyn * 8));
+			ple32(q + 20, (uint32_t)(ndyn * 8));
+			ple32(q + 24, 6); /* rw */
+			ple32(q + 28, 4);
+		}
 
 		out = fopen(Outname, "wb");
 
@@ -930,9 +993,17 @@ elf_link(void)
 			die("%s: %s", Outname, strerror(errno));
 
 		fwrite(eh, 1, sizeof eh, out);
-		fwrite(ph, 1, sizeof ph, out);
+		fwrite(ph, 1, (size_t)VO_PHDRSZ * nph, out);
 		fwrite(img, 1, (size_t)imgsz, out);
+
+		if (Nneeded) {
+			fwrite(dstr, 1, (size_t)dstrn, out);
+			fwrite(dyn, 1, (size_t)(ndyn * 8), out);
+		}
+
 		fclose(out);
+		free(dyn);
+		free(dstr);
 		chmod(Outname, 0755);
 	}
 
@@ -962,6 +1033,12 @@ main(int argc, char **argv)
 			Sflag = 1;
 		else if (!strcmp(a, "-r"))
 			Rflag = 1;
+		else if (!strcmp(a, "-R") && i + 1 < argc) {
+			if (Nneeded < 32)
+				Needed[Nneeded++] = argv[++i];
+			else
+				die("too many -R");
+		}
 		else if (!strcmp(a, "-N"))
 			Omagic = 0407; /* impure: data packed straight after text */
 		else if (!strcmp(a, "-n"))
