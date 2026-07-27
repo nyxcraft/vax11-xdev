@@ -799,4 +799,35 @@ readelf -r "$tmp/two.o" 2>/dev/null | grep -q '\.text' \
 	&& ok samefile-rel "and the relocation names .text, not .bss" \
 	|| bad samefile-rel "relocation is against the wrong section"
 
+# ---- 41: a .comm common symbol survives the ELF conversion --------------
+# In a.out a COMMON symbol is N_UNDF with a NON-ZERO value, and the value is
+# its SIZE.  ELF says it with SHN_COMMON, the size in st_size and the alignment
+# in st_value.  The converter treated the type alone and emitted a plain
+# undefined symbol, so .comm reached the linker as an unresolved reference and
+# the link failed naming a symbol the object had declared.
+#
+# Found writing syscall stubs: cerror stores into a .comm errno, which is how
+# every libc in this era does it.
+cat > "$tmp/comm.s" <<'XEOF'
+	.comm	_errno,4
+	.globl	start
+start:	.word	0
+	movl	$7,_errno
+	pushl	_errno
+	calls	$1,ex
+	halt
+ex:	.word	0
+	chmk	$1
+	ret
+XEOF
+(cd "$tmp" && "$AS" -melf -o comm.o comm.s) 2>/dev/null
+"$BIN/vax11-nm" "$tmp/comm.o" 2>/dev/null | grep -q ' C _errno' \
+	&& ok common "a .comm symbol is COMMON, not undefined" \
+	|| bad common "nm does not report it as common"
+
+"$LD" -o "$tmp/comm" -e start "$tmp/comm.o" 2>/dev/null
+"$SIM" "$tmp/comm" >/dev/null 2>&1; rc=$?
+[ "$rc" = 7 ] && ok common-run "it links and the storage is really there" \
+	      || bad common-run "exit=$rc, wanted 7"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

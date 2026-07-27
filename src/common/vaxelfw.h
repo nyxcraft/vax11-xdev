@@ -118,15 +118,28 @@ vax_write_elf(const unsigned char *d, long n, const struct vo_exec *e,
 		 * leaves every data symbol too high by the text size, which a
 		 * later link resolves to a plausible address inside the wrong
 		 * section. */
-		vew_ple32(q + 4,
-		      ty == VO_N_DATA  ? s.value - e->text
-		      : ty == VO_N_BSS ? s.value - e->text - e->data
-				       : s.value);
+		/* A COMMON symbol is N_UNDF with a NON-ZERO value, and the value
+		 * is its SIZE, not an address -- that is how .comm reaches the
+		 * linker in a.out.  ELF says the same thing differently:
+		 * st_shndx SHN_COMMON, the size in st_size, and st_value
+		 * carrying the alignment.  Treating it as an ordinary undefined
+		 * symbol loses the size, and the link then fails with the name
+		 * undefined even though the object declared it. */
+		if (ty == 0 && s.value != 0) {
+			vew_ple32(q + 4, 4);		/* alignment */
+			vew_ple32(q + 8, s.value);	/* size */
+		}
+		else
+			vew_ple32(q + 4,
+			      ty == VO_N_DATA  ? s.value - e->text
+			      : ty == VO_N_BSS ? s.value - e->text - e->data
+					       : s.value);
 		vew_ple16(q + 14,
 		      ty == VO_N_TEXT   ? 1
 		      : ty == VO_N_DATA ? 2
 		      : ty == VO_N_BSS	? 3
 		      : ty == VO_N_ABS	? (uint32_t)VO_SHN_ABS
+		      : (ty == 0 && s.value != 0) ? (uint32_t)VO_SHN_COMMON
 					: (uint32_t)VO_SHN_UNDEF);
 		q[12] = (unsigned char)((s.type & VO_N_EXT) ? (1 << 4) : 0);
 		strcpy(strs + strn, s.name);
