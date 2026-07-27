@@ -66,6 +66,11 @@ static uint32_t Omagic = 0407;
  * produce a file that loads on the builder and nowhere else. */
 #define VAX_NBPG 512
 
+/* The ELF segment alignment.  Not VAX_NBPG: that is the a.out page, which
+ * decides where NMAGIC data starts.  This is the granularity at which a loader
+ * maps, and it is what forces the text and data apart. */
+#define ELF_PAGE 0x1000
+
 static void
 die(const char *fmt, ...)
 {
@@ -1294,7 +1299,7 @@ static int
 elf_link(void)
 {
 	struct dynimg d;
-	int nph = 1 + (Nneeded ? 1 : 0) + (Interp ? 1 : 0);
+	int nph = 2 + (Nneeded ? 1 : 0) + (Interp ? 1 : 0);
 
 	/* The ELF header and the program headers are part of the mapped image,
 	 * and the text starts after them.  That is not decoration: a loader
@@ -1307,7 +1312,8 @@ elf_link(void)
 	 * nothing here caught it -- it would have failed first against a real
 	 * kernel or ld.elf_so. */
 	long fileoff = VO_EHDRSZ + (long)VO_PHDRSZ * nph;
-	uint32_t addr = 0x1000 + (uint32_t)fileoff;
+	uint32_t addr = ELF_PAGE + (uint32_t)fileoff;
+	uint32_t datava = 0;
 	int i, j;
 	unsigned char *img;
 	long imgsz;
@@ -1318,7 +1324,22 @@ elf_link(void)
 	 * and the entry point is the start of the image.  j==0 selects the
 	 * executable pass; testing `j != !!(fl & EXECINSTR)` the other way
 	 * round puts data first, which links and runs and executes data. */
-	for (j = 0; j < 2; j++)
+	for (j = 0; j < 2; j++) {
+		/* A page boundary between the text and the data, because they
+		 * become separate PT_LOADs with different protections and a
+		 * page can only be mapped one way.  ld.elf_so refuses a shared
+		 * object that is one segment outright -- it opens the file and
+		 * then reports it as NOT FOUND, which is a misleading enough
+		 * message to be worth naming here.
+		 *
+		 * base - fileoff is already a multiple of VAX_PAGE, so rounding
+		 * the address to a page rounds the file offset with it and the
+		 * two stay congruent. */
+		if (j == 1) {
+			addr = (addr + ELF_PAGE - 1) & ~(uint32_t)(ELF_PAGE - 1);
+			datava = addr;
+		}
+
 		for (i = 0; i < Nobj; i++) {
 			struct obj *o = &Obj[i];
 			long k;
@@ -1350,6 +1371,8 @@ elf_link(void)
 				addr += sz;
 			}
 		}
+
+	}
 
 	imgsz = (long)(addr - base);
 	img = calloc(1, (size_t)(imgsz ? imgsz : 1));
@@ -1685,7 +1708,7 @@ elf_link(void)
 		die("%d error%s", Errors, Errors == 1 ? "" : "s");
 
 	{
-		unsigned char eh[VO_EHDRSZ], ph[VO_PHDRSZ * 3];
+		unsigned char eh[VO_EHDRSZ], ph[VO_PHDRSZ * 4];
 		long trailer = Nneeded ? d.n - imgsz : 0;
 
 		memset(eh, 0, sizeof eh);
@@ -1704,17 +1727,47 @@ elf_link(void)
 		eh[46] = VO_SHDRSZ; eh[47] = 0;
 
 		memset(ph, 0, sizeof ph);
-		ple32(ph, 1);		     /* PT_LOAD */
-		ple32(ph + 4, 0);	     /* from the very start of the file */
-		ple32(ph + 8, base - (uint32_t)fileoff);
-		ple32(ph + 12, base - (uint32_t)fileoff);
-		ple32(ph + 16, (uint32_t)(fileoff + imgsz + trailer));
-		ple32(ph + 20, (uint32_t)(fileoff + imgsz + trailer) + bsssz);
-		ple32(ph + 24, 7);	     /* rwx */
-		ple32(ph + 28, 0x1000);
+		{
+			/* Two PT_LOADs, text then data.  The text one starts at
+			 * file offset 0 so it carries the ELF header and the
+			 * program headers, which is what makes p_offset and
+			 * p_vaddr congruent for every segment at once.
+			 *
+			 * The data segment is still executable, and should not
+			 * be: the PLT lives in the trailer at the end of the
+			 * image, and a stub in a non-executable page faults on
+			 * the first call through it.  Moving .plt and the
+			 * read-only dynamic sections into the text segment
+			 * needs build_dyn to size the trailer before the data
+			 * is placed and fill it after -- a two-phase layout,
+			 * which this is not.  Splitting the segments at all is
+			 * what a loader requires; W^X is the next step. */
+			uint32_t dstart = datava ? datava - base : (uint32_t)imgsz;
+			unsigned char *q = ph + VO_PHDRSZ;
+
+			ple32(ph, 1);		     /* PT_LOAD, text */
+			ple32(ph + 4, 0);
+			ple32(ph + 8, base - (uint32_t)fileoff);
+			ple32(ph + 12, base - (uint32_t)fileoff);
+			ple32(ph + 16, (uint32_t)fileoff + dstart);
+			ple32(ph + 20, (uint32_t)fileoff + dstart);
+			ple32(ph + 24, 5);	     /* r-x */
+			ple32(ph + 28, ELF_PAGE);
+
+			ple32(q, 1);		     /* PT_LOAD, data */
+			ple32(q + 4, (uint32_t)fileoff + dstart);
+			ple32(q + 8, base + dstart);
+			ple32(q + 12, base + dstart);
+			ple32(q + 16, (uint32_t)(imgsz + trailer) - dstart);
+			ple32(q + 20, (uint32_t)(imgsz + trailer) - dstart
+			      + bsssz);
+			ple32(q + 24, 7);	     /* rwx -- see above */
+			ple32(q + 28, ELF_PAGE);
+		}
 
 		if (Interp) {
 			unsigned char *q = ph + (long)VO_PHDRSZ * (nph - 1);
+
 
 			ple32(q, 3); /* PT_INTERP */
 			ple32(q + 4, (uint32_t)(fileoff + d.intoff));
@@ -1727,7 +1780,7 @@ elf_link(void)
 		}
 
 		if (Nneeded) {
-			unsigned char *q = ph + VO_PHDRSZ;
+			unsigned char *q = ph + VO_PHDRSZ * 2;
 
 			ple32(q, 2); /* PT_DYNAMIC */
 			ple32(q + 4, (uint32_t)(fileoff + d.dynoff));

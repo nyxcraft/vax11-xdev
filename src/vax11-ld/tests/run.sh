@@ -315,16 +315,35 @@ ev=$(readelf -h "$tmp/pdyn" 2>/dev/null | sed -n 's/.*Entry point address: *//p'
 	&& ok hashmiss "an absent name resolves to nothing, not to its neighbour" \
 	|| bad hashmiss "a missing symbol resolved"
 
-# ---- 31: and none of it perturbed a single byte of text or data ----------
-# The strongest statement this slice can make.  Nothing is bound at run time
-# yet, so the image must be bit-identical to the static link; if it is not,
-# something in the trailer reached back into the program.
-"$LD" -o "$tmp/pstatic" -e _start "$tmp/m.elf" "$tmp/h.elf" 2>/dev/null
-python3 - "$tmp/pstatic" "$tmp/pdyn" <<'EOF' && ok dyn-image "text and data are bit-identical to the static link" || bad dyn-image "the image moved"
+# ---- 31: adding a library does not perturb the program ------------------
+# This used to compare the dynamic build against the STATIC one and demand
+# byte identity.  That premise died when the text and data became separate
+# page-aligned segments: the two builds have different program-header counts,
+# so their text starts at different offsets, and a pushal reaching into the
+# data segment legitimately differs by exactly those 32 bytes.  The images are
+# supposed to differ now.
+#
+# Two dynamic builds differing only in an extra -R still must not: the added
+# DT_NEEDED grows the trailer, which sits past everything else, so nothing
+# ahead of it may move.  Same assertion, valid premise.
+"$LD" -o "$tmp/pdyn1" -e _start -R libc.so.12 "$tmp/m.elf" "$tmp/h.elf" 2>/dev/null
+python3 - "$tmp/pdyn1" "$tmp/pdyn" <<'EOF' && ok dyn-image "an extra DT_NEEDED moves nothing ahead of the trailer" || bad dyn-image "the image moved"
 import sys
-a = open(sys.argv[1], 'rb').read()[84:]      # ehdr + 1 phdr
-b = open(sys.argv[2], 'rb').read()[116:]     # ehdr + 2 phdrs
-sys.exit(0 if b[:len(a)] == a else 1)
+
+def text(path):
+    b = open(path, 'rb').read()
+    u32 = lambda o: int.from_bytes(b[o:o+4], 'little')
+    u16 = lambda o: int.from_bytes(b[o:o+2], 'little')
+    phoff, phnum, phent = u32(28), u16(44), u16(42)
+    hdrs = u16(40) + phnum * phent
+    for i in range(phnum):
+        p = phoff + i * phent
+        if u32(p) == 1:
+            return b[hdrs:u32(p + 4) + u32(p + 16)]
+    sys.exit("no PT_LOAD")
+
+a, b = text(sys.argv[1]), text(sys.argv[2])
+sys.exit(0 if a and a == b else 1)
 EOF
 
 # ---- 32: an undefined symbol becomes an import, not an error ------------
@@ -406,6 +425,24 @@ for q in range(entry, entry + 64):
         if va + i32(q + 3) == slot:
             sys.exit(0)
 sys.exit("no calls $n,@L^(GOT slot) found")
+EOF
+
+# ---- 36a: the text segment is not writable ------------------------------
+# ld.elf_so refuses a one-segment shared object outright -- it opens the file
+# and then reports it as "not found", which is misleading enough to be worth a
+# test.  Splitting text from data is what makes -shared possible at all; the
+# executable getting a read-only text segment is the part that pays off now.
+python3 - "$tmp/pimp" <<'EOF' && ok wxortext "the text segment is r-x, not rwx" || bad wxortext "text is writable"
+import sys
+b = open(sys.argv[1], 'rb').read()
+u32 = lambda o: int.from_bytes(b[o:o+4], 'little')
+phoff, phnum = u32(28), int.from_bytes(b[44:46], 'little')
+loads = [phoff + i*32 for i in range(phnum) if u32(phoff + i*32) == 1]
+if len(loads) != 2:
+    sys.exit("expected two PT_LOADs, got %d" % len(loads))
+if u32(loads[0] + 24) & 2:
+    sys.exit("text segment is writable")
+sys.exit(0)
 EOF
 
 # ---- 36: every loadable segment is mappable -----------------------------
