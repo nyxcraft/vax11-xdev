@@ -1200,8 +1200,10 @@ adrput(register NODE *p)
 
 	}
 
+int
 acon(register NODE *p)
-{ /* print out a constant */
+{
+	/* print out a constant */
 
 	if( p->in.name[0] == '\0' )
 		printf( CONFMT, p->tn.lval);

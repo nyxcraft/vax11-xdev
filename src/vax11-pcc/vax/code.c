@@ -379,15 +379,19 @@ zecode(int n)
 	}
 
 /*ARGSUSED*/
+int
 fldal(unsigned t)
-{ /* return the alignment of field of type t */
+{
+	/* return the alignment of field of type t */
 	uerror( "illegal field type" );
 	return( ALINT );
 	}
 
 /*ARGSUSED*/
+int
 fldty(struct symtab *p)
-{ /* fix up type of field p */
+{
+	/* fix up type of field p */
 	;
 	}
 

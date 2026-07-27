@@ -74,8 +74,10 @@ extern int lastloc;
 
 unsigned caloff();
 	/* ARGSUSED */
+int
 mainp1(int argc, char *argv[])
-{  /* control multiple files */
+{
+	/* control multiple files */
 
 	register i;
 	register char *cp;
@@ -1223,8 +1225,7 @@ lxtitle(void)
 #define	NSAVETAB	4096
 char	*savetab;
 unsigned saveleft;
-char	*malloc();
-char	*calloc();
+#include <stdlib.h>
 char	*strncpy();
 
 char *

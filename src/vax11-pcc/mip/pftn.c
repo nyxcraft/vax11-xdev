@@ -656,8 +656,10 @@ dclstruct(int oparam)
 	}
 
 	/* VARARGS */
+int
 yyerror(char *s)
-{ /* error printing routine in parser */
+{
+	/* error printing routine in parser */
 
 	uerror( s );
 
@@ -793,8 +795,10 @@ tsize(TWORD ty, int d, int s)
 	return( (unsigned int) dimtab[ s ] * mult );
 	}
 
+int
 inforce(OFFSZ n)
-{  /* force inoff to have the value n */
+{
+	/* force inoff to have the value n */
 	/* inoff is updated to have the value n */
 	OFFSZ wb;
 	register rest;
@@ -1417,8 +1421,10 @@ falloc(register struct symtab *p, int w, int new, NODE *pty)
 	return(0);
 	}
 
+int
 nidcl(NODE *p)
-{ /* handle unitialized declarations */
+{
+	/* handle unitialized declarations */
 	/* assumed to be not functions */
 	register class;
 	register commflag;  /* flag for labelled common declarations */
@@ -1773,7 +1779,8 @@ fixclass(int class, TWORD type)
 
 struct symtab *
 mknonuniq(int *idindex)
-{/* locate a symbol table entry for */
+{
+	/* locate a symbol table entry for */
 	/* an occurrence of a nonunique structure member name */
 	/* or field */
 	register i;
@@ -1924,7 +1931,8 @@ checkst(int lev)
 
 struct symtab *
 relook(register struct symtab *p)
-{  /* look up p again, and see where it lies */
+{
+	/* look up p again, and see where it lies */
 
 	register struct symtab *q;
 

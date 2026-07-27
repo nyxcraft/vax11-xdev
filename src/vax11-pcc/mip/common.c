@@ -343,8 +343,10 @@ mkdope(void)
 		}
 	}
 # ifndef BUG4
+int
 tprint(TWORD t)
-{ /* output a nice description of the type of t */
+{
+	/* output a nice description of the type of t */
 
 	static char * tnames[] = {
 		"undef",
@@ -386,8 +388,8 @@ char	itstrbuf[TSTRSZ];
 char	*tstrbuf[NTSTRBUF] = { itstrbuf };
 char	**curtstr = tstrbuf;
 int	tstrused;
-char	*malloc();
-char	*strcpy();
+#include <stdlib.h>
+#include <string.h>
 
 char *
 tstr(register char *cp)

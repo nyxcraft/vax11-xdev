@@ -383,8 +383,10 @@ setbin(register NODE *p)
 	return(0);
 	}
 
+int
 setstr(register NODE *p)
-{ /* structure assignment */
+{
+	/* structure assignment */
 	if( p->in.right->in.op != REG ){
 		order( p->in.right, INTAREG );
 		return(1);

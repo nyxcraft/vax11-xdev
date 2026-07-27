@@ -301,8 +301,10 @@ delay(register NODE *p)
 	for( i = 0; i<deli; ++i ) codgen( deltrees[i], FOREFF );  /* do the rest */
 	}
 
+int
 delay1(register NODE *p)
-{  /* look for COMOPS */
+{
+	/* look for COMOPS */
 	register o, ty;
 
 	o = p->in.op;
@@ -881,8 +883,10 @@ constore(register NODE *p)
 	store( p );
 	}
 
+int
 markcall(register NODE *p)
-{  /* mark off calls below the current node */
+{
+	/* mark off calls below the current node */
 
 	again:
 	switch( p->in.op ){

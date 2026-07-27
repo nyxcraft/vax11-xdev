@@ -207,8 +207,10 @@ cendarg(){ /* at the end of the arguments of a ftn, set the automatic offset */
 	autooff = AUTOINIT;
 	}
 
+int
 cisreg(TWORD t)
-{ /* is an automatic variable of type t OK for a register variable */
+{
+	/* is an automatic variable of type t OK for a register variable */
 
 #ifdef TRUST_REG_CHAR_AND_REG_SHORT
 	if( t==INT || t==UNSIGNED || t==LONG || t==ULONG	/* tbl */

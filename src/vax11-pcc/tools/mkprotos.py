@@ -82,6 +82,17 @@ for a in sorted(aggr):
     print(a)
 if aggr:
     print()
+# The diagnostics are varargs and their definitions put the whole header on one
+# line, so the shape this tool looks for does not match them.  They are the
+# three functions every file calls, and leaving them out is what left `cerror'
+# implicitly declared in five files -- the exact thing this header exists to
+# prevent.
+print('/* varargs: definitions written on one line, so not auto-detected */')
+for p in ('int uerror(char *, ...);', 'int cerror(char *, ...);',
+          'int werror(char *, ...);'):
+    print(p)
+print()
+
 for p in sorted(protos):
     print(p)
 print('\n#endif /* VAX11_PCC_PROTOS_H */')
