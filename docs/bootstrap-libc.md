@@ -257,6 +257,7 @@ binaries anywhere:
 | 4.0BSD | 102517 | 102517 | byte-identical |
 | 4.1BSD | 102517 | 102517 | byte-identical |
 | 4.2BSD | 118340 | 118340 | byte-identical |
+| 4.3BSD | 132771 | 132771 | byte-identical |
 
 Every one built from unmodified distribution sources with no hand-written
 stubs.  4.0 and 4.1 produce identical compilers because their pcc and libc are
@@ -279,6 +280,13 @@ are the driver scripts.  An earlier version used hand-written stubs for `abort',
 `gtty.*` cannot find because the file is named after the other call it defines;
 and 4.2's `errno` is a plain `int errno;` in `gen/perror.c`.  All three were
 found by grepping for the SYMBOL, which is what a filename search cannot do.
+
+4.3 needs its include tree spelled two ways.  `<machine/...>` and `<vax/...>`
+both resolve into sys/vax, and setjmp.s asks for the second: without it UPAGES
+and NBPG stay unexpanded, the assembler sees undefined symbols inside an
+address expression, and reports a relocation error that says nothing about a
+missing header.  4.3 also wants -DONEPASS, without which reader.c preprocesses
+to a switch with two default labels.
 
 4.2 needs two more things the older releases do not: `writev`, because its
 `perror` uses it, and `udiv`/`urem` -- the unsigned divide helpers pcc calls
