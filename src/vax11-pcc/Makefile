@@ -5,7 +5,20 @@ all: $(BIN)/vax11-pcc
 
 MIP = mip
 VAX = vax
-CFLAGS = $(OPT) $(COMPAT) -DONEPASS -I. -I$(VAX) -I$(MIP)
+# This is 1990 K&R C and it stays that way: it is the compiler pcc WAS, and
+# rewriting it into C99 is a different project from porting it.  So the K&R
+# constructs a modern compiler rejects outright -- implicit int, implicit
+# declarations, the pointer/int looseness -- are demoted to warnings here
+# rather than fixed in 15,000 lines of source.  clang errors on them by
+# default where gcc does not, which is why this list exists at all.
+#
+# -Wno-pointer-to-int-cast is deliberately NOT here: that warning found the
+# LP64 symbol-table hash bug, and it is the one class that must stay loud.
+KNR = -Wno-implicit-int -Wno-implicit-function-declaration \
+      -Wno-int-conversion -Wno-return-type -Wno-parentheses \
+      -Wno-deprecated-non-prototype -Wno-unused-value
+
+CFLAGS = $(OPT) $(COMPAT) $(KNR) -DONEPASS -I. -I$(VAX) -I$(MIP)
 TARGET = $(BIN)/vax11-pcc
 
 SRCS = $(MIP)/allo.c $(MIP)/common.c $(MIP)/match.c $(MIP)/optim.c \
