@@ -425,4 +425,46 @@ for i in range(phnum):
 sys.exit(0)
 EOF
 
+# ---- 37: the whole chain, against NetBSD's own loader and libc ----------
+# Everything above checks structures.  This runs one: vax11-as assembles it,
+# vax11-ld links it against libc.so.12 with a PT_INTERP, and apsim hands it to
+# NetBSD's real /libexec/ld.elf_so, which binds the JMP_SLOT and calls real
+# libc write(2).  Nothing here is a stand-in.
+#
+# Note the .word 0 at the entry.  The VAX entry point is a PROCEDURE and
+# begins with a two-byte register-save mask -- crt0 has one, and a loader
+# enters at entry+2.  Without it the first instruction is silently eaten,
+# which is a confusing failure precisely because everything still runs.
+NBROOT="$here/../../vax11-apsim/tests/netbsd/nbsets/root"
+if [ -f "$NBROOT/libexec/ld.elf_so" ] && [ -f "$NBROOT/lib/libc.so.12" ]; then
+	cat > "$tmp/nb.s" <<'EOF'
+	.globl	start
+start:	.word	0
+	pushl	$14
+	pushab	msg
+	pushl	$1
+	calls	$3,write
+	pushl	$0
+	calls	$1,_exit
+	halt
+msg:	.asciz	"dynamic hello\n"
+EOF
+	(cd "$tmp" && "$AS" -melf -o nb.elf nb.s) 2>/dev/null
+	"$LD" -o "$tmp/nb" -e start -R libc.so.12 \
+		-dynamic-linker /libexec/ld.elf_so "$tmp/nb.elf" 2>/dev/null
+	got=$(APSIM_ROOT="$NBROOT" "$SIM" "$tmp/nb" 2>&1)
+	[ "$got" = "dynamic hello" ] \
+		&& ok rtld "linked against real libc, bound by real ld.elf_so, and ran" \
+		|| bad rtld "[$got]"
+
+	# Eager binding never enters the stub, so this and the test above
+	# exercise different halves of the design.
+	got=$(APSIM_ROOT="$NBROOT" LD_BIND_NOW=1 "$SIM" "$tmp/nb" 2>&1)
+	[ "$got" = "dynamic hello" ] \
+		&& ok rtld-now "and again with LD_BIND_NOW, bypassing the PLT stub" \
+		|| bad rtld-now "[$got]"
+else
+	echo "rtld       SKIP  NetBSD sets absent (src/vax11-apsim/tests/netbsd)"
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail
