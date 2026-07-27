@@ -146,5 +146,45 @@ cmp -s "$tmp/e1.a" "$tmp/e2.a" && ! cmp -s "$tmp/e1.a" "$tmp/e3.a" \
 	&& ok epoch "the stamp follows SOURCE_DATE_EPOCH, and nothing else moves" \
 	|| bad epoch "the epoch does not control the directory date"
 
+
+# ---- the pre-4.0 symbol table (32V, System III, 3BSD) -------------------
+# Those releases write magic 0410 objects whose symbol table is 16-byte
+# entries with EIGHT BYTES OF NAME INLINE and no string table at all, where
+# 4.x uses a 12-byte entry indexing a string table.  ranlib once parsed only
+# the 4.x form, so a 32V or System III member contributed NOTHING to the
+# index -- and an index that is well formed but empty is worse than none,
+# because ld believes it and never falls back to scanning members.
+#
+# The property under test is therefore ld's, not nm's: the member's own symbol
+# table still carries the name inline, so searching the archive for the string
+# passes either way.  What must hold is that a reference RESOLVES through the
+# index.
+LD="$BIN/vax11-ld"
+cat > "$tmp/olddef.s" <<'XEOF'
+	.globl	_oldsym
+_oldsym:
+	.word	0
+	ret
+XEOF
+cat > "$tmp/olduse.s" <<'XEOF'
+	.globl	start
+start:	.word	0
+	calls	$0,_oldsym
+	halt
+XEOF
+oldfail=
+for std in 32v sys3 bsd3; do
+	"$AS" --std=$std -o "$tmp/olddef.o" "$tmp/olddef.s" 2>/dev/null
+	"$AS" --std=$std -o "$tmp/olduse.o" "$tmp/olduse.s" 2>/dev/null
+	rm -f "$tmp/old.a"
+	"$AR" r "$tmp/old.a" "$tmp/olddef.o" >/dev/null 2>&1
+	"$RL" "$tmp/old.a" 2>/dev/null
+	"$LD" --std=$std -o "$tmp/oldlink" -e start "$tmp/olduse.o" "$tmp/old.a" 2>/dev/null \
+		|| oldfail="$oldfail $std"
+done
+[ -z "$oldfail" ] \
+	&& ok preansi "0410 inline-name symbols reach the index and resolve (32v, sys3, bsd3)" \
+	|| bad preansi "unresolved through the index for:$oldfail"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"
 exit $fail

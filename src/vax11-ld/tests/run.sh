@@ -894,4 +894,49 @@ else
 	bad linkdef "link failed: the symbols are still undefined"
 fi
 
+
+# ---- 44: the pre-4.0 (0410) data origin ---------------------------------
+# 32V, System III and 3BSD do not lay data immediately after text: as rounds
+# the data origin up to a data page first -- 512 bytes for 32V/System III,
+# 1024 for 3BSD -- and every data address in the object is expressed from that
+# rounded origin.  ld has to undo the SAME rounding to recover the offset;
+# subtracting a_text instead leaves the padding in, and every data reference
+# lands (round(text) - text) bytes too high.
+#
+# That failure is silent, which is why it gets a test: the program links, runs,
+# exits 0 and prints whatever happened to be at the wrong address.  Here the
+# guest exits with the first byte of a string, so a wrong address is a wrong
+# exit status rather than something a human has to notice.
+cat > "$tmp/dorg.s" <<'XEOF'
+	.globl	start
+start:	.word	0
+	movzbl	msg,r0
+	pushl	r0
+	calls	$1,ex
+	halt
+ex:	.word	0
+	chmk	$1
+	ret
+	.data
+	.space	500		/* push the string past the 512-byte page */
+msg:	.byte	42
+XEOF
+for std in 32v sys3 bsd3; do
+	(cd "$tmp" && "$AS" --std=$std -o "dorg.o" dorg.s) 2>/dev/null
+	"$LD" --std=$std -o "$tmp/dorg" -e start "$tmp/dorg.o" 2>/dev/null
+	"$SIM" "$tmp/dorg" >/dev/null 2>&1; rc=$?
+	[ "$rc" = 42 ] || break
+done
+[ "$rc" = 42 ] \
+	&& ok dataorg "0410 data addresses survive the link (32v, sys3, bsd3)" \
+	|| bad dataorg "--std=$std: exit=$rc, wanted 42"
+
+# And the default (4.x) path must be unaffected: there data really does follow
+# text, so applying the rounding would break what currently works.
+(cd "$tmp" && "$AS" -o "dorg4.o" dorg.s) 2>/dev/null
+"$LD" -o "$tmp/dorg4" -e start "$tmp/dorg4.o" 2>/dev/null
+"$SIM" "$tmp/dorg4" >/dev/null 2>&1; rc=$?
+[ "$rc" = 42 ] \
+	&& ok dataorg4 "and 4.x, which pads nothing, is unchanged" \
+	|| bad dataorg4 "exit=$rc, wanted 42"
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

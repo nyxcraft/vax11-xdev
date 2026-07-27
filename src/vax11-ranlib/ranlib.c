@@ -66,6 +66,7 @@ dir_date(void)
 
 #include "a.out.h"
 #include "vaxar.h"
+#include "vaxobj.h"
 
 static const char *Prog = "vax11-ranlib";
 static int Verbose, Touch;
@@ -153,67 +154,43 @@ addsym(const char *name, long memoff)
 static int
 scan_member(const unsigned char *d, long dataoff, long size, long memoff)
 {
-	const unsigned char *b = d + dataoff, *symtab;
-	const char *strtab;
-	struct exec e;
-	uint32_t symoff, stroff, strsz;
+	const unsigned char *b = d + dataoff;
+	struct vo_exec e;
 	long i, n, found = 0;
 
-	if (size < 32)
-		return 0;
+	/* Read the symbol table through the shared vo_* reader rather than
+	 * open-coding one.  The two a.out flavours differ exactly here: 4.x
+	 * indexes a string table from a 12-byte nlist, while the pre-4.0
+	 * layout that 32V and System III use carries eight bytes of name
+	 * inline in a 16-byte entry and has no string table at all.  Parsing
+	 * only the 4.x form silently indexed NOTHING for a 32V or System III
+	 * member -- and an index that is well formed but empty is worse than
+	 * no index, because ld believes it and never falls back to scanning.
+	 * The symptom was a library whose members exist, whose symbols nm
+	 * lists, and which resolves nothing.
+	 */
+	if (!vo_detect(b, size, &e) || e.fmt == VO_ELF32 || !e.syms)
+		return 0; /* not a VAX a.out, or stripped: nothing to index */
 
-	e.a_magic = (int32_t)le32(b);
-	e.a_text = le32(b + 4);
-	e.a_data = le32(b + 8);
-	e.a_bss = le32(b + 12);
-	e.a_syms = le32(b + 16);
-	e.a_entry = le32(b + 20);
-	e.a_trsize = le32(b + 24);
-	e.a_drsize = le32(b + 28);
-
-	if (N_BADMAG(e) || !e.a_syms)
-		return 0; /* not a VAX object, or stripped: nothing to index */
-
-	symoff = (uint32_t)N_SYMOFF(e);
-	stroff = (uint32_t)N_STROFF(e);
-
-	if ((long)stroff + 4 > size || (long)symoff + (long)e.a_syms > size)
-		return 0;
-
-	symtab = b + symoff;
-	strsz = le32(b + stroff);
-
-	if (strsz < 4 || (long)stroff + (long)strsz > size)
-		return 0;
-
-	strtab = (const char *)b + stroff;
-	n = e.a_syms / DISK_NLIST_SIZE;
+	n = vo_nsyms(&e);
 
 	for (i = 0; i < n; i++) {
-		const unsigned char *q = symtab + i * DISK_NLIST_SIZE;
-		uint32_t strx = le32(q);
-		unsigned char type = q[4];
-		uint32_t value = le32(q + 8);
-		char nm[256];
-		size_t l;
+		struct vo_sym sy;
 
-		if (!(type & N_EXT))
+		if (!vo_sym_at(b, size, &e, i, &sy) || !sy.name[0])
 			continue;
 
-		if ((type & N_TYPE) == N_UNDF && !value)
-			continue; /* a reference, not a definition */
-
-		if (strx < 4 || strx >= strsz)
+		if (!(sy.type & VO_N_EXT) || (sy.type & VO_N_STAB))
 			continue;
 
-		l = strnlen(strtab + strx, (size_t)(strsz - strx));
+		/* A common block (N_UNDF|N_EXT with a non-zero value) does
+		 * define storage and has to be found; a plain undefined is a
+		 * reference and indexing it would make ld pull a member that
+		 * cannot satisfy anything. */
+		if ((sy.type & VO_N_TYPE) == VO_N_UNDF && !sy.value)
+			continue;
 
-		if (l >= sizeof nm)
-			l = sizeof nm - 1;
-
-		memcpy(nm, strtab + strx, l);
-		nm[l] = 0;
-		addsym(nm, memoff);
+		addsym(sy.name, memoff);
 		found++;
 	}
 

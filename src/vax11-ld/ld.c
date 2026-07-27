@@ -756,9 +756,37 @@ load_file(const char *path)
 
 static uint32_t Tsize, Dsize, Bsize, Tbase, Dstart;
 
+/* --std=: the data-page rounding the INPUT objects were assembled with.
+ * 0 = 4.x (data follows text); 0x1FF = 32V/System III; 0x3FF = 3BSD. */
+static long Datbase_mask;
+
 /* Where a segment-relative reference in object `o' should now point.  Each
  * object's text moved by a different amount, and its data by another -- which
  * is the entire content of a non-external relocation. */
+/* Where object `o' itself thinks its data segment begins.
+ *
+ * 4.x lays data immediately after text, so the origin is a_text and nothing
+ * more is needed.  The pre-4.0 layout that 32V, System III and 3BSD use does
+ * NOT: as rounds the data origin up to a data page first -- 512 bytes for 32V
+ * and System III, 1024 for 3BSD -- and every data address inside the object is
+ * expressed from that rounded origin.  Subtracting a_text instead leaves the
+ * padding in the answer, which puts every data reference (round(text) - text)
+ * bytes too high.  A `write(1, "hi\n", 3)' then hands the kernel a pointer
+ * into the middle of the data segment and prints whatever is there: the
+ * program runs, exits 0, and is wrong.
+ *
+ * Both eras write magic 0410, so the object cannot say which rounding it
+ * used.  --std= selects it, exactly as it does for the assembler that produced
+ * the object; the default is the 4.x behaviour and no rounding.
+ */
+static uint32_t
+obj_dorg(const struct obj *o)
+{
+	return Datbase_mask
+		       ? (uint32_t)(((long)o->e.text + Datbase_mask) & ~Datbase_mask)
+		       : o->e.text;
+}
+
 static uint32_t
 seg_delta(const struct obj *o, uint32_t symnum)
 {
@@ -774,8 +802,8 @@ seg_delta(const struct obj *o, uint32_t symnum)
 	 * vaxelfw.h; this is the a.out linker's own copy of it. */
 	switch (symnum & VO_N_TYPE) {
 	case VO_N_TEXT: return o->tbase;
-	case VO_N_DATA: return o->dbase - o->e.text;
-	case VO_N_BSS:  return o->bbase - o->e.text - o->e.data;
+	case VO_N_DATA: return o->dbase - obj_dorg(o);
+	case VO_N_BSS:  return o->bbase - obj_dorg(o) - o->e.data;
 	default:	return 0;
 	}
 }
@@ -2013,6 +2041,23 @@ main(int argc, char **argv)
 				Needed[Nneeded++] = argv[++i];
 			else
 				die("too many -R");
+		}
+		else if (!strncmp(a, "--std=", 6)) {
+			/* Which era assembled the INPUT objects.  This selects
+			 * the data-page rounding their addresses were expressed
+			 * from -- see obj_dorg().  It says nothing about the
+			 * output, which -N/-n/-z control. */
+			const char *v = a + 6;
+
+			if (!strcmp(v, "32v") || !strcmp(v, "sys3") || !strcmp(v, "sysiii"))
+				Datbase_mask = 0x1FFL; /* 512-byte data page */
+			else if (!strcmp(v, "bsd3") || !strcmp(v, "3bsd"))
+				Datbase_mask = 0x3FFL; /* 1024-byte data page */
+			else if (!strcmp(v, "4bsd") || !strcmp(v, "bsd40") || !strcmp(v, "bsd41")
+				 || !strcmp(v, "bsd42") || !strcmp(v, "bsd43") || !strcmp(v, "4.4"))
+				Datbase_mask = 0; /* data follows text */
+			else
+				die("unknown --std=%s (32v, sys3, bsd3, 4bsd)", v);
 		}
 		else if (!strcmp(a, "-N"))
 			Omagic = 0407; /* impure: data packed straight after text */
