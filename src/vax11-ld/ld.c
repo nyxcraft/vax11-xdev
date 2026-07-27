@@ -762,7 +762,17 @@ static uint32_t Tsize, Dsize, Bsize, Tbase, Dstart;
 static uint32_t
 seg_delta(const struct obj *o, uint32_t symnum)
 {
-	switch (symnum) {
+	/* Mask N_EXT off first.  For a segment relocation, symnum holds the
+	 * segment type, and as sets N_EXT in it when the symbol it resolved was
+	 * a .globl -- so a reference to a global defined in the same object
+	 * arrives as N_DATA|N_EXT, which is 7, not 6.  Testing the raw value
+	 * sent it to the default and moved a DATA reference by nothing, which
+	 * resolves it to the same offset in TEXT: crt0's `movl r0,_environ'
+	 * wrote the environment pointer over main's entry mask.
+	 *
+	 * The same mistake in the a.out-to-ELF converter is fixed in
+	 * vaxelfw.h; this is the a.out linker's own copy of it. */
+	switch (symnum & VO_N_TYPE) {
 	case VO_N_TEXT: return o->tbase;
 	case VO_N_DATA: return o->dbase - o->e.text;
 	case VO_N_BSS:  return o->bbase - o->e.text - o->e.data;

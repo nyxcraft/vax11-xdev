@@ -830,4 +830,36 @@ XEOF
 [ "$rc" = 7 ] && ok common-run "it links and the storage is really there" \
 	      || bad common-run "exit=$rc, wanted 7"
 
+# ---- 42: a reference to a .globl in .data, from the same object ---------
+# For a segment relocation, a.out's symnum holds the segment type, and as sets
+# N_EXT in it when the symbol was a .globl -- so this arrives as N_DATA|N_EXT,
+# which is 7, not 6.  seg_delta tested the raw value, fell to its default and
+# moved the reference by nothing, which resolves a DATA address to the same
+# offset in TEXT.
+#
+# Found running 3BSD's crt0: `movl r0,_environ' wrote the environment pointer
+# over main's entry mask, and the program died on an opcode that was really a
+# fragment of a pointer.  Nothing in this suite had a global in .data
+# referenced from .text in one object -- which is what crt0 is.
+cat > "$tmp/seg.s" <<'XEOF'
+	.globl	start
+start:	.word	0
+	movl	$7,_cell
+	pushl	_cell
+	calls	$1,ex
+	halt
+ex:	.word	0
+	chmk	$1
+	ret
+	.data
+	.globl	_cell
+_cell:	.space	4
+XEOF
+(cd "$tmp" && "$AS" -o seg.o seg.s) 2>/dev/null
+"$LD" -o "$tmp/seg" -e start "$tmp/seg.o" 2>/dev/null
+"$SIM" "$tmp/seg" >/dev/null 2>&1; rc=$?
+[ "$rc" = 7 ] \
+	&& ok segext "a .globl in .data resolves to data, not to text" \
+	|| bad segext "exit=$rc, wanted 7"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail
