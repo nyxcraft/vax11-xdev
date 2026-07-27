@@ -85,6 +85,61 @@ That makes the trio `signal` + `setjmp` + `longjmp` a single dependency, and it
 has to work before any source containing a large floating constant can be
 compiled.  The VAX versions are assembly and short.
 
+## Do these numbers hold across the personalities?
+
+**No.** Seven of the twelve primitives have the same number everywhere; five do
+not, and two of those do not exist at all on some systems.  Checked against
+`src/vax11-apsim/docs/syscalls/numbers.tsv`, which carries 21 personalities.
+
+Stable in all 21 — safe to hard-code:
+
+| call | number |
+|---|---|
+| `exit` | 1 |
+| `read` | 3 |
+| `write` | 4 |
+| `open` | 5 |
+| `close` | 6 |
+| `unlink` | 10 |
+| `chmod` | 15 |
+
+The other five:
+
+| call | 3BSD, 4.1, SysIII | 4.2–4.3, Ultrix | 4.3-Reno, 4.4, Net/2, NetBSD |
+|---|---|---|---|
+| `stat` | 18 | 38 | 188 (NetBSD keeps 38 as `compat_43_stat43`) |
+| `lseek` | 19 | 19 | 199 |
+| `creat` | 8 | 8 | **gone** |
+| `sbrk` | **absent** — `break` is 17 | 69 | 69, and `break` 17 also present |
+| `signal` | 48 | **gone** — `sigvec` 108 | **gone** — `sigaction` 46 |
+
+### What that means for the mini libc
+
+`creat` and `signal` are the two that vanish, and they are unequal problems.
+
+`creat` needs no dispatch at all: `open(path, O_CREAT|O_TRUNC|O_WRONLY, mode)`
+is equivalent and `open` is 5 on every one of the 21.  Write it that way once
+and the question disappears.
+
+`signal` is the awkward one, because it is three different interfaces rather
+than three numbers — `signal`, `sigvec` and `sigaction` take different
+arguments and different structs.  It is also the one `ccom` cannot do without,
+since `SIGFPE` plus `longjmp` is how constant folding recovers.  This wants a
+per-personality shim with three implementations, and it is worth writing early
+because everything else can be tested without it and this cannot.
+
+`sbrk` versus `break` is a two-way choice with both available on most systems;
+`stat` and `lseek` are plain number differences.  All three fit a table keyed
+by personality, which is the same shape apsim already uses.
+
+### The cheaper alternative
+
+A mini libc that targets ONE personality needs no dispatch at all, and 4.3BSD
+is the obvious choice: it is what pcc was written for, what the 137 libc files
+here come from, and its numbers are the middle column above.  Portability
+across personalities is a second-stage goal, and the table above is what it
+will cost when the time comes.
+
 ## What is NOT needed
 
 Worth stating because it is most of libc: no `printf` floating-point
