@@ -196,6 +196,40 @@ with the cross compiler and one differently, or instrument `tshape` to print the
 shape it was asked for and compare against the host build.  That is the next
 piece of work and it is a real one, not a loose end.
 
+### The bug that blocks it: `&=` emits no code
+
+Bisected from the stage-2 failure.  The emitted loop for
+
+    REGLOOP(j){ busy[j] &= ~TBUSY; }
+
+is an empty loop -- counter, compare, increment, branch, and no body.  So the
+"temporarily busy" bit is never cleared, `tshape` then refuses every register
+because `busy[r] <= 1` is false, and the search in `allo.c` dies with
+`cannot reclaim`.
+
+Minimal, and specific to one operator:
+
+    int b; f(){ b &= 7; }                 no instructions at all
+    int b; f(){ b |= 7; }                 fine
+    int b; f(){ b ^= 7; }                 fine   (+= -= *= <<= >>= all fine)
+    int a[16]; f(){ a[0] = a[0] & ~7; }   fine
+
+`&=` alone, and silently -- no diagnostic.  The VAX has no AND instruction, so
+`a &= b` has to become `bicl` with a complemented operand, which is why this is
+the one that needs special handling and the one that is broken.
+
+`vax/table.c` is IDENTICAL to the CSRG original ignoring whitespace, so the
+reformatting did not cause it; the `ASG AND` entry accepts only `SAREG` on the
+left, and a global variable is a NAME.  Whether the fault is that table entry or
+the pass that should have loaded the left side into a register first is the next
+thing to find.
+
+**This weakens the "137/137 libc files compile clean" result** and the weakening
+should be stated plainly: clean meant the compiler exited zero, not that the
+code is correct.  14 of those 137 files contain `&=` -- `_flag &= ~_IONBF` in
+stdio, `sg_flags &= ~ECHO` in gen -- and every one of those statements was
+silently dropped.  The files compile; they would not work.
+
 ### What this does NOT test
 
 Our pcc is ANSI now and pcc is a K&R compiler, so ours can never compile itself.
