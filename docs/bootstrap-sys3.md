@@ -137,10 +137,20 @@ the time it reaches it.  That is what `libc.rc`'s
 
     ar rv libc.a `lorder *.o | sort | comm -23 - order.out | cat order.in - | tsort`
 
-is doing, and it is reproduced here: lorder's pairs computed from the objects'
-own symbol tables, the `order.out` pairs removed to break cycles, `order.in`
-forced to the front, tsort.  Get it wrong and ld reports __iob, __cleanu and
-__flsbuf undefined, which is what happened first.
+is doing, and `vax11-lorder` now exists so that line can be followed as
+written: `order.out`'s pairs removed to break cycles, `order.in` forced to the
+front, tsort.  Get it wrong and ld reports __iob, __cleanu and __flsbuf
+undefined, which is what happened first.
+
+`lorder` and not an `ar` option, because that is the decomposition the original
+has and the reason for it still holds: the pairs are equally useful for
+ordering a plain object list, and putting a topological sort inside `ar` would
+give the archiver a job that is nothing to do with archiving.  It is a shell
+script over `vax11-nm` exactly as 4.4BSD's is over `nm`.  `tsort` is not
+provided -- it is pure text processing with nothing target-specific in it, and
+every POSIX system has one.  `vax11-ranlib` is not involved either: the old
+16-bit format has nowhere to put an index, and running ranlib on such an
+archive correctly leaves it alone.
 
 ## l3.c, resolved by measurement
 
