@@ -88,9 +88,6 @@
  * External declarations, typedefs and the like
  */
 #ifdef FLEXNAMES
-char	*hash();
-char	*savestr();
-char	*tstr();
 extern	int tstrused;
 extern	char *tstrbuf[];
 extern	char **curtstr;

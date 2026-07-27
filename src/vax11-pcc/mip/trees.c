@@ -87,7 +87,6 @@ buildtree(int o, register NODE *l, register NODE *r)
 	register opty;
 	register struct symtab *sp;
 	register NODE *lr, *ll;
-	NODE *fixargs();
 	int i;
 
 # ifndef BUG1

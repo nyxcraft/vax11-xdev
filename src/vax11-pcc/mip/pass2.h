@@ -179,7 +179,6 @@ extern	NODE
 	*tcopy(),
 	*getlr();
 
-extern	CONSZ rdin();
 extern	int eprint();
 extern	char *rnames[];
 

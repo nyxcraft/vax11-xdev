@@ -1374,7 +1374,6 @@ canon(NODE *p)
 	int oreg2(), sucomp();
 
 #ifndef FIELDOPS
-	int ffld();
 	fwalk( p, ffld, 0 ); /* look for field operators */
 # endif
 	walkf( p, oreg2 );  /* look for and create OREG nodes */

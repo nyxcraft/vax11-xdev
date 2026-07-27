@@ -67,7 +67,6 @@ extern	int maxargs;
 #define	ncopy(q, p)	((q)->in = (p)->in)
 
 #define MYREADER(p) myreader(p)
-int	optim2();
 
 /* This indicates there are no additional special shapes, see match.c */
 #define special(a, b)	0

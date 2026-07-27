@@ -63,7 +63,6 @@ char * lxgcp;
 
 extern int proflg;
 extern int gdebug;
-extern void fpe();
 
 #ifdef vax
 struct sigvec fpe_sigvec;

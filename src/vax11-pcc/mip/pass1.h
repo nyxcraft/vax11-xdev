@@ -192,7 +192,6 @@ extern	NODE
 	*clocal();
 OFFSZ	tsize(),
 	psize();
-TWORD	types();
 double	atof();
 char	*exname(), *exdcon();
 
