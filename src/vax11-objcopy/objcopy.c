@@ -152,8 +152,18 @@ write_elf(const unsigned char *d, long n, const struct vo_exec *e,
 
 		q = syms + nsym * VO_ELFSYMSZ;
 		ple32(q, (uint32_t)strn);
-		ple32(q + 4, s.value);
 		ty = s.type & VO_N_TYPE;
+
+		/* An a.out symbol's value is an ADDRESS in the a.out image --
+		 * data sits after text, bss after that -- while ELF st_value is
+		 * an offset WITHIN ITS SECTION.  Copying it across unchanged
+		 * leaves every data symbol too high by the text size, which a
+		 * later link resolves to a plausible address inside the wrong
+		 * section. */
+		ple32(q + 4,
+		      ty == VO_N_DATA  ? s.value - e->text
+		      : ty == VO_N_BSS ? s.value - e->text - e->data
+				       : s.value);
 		ple16(q + 14,
 		      ty == VO_N_TEXT   ? 1
 		      : ty == VO_N_DATA ? 2

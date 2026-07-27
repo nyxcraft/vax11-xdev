@@ -83,10 +83,23 @@ got=$(stat -c%s "$tmp/t.bin")
 	&& ok to-elf "converted to ELF" || bad to-elf "not ELF"
 
 # ---- 8: the symbols survive the conversion ------------------------------
-"$NM" "$tmp/s.o" > "$tmp/n1"; "$NM" "$tmp/e.elf" > "$tmp/n2"
+# NAMES and TYPES must match; VALUES must not be compared, and that is the
+# point rather than a concession.  An a.out symbol's value is an address in the
+# a.out image -- data sits after text -- while ELF st_value is an offset within
+# its own section.  _shared is 4 in the a.out and 0 in the ELF, and both are
+# right.  An earlier version of this check compared the values and passed only
+# while the conversion was wrong.
+"$NM" "$tmp/s.o"    | awk '{print $NF, $(NF-1)}' | sort > "$tmp/n1"
+"$NM" "$tmp/e.elf"  | awk '{print $NF, $(NF-1)}' | sort > "$tmp/n2"
 cmp -s "$tmp/n1" "$tmp/n2" \
-	&& ok elf-syms "nm reports the same symbols before and after" \
+	&& ok elf-syms "same symbols and types; values are section-relative now" \
 	|| bad elf-syms "the symbol table changed"
+
+# ---- 8b: and a data symbol IS section-relative --------------------------
+v=$("$NM" "$tmp/e.elf" | awk '$2=="D"{print $1}')
+[ "$v" = "00000000" ] \
+	&& ok elf-secrel "the data symbol is an offset into .data, not an image address" \
+	|| bad elf-secrel "data symbol reads $v"
 
 # ---- 9: the host's readelf accepts it ----------------------------------
 # The strongest witness available: a reader written by someone else, which

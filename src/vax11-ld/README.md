@@ -112,16 +112,38 @@ Output is BSD-format regardless of the inputs' flavour; converting afterwards is
 [`vax11-objcopy`](../vax11-objcopy/)'s job. **ELF linking is not attempted** —
 see below.
 
-## On linking ELF
+## ELF
 
-It is not a matter of another format in the same shape. a.out linking is
-concatenate-three-segments and patch; ELF is section merging by name and flags,
-a program header table to build, `.rela` sections with explicit addends rather
-than addends in the bytes, and — for anything NetBSD actually runs — a dynamic
-section, `.got`/`.plt`, symbol versioning and an interpreter. Each is a real
-piece of work, and a linker that did three of them would produce files that
-load and misbehave rather than files that fail.
+**Static ELF32-VAX linking works.** ELF inputs are detected and taken through a
+separate path: allocated sections are merged by **flag** — executable first, so
+the text is one run and the entry is the start of the image — symbols resolve
+per *section* rather than per segment, and `.rela` records are applied and
+written into an `ET_EXEC` with one `PT_LOAD`.
 
-The reading half is already here: `vaxobj.h` decodes ELF headers, sections and
-symbols, and `nm`, `strings`, `size`, `readobj` and `addr2line` all use it. That
-is the foundation, not the job.
+Three differences from the a.out path actually bite:
+
+| | a.out | ELF |
+|---|---|---|
+| sections | three sizes in a header | found by flag, and **summed** |
+| addends | in the **bytes** — relocation *adds* | in the **record** — relocation *writes* |
+| symbols | value is a segment address | value is an offset **within its section** |
+
+Reading a RELA addend as if it were in the bytes counts an addend that is not
+there, and lands somewhere plausible.
+
+**There are no ELF/VAX relocatables in any tree here**, so the test inputs are
+made by converting real assembled objects with
+[`vax11-objcopy`](../vax11-objcopy/) `-O elf32-vax`. That is why the converter
+was written first: linking against files nothing else could read would have
+tested this against itself. The chain the suite exercises is
+`as → a.out → objcopy → ld → ET_EXEC → apsim`, and the last step has to print
+the program's message.
+
+Mixing a.out and ELF inputs in one link is refused; `objcopy` is the converter.
+
+### Not attempted
+
+Dynamic linking — a `.dynamic` section, `.got`/`.plt`, symbol versioning, an
+interpreter. Those are what NetBSD's own binaries use, and a linker that did
+some of them would produce files that load and misbehave rather than files that
+fail.

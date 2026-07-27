@@ -143,6 +143,40 @@ scan_syms(struct obj *o)
 		if (!vo_sym_at(o->d, o->n, &o->e, i, &s) || !s.name[0])
 			continue;
 
+		/* ELF says binding and section separately; a.out packs both
+		 * into n_type.  Reading one with the other's rules finds no
+		 * globals at all, which looks exactly like a link where
+		 * nothing was defined. */
+		if (o->e.fmt == VO_ELF32) {
+			int bind = (s.type >> 4) & 0xf;
+			int shndx = s.desc;
+
+			if (bind == 0)
+				continue; /* local */
+
+			g = add_gsym(s.name);
+
+			if (shndx == VO_SHN_UNDEF) {
+				if (s.value && s.value > Gsym[g].size) {
+					Gsym[g].common = 1;
+					Gsym[g].size = s.value;
+				}
+
+				continue;
+			}
+
+			if (Gsym[g].defined) {
+				fprintf(stderr, "%s: %s: multiply defined\n",
+					Prog, s.name);
+				Errors++;
+				continue;
+			}
+
+			Gsym[g].defined = 1;
+			Gsym[g].common = 0;
+			continue;
+		}
+
 		if (!(s.type & VO_N_EXT) || (s.type & VO_N_STAB))
 			continue;
 
@@ -188,8 +222,8 @@ load_object(const unsigned char *d, long n, const char *name)
 	memcpy(o->d, d, (size_t)n);
 	o->n = n;
 
-	if (!vo_detect(o->d, n, &o->e) || o->e.fmt == VO_ELF32) {
-		fprintf(stderr, "%s: %s: not a VAX a.out object\n", Prog, name);
+	if (!vo_detect(o->d, n, &o->e)) {
+		fprintf(stderr, "%s: %s: not a VAX object\n", Prog, name);
 		Errors++;
 		free(o->d);
 		return;
@@ -593,6 +627,319 @@ relocate(struct obj *o, unsigned char *seg, long segoff, long relbase,
 	}
 }
 
+/* ------------------------------------------------------------ ELF linking
+ *
+ * Only what an ET_REL from vax11-objcopy needs: merge .text, .data and .bss by
+ * flag, resolve, apply RELA, and write an ET_EXEC with one PT_LOAD.  No dynamic
+ * section, no GOT or PLT, no versioning -- a static executable and nothing
+ * more, which is what can be tested end to end today.
+ *
+ * The differences from the a.out path that actually bite:
+ *
+ *   sections   are found by FLAG, not by header field.  An object may carry
+ *              .rodata, or several .text pieces, and the segment sizes are sums
+ *              rather than three numbers read out of a header.
+ *   addends    are in the RECORD, not the bytes.  So relocation writes rather
+ *              than adds -- reading the field and adding, as a.out requires,
+ *              would count an addend that is not there and land somewhere
+ *              plausible.
+ *   symbols    carry their section index, so a symbol's final address is its
+ *              value plus wherever THAT section landed -- per section, not per
+ *              segment.
+ */
+#define ER_NONE 0
+#define ER_32	1
+#define ER_16	2
+#define ER_8	3
+#define ER_PC32 4
+#define ER_PC16 5
+#define ER_PC8	6
+
+struct esec {
+	int	 obj, idx;
+	uint32_t addr; /* where this section landed */
+};
+
+static struct esec Esec[4096];
+static int	   Nesec;
+
+static long
+esec_find(int obj, int idx)
+{
+	int i;
+
+	for (i = 0; i < Nesec; i++)
+		if (Esec[i].obj == obj && Esec[i].idx == idx)
+			return i;
+
+	return -1;
+}
+
+static uint32_t
+elf_symaddr(struct obj *o, int oi, long si, int *ok)
+{
+	const unsigned char *p = o->d + o->e.symoff + si * VO_ELFSYMSZ;
+	uint32_t val = vo_le32(p + 4);
+	int shndx = (int)vo_le16(p + 14);
+	long k;
+
+	*ok = 1;
+
+	if (shndx == VO_SHN_ABS)
+		return val;
+
+	if (shndx == VO_SHN_UNDEF) {
+		struct vo_sym sy;
+		int g;
+
+		if (!vo_sym_at(o->d, o->n, &o->e, si, &sy) || !sy.name[0]) {
+			*ok = 0;
+			return 0;
+		}
+
+		g = find_gsym(sy.name);
+
+		if (g < 0 || !Gsym[g].defined) {
+			fprintf(stderr, "%s: %s: undefined symbol %s\n", Prog,
+				o->name, sy.name);
+			Errors++;
+			*ok = 0;
+			return 0;
+		}
+
+		return Gsym[g].value;
+	}
+
+	k = esec_find(oi, shndx);
+	return val + (k >= 0 ? Esec[k].addr : 0);
+}
+
+static int
+elf_link(void)
+{
+	uint32_t addr = 0x1000; /* leave page 0 unmapped, as everything does */
+	int i, j;
+	unsigned char *img;
+	long imgsz;
+	uint32_t base = addr, bsssz = 0, entry = 0;
+	FILE *out;
+
+	/* Place every allocated section, EXECUTABLE FIRST so the text is one run
+	 * and the entry point is the start of the image.  j==0 selects the
+	 * executable pass; testing `j != !!(fl & EXECINSTR)` the other way
+	 * round puts data first, which links and runs and executes data. */
+	for (j = 0; j < 2; j++)
+		for (i = 0; i < Nobj; i++) {
+			struct obj *o = &Obj[i];
+			long k;
+
+			for (k = 0; k < o->e.shnum; k++) {
+				long sh = o->e.shoff + k * o->e.shentsize;
+				uint32_t fl, sz, ty;
+
+				if (sh + VO_SHDRSZ > o->n)
+					break;
+
+				ty = vo_le32(o->d + sh + 4);
+				fl = vo_le32(o->d + sh + 8);
+				sz = vo_le32(o->d + sh + 20);
+
+				if (!(fl & VO_SHF_ALLOC) || ty == VO_SHT_NOBITS)
+					continue;
+
+				if (j != !(fl & VO_SHF_EXECINSTR))
+					continue;
+
+				if (Nesec >= 4096)
+					die("too many sections");
+
+				Esec[Nesec].obj = i;
+				Esec[Nesec].idx = (int)k;
+				Esec[Nesec].addr = addr;
+				Nesec++;
+				addr += sz;
+			}
+		}
+
+	imgsz = (long)(addr - base);
+	img = calloc(1, (size_t)(imgsz ? imgsz : 1));
+
+	if (!img)
+		die("out of memory");
+
+	for (i = 0; i < Nesec; i++) {
+		struct obj *o = &Obj[Esec[i].obj];
+		long sh = o->e.shoff + (long)Esec[i].idx * o->e.shentsize;
+		uint32_t off = vo_le32(o->d + sh + 16), sz = vo_le32(o->d + sh + 20);
+
+		if ((long)off + (long)sz <= o->n)
+			memcpy(img + (Esec[i].addr - base), o->d + off, (size_t)sz);
+	}
+
+	/* bss follows the loaded image */
+	for (i = 0; i < Nobj; i++) {
+		struct obj *o = &Obj[i];
+		long k;
+
+		for (k = 0; k < o->e.shnum; k++) {
+			long sh = o->e.shoff + k * o->e.shentsize;
+			uint32_t fl = vo_le32(o->d + sh + 8);
+			uint32_t ty = vo_le32(o->d + sh + 4);
+			uint32_t sz = vo_le32(o->d + sh + 20);
+
+			if ((fl & VO_SHF_ALLOC) && ty == VO_SHT_NOBITS) {
+				if (Nesec < 4096) {
+					Esec[Nesec].obj = i;
+					Esec[Nesec].idx = (int)k;
+					Esec[Nesec].addr = addr + bsssz;
+					Nesec++;
+				}
+
+				bsssz += sz;
+			}
+		}
+	}
+
+	/* every global's final address */
+	for (i = 0; i < Nobj; i++) {
+		struct obj *o = &Obj[i];
+		long ns = vo_nsyms(&o->e), k;
+
+		for (k = 0; k < ns; k++) {
+			const unsigned char *p = o->d + o->e.symoff
+						 + k * VO_ELFSYMSZ;
+			struct vo_sym sy;
+			int shndx = (int)vo_le16(p + 14), g, ok;
+
+			if (shndx == VO_SHN_UNDEF
+			    || !vo_sym_at(o->d, o->n, &o->e, k, &sy)
+			    || !sy.name[0])
+				continue;
+
+			if (((p[12] >> 4) & 0xf) == 0)
+				continue; /* local */
+
+			g = find_gsym(sy.name);
+
+			if (g < 0)
+				continue;
+
+			Gsym[g].value = elf_symaddr(o, i, k, &ok);
+			Gsym[g].defined = 1;
+		}
+	}
+
+	/* apply RELA */
+	for (i = 0; i < Nobj; i++) {
+		struct obj *o = &Obj[i];
+		long k;
+
+		for (k = 0; k < o->e.shnum; k++) {
+			long sh = o->e.shoff + k * o->e.shentsize;
+			uint32_t ty = vo_le32(o->d + sh + 4);
+			uint32_t off = vo_le32(o->d + sh + 16);
+			uint32_t sz = vo_le32(o->d + sh + 20);
+			uint32_t inf = vo_le32(o->d + sh + 28);
+			long tgt = esec_find(i, (int)inf), r;
+
+			if (ty != 4 || tgt < 0) /* SHT_RELA */
+				continue;
+
+			for (r = 0; r + 12 <= (long)sz; r += 12) {
+				uint32_t roff = vo_le32(o->d + off + r);
+				uint32_t rinf = vo_le32(o->d + off + r + 4);
+				int32_t add = (int32_t)vo_le32(o->d + off + r + 8);
+				uint32_t v, at;
+				int rt = (int)(rinf & 0xff), ok;
+				long si = (long)(rinf >> 8);
+
+				at = Esec[tgt].addr + roff;
+				v = elf_symaddr(o, i, si, &ok);
+
+				if (!ok)
+					continue;
+
+				/* RELA: the addend is in the RECORD.  This
+				 * writes; it does not add to the field, which
+				 * is what the a.out path must do. */
+				v += (uint32_t)add;
+
+				if (rt == ER_PC32 || rt == ER_PC16 || rt == ER_PC8)
+					v -= at;
+
+				if (at < base || at - base + 4 > (uint32_t)imgsz)
+					continue;
+
+				if (rt == ER_32 || rt == ER_PC32)
+					ple32(img + (at - base), v);
+				else if (rt == ER_16 || rt == ER_PC16)
+					img[at - base] = (unsigned char)v,
+					img[at - base + 1] = (unsigned char)(v >> 8);
+				else if (rt == ER_8 || rt == ER_PC8)
+					img[at - base] = (unsigned char)v;
+			}
+		}
+	}
+
+	if (Entrysym) {
+		int g = find_gsym(Entrysym);
+
+		if (g < 0 || !Gsym[g].defined)
+			die("-e %s: undefined", Entrysym);
+
+		entry = Gsym[g].value;
+	}
+	else
+		entry = base;
+
+	if (Errors)
+		die("%d error%s", Errors, Errors == 1 ? "" : "s");
+
+	{
+		unsigned char eh[VO_EHDRSZ], ph[VO_PHDRSZ];
+		long fileoff = VO_EHDRSZ + VO_PHDRSZ;
+
+		memset(eh, 0, sizeof eh);
+		eh[0] = 0x7f;
+		memcpy(eh + 1, "ELF", 3);
+		eh[4] = eh[5] = eh[6] = 1;
+		ple32(eh + 16, 2);	     /* ET_EXEC, as a 16-bit field */
+		eh[16] = 2; eh[17] = 0;
+		eh[18] = VO_EM_VAX; eh[19] = 0;
+		ple32(eh + 20, 1);
+		ple32(eh + 24, entry);
+		ple32(eh + 28, VO_EHDRSZ);   /* e_phoff */
+		eh[40] = VO_EHDRSZ; eh[41] = 0;
+		eh[42] = VO_PHDRSZ; eh[43] = 0;
+		eh[44] = 1; eh[45] = 0;	     /* e_phnum */
+		eh[46] = VO_SHDRSZ; eh[47] = 0;
+
+		memset(ph, 0, sizeof ph);
+		ple32(ph, 1);		     /* PT_LOAD */
+		ple32(ph + 4, (uint32_t)fileoff);
+		ple32(ph + 8, base);
+		ple32(ph + 12, base);
+		ple32(ph + 16, (uint32_t)imgsz);
+		ple32(ph + 20, (uint32_t)imgsz + bsssz);
+		ple32(ph + 24, 7);	     /* rwx */
+		ple32(ph + 28, 0x1000);
+
+		out = fopen(Outname, "wb");
+
+		if (!out)
+			die("%s: %s", Outname, strerror(errno));
+
+		fwrite(eh, 1, sizeof eh, out);
+		fwrite(ph, 1, sizeof ph, out);
+		fwrite(img, 1, (size_t)imgsz, out);
+		fclose(out);
+		chmod(Outname, 0755);
+	}
+
+	free(img);
+	return 0;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -651,6 +998,16 @@ main(int argc, char **argv)
 
 	if (!Nobj)
 		die("no input objects");
+
+	/* One format per link.  Mixing them would need a converter in the
+	 * middle, and objcopy already is one. */
+	for (i = 1; i < Nobj; i++)
+		if (Obj[i].e.fmt == VO_ELF32 != (Obj[0].e.fmt == VO_ELF32))
+			die("cannot mix a.out and ELF inputs; convert with "
+			    "vax11-objcopy first");
+
+	if (Obj[0].e.fmt == VO_ELF32)
+		return elf_link();
 
 	/* Lay out: all text, then all data, then all bss.  Addresses are
 	 * assigned before relocation because relocation needs them. */

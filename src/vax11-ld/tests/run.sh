@@ -203,4 +203,41 @@ cmp -s "$tmp/t1" "$tmp/t2" \
 	&& bad rundef2 "the final link accepted it too" \
 	|| ok rundef2 "the final link still refuses it"
 
+# ---- 19: ELF32-VAX, linked from converted objects and RUN ---------------
+# The whole chain: as -> a.out -> objcopy -O elf32-vax -> ld -> ET_EXEC -> apsim.
+# There are no ELF/VAX relocatables in any tree here, so the inputs are made by
+# converting real assembled objects -- which is why objcopy grew ELF output
+# before this was attempted.  Linking against files nothing else can read would
+# have tested this against itself.
+OC="$BIN/vax11-objcopy"
+"$OC" -O elf32-vax "$tmp/m.o" "$tmp/m.elf" 2>/dev/null
+"$OC" -O elf32-vax "$tmp/h.o" "$tmp/h.elf" 2>/dev/null
+"$LD" -o "$tmp/pelf" -e _start "$tmp/m.elf" "$tmp/h.elf" 2>"$tmp/ee"
+out=$(cd "$tmp" && "$SIM" pelf 2>&1)
+[ "$out" = "linked and running" ] \
+	&& ok elf "ELF objects linked into an executable that runs" \
+	|| bad elf "[$out] $(cat "$tmp/ee")"
+
+# ---- 20: and the host agrees it is a VAX executable ---------------------
+if command -v readelf >/dev/null 2>&1; then
+	o=$(readelf -h "$tmp/pelf" 2>&1)
+	{ echo "$o" | grep -q 'EXEC' && echo "$o" | grep -q 'Digital VAX'; } \
+		&& ok elf-hdr "the host readelf calls it a VAX executable" \
+		|| bad elf-hdr "readelf disagrees"
+fi
+
+# ---- 21: the two formats produce the same program -----------------------
+# Same source, one path through a.out and one through ELF.  The addresses
+# differ -- ELF starts at 0x1000 -- so the check is that both RUN and print the
+# same thing, which is the only comparison that means anything across layouts.
+a=$(cd "$tmp" && "$SIM" direct 2>&1)
+[ "$a" = "$out" ] \
+	&& ok bothpaths "a.out and ELF builds of the same source behave alike" \
+	|| bad bothpaths "a.out [$a] vs ELF [$out]"
+
+# ---- 22: mixing formats in one link is refused --------------------------
+"$LD" -o "$tmp/mix" "$tmp/m.o" "$tmp/h.elf" >/dev/null 2>&1 \
+	&& bad mixed "linked a.out and ELF together" \
+	|| ok mixed "a.out and ELF inputs cannot be mixed"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail
