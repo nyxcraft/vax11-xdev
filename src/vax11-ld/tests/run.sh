@@ -757,4 +757,46 @@ readelf -r "$tmp/dref.elf" 2>/dev/null | grep -q '\.data - 4' \
 	&& ok dataddend "the section addend carries the pc bias and nothing else" \
 	|| bad dataddend "addend is not -4"
 
+# ---- 40: a call to a .globl defined in the SAME object ------------------
+# For a relocation against a segment, a.out's symbolnum holds the segment
+# type, and as sets N_EXT in it when the symbol it resolved was a .globl --
+# so this arrives as N_TEXT|N_EXT, which is 5, not 4.  The a.out-to-ELF
+# converter tested for equality with N_TEXT, so this one case fell through to
+# .bss and the call went wherever bss had been placed.  It only shows when one
+# object defines two globals and one calls the other, which is exactly what a
+# compiler emits and nothing in this suite did.
+cat > "$tmp/two.s" <<'XEOF'
+	.globl	start
+start:	.word	0
+	pushl	$5
+	pushl	$8
+	calls	$2,_f
+	pushl	r0
+	calls	$1,ex
+	halt
+ex:	.word	0
+	chmk	$1
+	ret
+	.globl	_g
+_g:	.word	0
+	addl3	$2,4(ap),r0
+	ret
+	.globl	_f
+_f:	.word	0
+	mull3	8(ap),4(ap),r0
+	pushl	r0
+	calls	$1,_g
+	ret
+XEOF
+(cd "$tmp" && "$AS" -melf -o two.o two.s) 2>/dev/null
+"$LD" -o "$tmp/two" -e start "$tmp/two.o" 2>/dev/null
+"$SIM" "$tmp/two" >/dev/null 2>&1; rc=$?
+[ "$rc" = 42 ] \
+	&& ok samefile "a call to a .globl in the same object reaches it" \
+	|| bad samefile "exit=$rc, wanted 42"
+
+readelf -r "$tmp/two.o" 2>/dev/null | grep -q '\.text' \
+	&& ok samefile-rel "and the relocation names .text, not .bss" \
+	|| bad samefile-rel "relocation is against the wrong section"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

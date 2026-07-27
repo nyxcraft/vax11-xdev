@@ -56,27 +56,11 @@ run sub     3 'f(a,b) int a,b; { return a-b; }'
 run shift  64 'f(a,b) int a,b; { return a<<3; }'
 run cond    8 'f(a,b) int a,b; { return a>b ? a : b; }'
 run loop   40 'f(a,b) int a,b; { int i, s; s = 0; for( i=0; i<b; ++i ) s += a; return s; }'
-# A call to another compiled function.  The two are compiled SEPARATELY, and
-# that is not incidental: putting both in one source file produces an object
-# whose second function is reached wrongly -- execution ends up outside the
-# image and halts -- while the same two functions in separate objects link and
-# run correctly.  pcc's output is identical either way and is correct
-# (mull3 8(ap),4(ap),r0 / pushl r0 / calls $1,_g), so the fault is in vax11-as
-# or vax11-ld handling several functions in one object, not in the compiler.
-# Left as a known defect rather than worked around silently.
-printf 'g(x) int x; { return x+2; }\n' > "$tmp/g.c"
-printf 'f(a,b) int a,b; { return g(a*b); }\n' > "$tmp/f.c"
-if "$CC" < "$tmp/g.c" > "$tmp/g.s" 2>/dev/null && "$CC" < "$tmp/f.c" > "$tmp/f.s" 2>/dev/null \
-   && "$AS" -melf -o "$tmp/g.o" "$tmp/g.s" 2>/dev/null \
-   && "$AS" -melf -o "$tmp/f.o" "$tmp/f.s" 2>/dev/null \
-   && "$LD" -o "$tmp/call" -e start "$tmp/start.o" "$tmp/f.o" "$tmp/g.o" 2>/dev/null
-then
-	"$SIM" "$tmp/call" >/dev/null 2>&1; got=$?
-	[ "$got" = 42 ] && ok call "a call to another compiled function returns 42" \
-			|| bad call "got $got, wanted 42"
-else
-	bad call "the call test did not build"
-fi
+# A call to another compiled function, both in ONE source file, which is how a
+# compiler normally emits them.  This failed until the a.out-to-ELF converter
+# stopped mistaking N_TEXT|N_EXT for bss -- see samefile in the ld suite.  pcc
+# was never at fault; its output was correct throughout.
+run call   42 'g(x) int x; { return x+2; } f(a,b) int a,b; { return g(a*b); }'
 
 # ---- the unused local, which is what the LP64 hash bug showed up as -------
 # `int t' declared and never referenced.  With the symbol table hashed on a

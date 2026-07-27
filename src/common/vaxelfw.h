@@ -185,15 +185,30 @@ vax_write_elf(const unsigned char *d, long n, const struct vo_exec *e,
 				 * correctly while `movl datum,r0' landed
 				 * a_text bytes past the datum -- inside
 				 * whatever the linker placed next. */
-				if (r.symbolnum == VO_N_TEXT)
+				/* Mask N_EXT off first.  For a relocation against
+				 * a SEGMENT, symbolnum holds the segment type,
+				 * and as sets N_EXT in it when the symbol it
+				 * resolved was a .globl -- so a call to a
+				 * global defined in the same file arrives as
+				 * N_TEXT|N_EXT, which is 5 and not 4.  Testing
+				 * for equality let that fall through to .bss,
+				 * and the call landed wherever bss happened to
+				 * be placed. */
+				switch (r.symbolnum & VO_N_TYPE) {
+				case VO_N_TEXT:
 					sym = 1;
-				else if (r.symbolnum == VO_N_DATA) {
+					break;
+
+				case VO_N_DATA: {
 					sym = 2;
 					addend -= (long)e->text;
+					break;
 				}
-				else {
+
+				default:
 					sym = 3;
 					addend -= (long)(e->text + e->data);
+					break;
 				}
 			}
 
