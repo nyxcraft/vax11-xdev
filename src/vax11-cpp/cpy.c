@@ -66,6 +66,13 @@
 
 
 
+/* First part of user prologue.  */
+#line 4 "cpy.y"
+
+int yylex(void);
+void yyerror(char *s, ...);
+
+#line 76 "cpy.c"
 
 # ifndef YY_CAST
 #  ifdef __cplusplus
@@ -582,10 +589,10 @@ static const yytype_int8 yytranslate[] =
 /* YYRLINE[YYN] -- Source line where rule number YYN was defined.  */
 static const yytype_int8 yyrline[] =
 {
-       0,    22,    22,    25,    27,    29,    31,    33,    35,    37,
-      39,    41,    43,    45,    47,    49,    51,    53,    55,    57,
-      59,    61,    63,    65,    68,    70,    72,    74,    76,    78,
-      80
+       0,    27,    27,    30,    32,    34,    36,    38,    40,    42,
+      44,    46,    48,    50,    52,    54,    56,    58,    60,    62,
+      64,    66,    68,    70,    73,    75,    77,    79,    81,    83,
+      85
 };
 #endif
 
@@ -1219,181 +1226,181 @@ yyreduce:
   switch (yyn)
     {
   case 2: /* S: e stop  */
-#line 22 "cpy.y"
+#line 27 "cpy.y"
                 {return(yyvsp[-1]);}
-#line 1225 "cpy.c"
+#line 1232 "cpy.c"
     break;
 
   case 3: /* e: e '*' e  */
-#line 26 "cpy.y"
+#line 31 "cpy.y"
                 {yyval = yyvsp[-2] * yyvsp[0];}
-#line 1231 "cpy.c"
+#line 1238 "cpy.c"
     break;
 
   case 4: /* e: e '/' e  */
-#line 28 "cpy.y"
+#line 33 "cpy.y"
                 {yyval = yyvsp[-2] / yyvsp[0];}
-#line 1237 "cpy.c"
+#line 1244 "cpy.c"
     break;
 
   case 5: /* e: e '%' e  */
-#line 30 "cpy.y"
+#line 35 "cpy.y"
                 {yyval = yyvsp[-2] % yyvsp[0];}
-#line 1243 "cpy.c"
+#line 1250 "cpy.c"
     break;
 
   case 6: /* e: e '+' e  */
-#line 32 "cpy.y"
+#line 37 "cpy.y"
                 {yyval = yyvsp[-2] + yyvsp[0];}
-#line 1249 "cpy.c"
+#line 1256 "cpy.c"
     break;
 
   case 7: /* e: e '-' e  */
-#line 34 "cpy.y"
+#line 39 "cpy.y"
                 {yyval = yyvsp[-2] - yyvsp[0];}
-#line 1255 "cpy.c"
+#line 1262 "cpy.c"
     break;
 
   case 8: /* e: e LS e  */
-#line 36 "cpy.y"
+#line 41 "cpy.y"
                 {yyval = yyvsp[-2] << yyvsp[0];}
-#line 1261 "cpy.c"
+#line 1268 "cpy.c"
     break;
 
   case 9: /* e: e RS e  */
-#line 38 "cpy.y"
+#line 43 "cpy.y"
                 {yyval = yyvsp[-2] >> yyvsp[0];}
-#line 1267 "cpy.c"
+#line 1274 "cpy.c"
     break;
 
   case 10: /* e: e '<' e  */
-#line 40 "cpy.y"
+#line 45 "cpy.y"
                 {yyval = yyvsp[-2] < yyvsp[0];}
-#line 1273 "cpy.c"
+#line 1280 "cpy.c"
     break;
 
   case 11: /* e: e '>' e  */
-#line 42 "cpy.y"
+#line 47 "cpy.y"
                 {yyval = yyvsp[-2] > yyvsp[0];}
-#line 1279 "cpy.c"
+#line 1286 "cpy.c"
     break;
 
   case 12: /* e: e LE e  */
-#line 44 "cpy.y"
+#line 49 "cpy.y"
                 {yyval = yyvsp[-2] <= yyvsp[0];}
-#line 1285 "cpy.c"
+#line 1292 "cpy.c"
     break;
 
   case 13: /* e: e GE e  */
-#line 46 "cpy.y"
+#line 51 "cpy.y"
                 {yyval = yyvsp[-2] >= yyvsp[0];}
-#line 1291 "cpy.c"
+#line 1298 "cpy.c"
     break;
 
   case 14: /* e: e EQ e  */
-#line 48 "cpy.y"
+#line 53 "cpy.y"
                 {yyval = yyvsp[-2] == yyvsp[0];}
-#line 1297 "cpy.c"
+#line 1304 "cpy.c"
     break;
 
   case 15: /* e: e NE e  */
-#line 50 "cpy.y"
+#line 55 "cpy.y"
                 {yyval = yyvsp[-2] != yyvsp[0];}
-#line 1303 "cpy.c"
+#line 1310 "cpy.c"
     break;
 
   case 16: /* e: e '&' e  */
-#line 52 "cpy.y"
+#line 57 "cpy.y"
                 {yyval = yyvsp[-2] & yyvsp[0];}
-#line 1309 "cpy.c"
+#line 1316 "cpy.c"
     break;
 
   case 17: /* e: e '^' e  */
-#line 54 "cpy.y"
+#line 59 "cpy.y"
                 {yyval = yyvsp[-2] ^ yyvsp[0];}
-#line 1315 "cpy.c"
+#line 1322 "cpy.c"
     break;
 
   case 18: /* e: e '|' e  */
-#line 56 "cpy.y"
+#line 61 "cpy.y"
                 {yyval = yyvsp[-2] | yyvsp[0];}
-#line 1321 "cpy.c"
+#line 1328 "cpy.c"
     break;
 
   case 19: /* e: e ANDAND e  */
-#line 58 "cpy.y"
+#line 63 "cpy.y"
                 {yyval = yyvsp[-2] && yyvsp[0];}
-#line 1327 "cpy.c"
+#line 1334 "cpy.c"
     break;
 
   case 20: /* e: e OROR e  */
-#line 60 "cpy.y"
+#line 65 "cpy.y"
                 {yyval = yyvsp[-2] || yyvsp[0];}
-#line 1333 "cpy.c"
+#line 1340 "cpy.c"
     break;
 
   case 21: /* e: e '?' e ':' e  */
-#line 62 "cpy.y"
+#line 67 "cpy.y"
                 {yyval = yyvsp[-4] ? yyvsp[-2] : yyvsp[0];}
-#line 1339 "cpy.c"
+#line 1346 "cpy.c"
     break;
 
   case 22: /* e: e ',' e  */
-#line 64 "cpy.y"
+#line 69 "cpy.y"
                 {yyval = yyvsp[0];}
-#line 1345 "cpy.c"
+#line 1352 "cpy.c"
     break;
 
   case 23: /* e: term  */
-#line 66 "cpy.y"
+#line 71 "cpy.y"
                 {yyval = yyvsp[0];}
-#line 1351 "cpy.c"
+#line 1358 "cpy.c"
     break;
 
   case 24: /* term: '-' term  */
-#line 69 "cpy.y"
+#line 74 "cpy.y"
                 {yyval = -yyvsp[0];}
-#line 1357 "cpy.c"
+#line 1364 "cpy.c"
     break;
 
   case 25: /* term: '!' term  */
-#line 71 "cpy.y"
+#line 76 "cpy.y"
                 {yyval = !yyvsp[0];}
-#line 1363 "cpy.c"
+#line 1370 "cpy.c"
     break;
 
   case 26: /* term: '~' term  */
-#line 73 "cpy.y"
+#line 78 "cpy.y"
                 {yyval = ~yyvsp[0];}
-#line 1369 "cpy.c"
+#line 1376 "cpy.c"
     break;
 
   case 27: /* term: '(' e ')'  */
-#line 75 "cpy.y"
+#line 80 "cpy.y"
                 {yyval = yyvsp[-1];}
-#line 1375 "cpy.c"
+#line 1382 "cpy.c"
     break;
 
   case 28: /* term: DEFINED '(' number ')'  */
-#line 77 "cpy.y"
+#line 82 "cpy.y"
                 {yyval= yyvsp[-1];}
-#line 1381 "cpy.c"
+#line 1388 "cpy.c"
     break;
 
   case 29: /* term: DEFINED number  */
-#line 79 "cpy.y"
+#line 84 "cpy.y"
                 {yyval = yyvsp[0];}
-#line 1387 "cpy.c"
+#line 1394 "cpy.c"
     break;
 
   case 30: /* term: number  */
-#line 81 "cpy.y"
+#line 86 "cpy.y"
                 {yyval= yyvsp[0];}
-#line 1393 "cpy.c"
+#line 1400 "cpy.c"
     break;
 
 
-#line 1397 "cpy.c"
+#line 1404 "cpy.c"
 
       default: break;
     }
@@ -1586,6 +1593,6 @@ yyreturnlab:
   return yyresult;
 }
 
-#line 82 "cpy.y"
+#line 87 "cpy.y"
 
 # include "yylex.c"

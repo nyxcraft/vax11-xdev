@@ -1,6 +1,11 @@
 #ifndef lint
 static char sccsid[] = "@(#)yylex.c	1.4 10/15/86";
-#endif lint
+#endif /* lint */
+
+#include <string.h>
+
+int tobinary(char *st, int b);
+void pperror(char *s, ...);
 
 #define isid(a)  ((fastab+COFF)[a]&IB)
 #define IB 1
@@ -11,7 +16,9 @@ static char sccsid[] = "@(#)yylex.c	1.4 10/15/86";
 #define COFF 0
 #endif
 
-yylex() {
+int
+yylex(void)
+{
 	static int ifdef=0;
 	static char *op2[]={"||",  "&&" , ">>", "<<", ">=", "<=", "!=", "=="};
 	static int  val2[]={OROR, ANDAND,  RS,   LS,   GE,   LE,   NE,   EQ};
@@ -68,7 +75,9 @@ ret:
 }
 }
 
-tobinary(st, b) char *st; {
+int
+tobinary(char *st, int b)
+{
 	int n, c, t;
 	char *s;
 	n=0;

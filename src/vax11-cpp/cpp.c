@@ -1,6 +1,6 @@
 #ifndef lint
 static char sccsid[] = "@(#)cpp.c	1.22 11/7/90";
-#endif lint
+#endif /* lint */
 
 #ifdef FLEXNAMES
 #define	NCPS	128
@@ -9,8 +9,14 @@ static char sccsid[] = "@(#)cpp.c	1.22 11/7/90";
 #endif
 
 #include <sys/param.h>
-#include <stdio.h>
 #include <ctype.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
 #include "pathnames.h"
 
 /* C command
@@ -35,8 +41,20 @@ char *outp,*inp;
 char *newp;
 char cinit;
 
-/* some code depends on whether characters are sign or zero extended */
-/*	#if '\377' < 0		not used here, old cpp doesn't understand */
+/* Some code depends on whether characters are sign or zero extended: the
+ * character tables are indexed by plain char, so where char is signed the
+ * index runs -128..127 and an access needs the table's midpoint rather than
+ * its base.  That is COFF.
+ *
+ * This tests the TARGET machine macros, which for a cross tool describe the
+ * wrong machine -- and gcc notices, warning that (fastab+COFF)[warnc] writes
+ * outside the array when COFF is 0 and warnc is 0xFE, which is -2 in a signed
+ * char.  The warning is not wrong.  But COFF is not a free parameter: the
+ * tables are BUILT at one offset and READ at another in several places, so
+ * changing it here alone silently breaks character classification -- `defined'
+ * stops lexing, with `Illegal character d in preprocessor if'.  Left as the
+ * original has it until every use is accounted for; the out-of-bounds index
+ * is latent rather than active because the tables that follow absorb it. */
 #if pdp11 | vax | mc68000 | tahoe
 #define COFF 128
 #else
@@ -116,7 +134,6 @@ char buffer[NCPS+BUFSIZ+BUFSIZ+NCPS];
 
 char	*lastcopy;
 
-char *malloc(), *realloc();
 
 # define DROP 0xFE	/* special character not legal ASCII or EBCDIC */
 # define WARN DROP
@@ -149,8 +166,14 @@ STATIC	int	fins[MAXINC];
 STATIC	int	lineno[MAXINC];
 
 STATIC	char	*dirs[18];	/* -I and <> directories */
-char *strdex(), *copy(), *subst(), *trmdir();
-struct symtab *stsym();
+void pperror(char *s, ...);
+void ppwarn(char *s, ...);
+void yyerror(char *s, ...);
+void sayline(int where);
+void dump(void);
+char *strdex(char *sp, char c);
+char *copy(register char *s);
+char *trmdir(char *s);
 STATIC	int	fin	= FIRSTOPEN;
 STATIC	FILE	*fout;		/* set to stdout in main: not a constant */
 STATIC	int	nd	= 1;
@@ -174,7 +197,13 @@ STATIC	int	exfail;
 struct symtab {
 	char	*name;
 	char	*value;
-} *lastsym, *lookup(), *slookup();
+} *lastsym;
+
+struct symtab *lookup(char *namep, int enterf);
+struct symtab *slookup(char *p1, char *p2, int enterf);
+struct symtab *stsym(char *s);
+char *subst(register char *p, struct symtab *sp);
+int yyparse(void);
 
 # if gcos
 #include <setjmp.h>
@@ -208,8 +237,8 @@ STATIC	struct symtab *identloc;	/* Sys 5r3 compatibility */
 STATIC	int	trulvl;
 STATIC	int	flslvl;
 
-sayline(where)
-	int where;
+void
+sayline(int where)
 {
 	if (mflag && where==START) fprintf(mout, "%s: %s\n", infile, fnames[ifno]);
 	if (pflag==0) fprintf(fout,"# %d \"%s\"\n", lineno[ifno], fnames[ifno]);
@@ -268,7 +297,9 @@ sayline(where)
 /* are available for use.
 */
 
-dump() {
+void
+dump(void)
+{
 /* write part of buffer which lies between  outp  and  inp .
 /* this should be a direct call to 'write', but the system slows to a crawl
 /* if it has to do an unaligned copy.  thus we buffer.  this silly loop
@@ -631,7 +662,9 @@ doincl(p) register char *p; {
 	return(p);
 }
 
-equfrm(a,p1,p2) register char *a,*p1,*p2; {
+int
+equfrm(register char *a, register char *p1, register char *p2)
+{
 	register char c; int flag;
 	c= *p2; *p2='\0';
 	flag=strcmp(a,p1); *p2=c; return(flag==SAME);
@@ -885,8 +918,13 @@ ppsym(s) char *s; {/* kluge */
 	cinit=0; return(sp);
 }
 
-/* VARARGS1 */
-pperror(s,x,y) char *s; {
+/* The diagnostics took a fixed two extra arguments and passed them straight
+ * to fprintf, which K&R allowed callers to supply or not.  A prototype makes
+ * that a mismatch, so they are real varargs now and the formatting goes
+ * through vfprintf -- same output, and the compiler can finally check it. */
+static void
+vpperror(char *s, va_list ap)
+{
 	if (fnames[ifno][0]) fprintf(stderr,
 # if gcos
 			"*%c*   \"%s\", line ", exfail >= 0 ? 'F' : 'W',
@@ -895,25 +933,46 @@ pperror(s,x,y) char *s; {
 # endif
 				 fnames[ifno]);
 	fprintf(stderr, "%d: ",lineno[ifno]);
-	fprintf(stderr, s, x, y);
+	vfprintf(stderr, s, ap);
 	fprintf(stderr,"\n");
 	++exfail;
 }
 
-yyerror(s,a,b) char *s; {
-	pperror(s,a,b);
+void
+pperror(char *s, ...)
+{
+	va_list ap;
+
+	va_start(ap, s);
+	vpperror(s, ap);
+	va_end(ap);
 }
 
-ppwarn(s,x) char *s; {
+void
+yyerror(char *s, ...)
+{
+	va_list ap;
+
+	va_start(ap, s);
+	vpperror(s, ap);
+	va_end(ap);
+}
+
+void
+ppwarn(char *s, ...)
+{
+	va_list ap;
 	int fail = exfail;
+
 	exfail = -1;
-	pperror(s,x);
+	va_start(ap, s);
+	vpperror(s, ap);
+	va_end(ap);
 	exfail = fail;
 }
 
 struct symtab *
-lookup(namep, enterf)
-char *namep;
+lookup(char *namep, int enterf)
 {
 	register char *np, *snp;
 	register int c, i; int around;
@@ -952,7 +1011,8 @@ slookup(p1,p2,enterf) register char *p1,*p2; int enterf;{
 }
 
 char *
-subst(p,sp) register char *p; struct symtab *sp; {
+subst(register char *p, struct symtab *sp)
+{
 	static char match[]="%s: argument mismatch";
 	register char *ca,*vp; int params;
 	char *actual[MAXFRM]; /* actual[n] is text of nth actual   */
@@ -1037,7 +1097,8 @@ subst(p,sp) register char *p; struct symtab *sp; {
 
 
 char *
-trmdir(s) register char *s; {
+trmdir(register char *s)
+{
 	register char *p = s;
 	while (*p++); --p; while (p>s && *--p!='/');
 # if unix
@@ -1048,7 +1109,8 @@ trmdir(s) register char *s; {
 }
 
 STATIC char *
-copy(s) register char *s; {
+copy(register char *s)
+{
 	register char *old;
 
 	old = malloc(strlen(s)+1);
@@ -1063,10 +1125,14 @@ strdex(s,c) char *s,c; {
 	return(0);
 }
 
-yywrap(){ return(1); }
+int
+yywrap(void)
+{
+	return (1);
+}
 
-main(argc,argv)
-	char *argv[];
+int
+main(int argc, char *argv[])
 {
 	register int i,c;
 	register char *p;

@@ -1,6 +1,11 @@
 /*
  * @(#)cpy.y 1.2 1/2/83
  */
+%{
+int yylex(void);
+void yyerror(char *s, ...);
+%}
+
 %token number stop DEFINED
 %token EQ NE LE GE LS RS
 %token ANDAND OROR
