@@ -533,6 +533,62 @@ XEOF
 	readelf -l "$tmp/lc2" 2>/dev/null | grep -q INTERP \
 		&& ok so-first "-lc chose the shared libc, not libc.a" \
 		|| bad so-first "picked the archive"
+	# ---- R_VAX_COPY: a library's data object, copied into this image -
+	# __mb_cur_max is a 4-byte STT_OBJECT that libc initialises to 1.  ld
+	# reserves space for it, resolves the reference to that address, and
+	# emits R_VAX_COPY there; the loader fills it before _start runs.
+	#
+	# The reservation ships as ZEROS in the file -- checked below -- so an
+	# exit status of 1 cannot come from anywhere but the loader having
+	# done the copy.  A COPY that silently did nothing would exit 0.
+	cat > "$tmp/cp.s" <<'XEOF'
+	.globl	start
+start:	.word	0
+	movl	__mb_cur_max,r0
+	pushl	r0
+	calls	$1,_exit
+	halt
+XEOF
+	(cd "$tmp" && "$AS" -melf -o cp.elf cp.s) 2>/dev/null
+	"$LD" -o "$tmp/cp" -e start -L"$NBROOT/lib" -lc \
+		-dynamic-linker /libexec/ld.elf_so "$tmp/cp.elf" 2>/dev/null
+	readelf --use-dynamic -r "$tmp/cp" 2>/dev/null \
+		| grep -q 'R_VAX_COPY.*__mb_cur_max' \
+		&& ok copyrel "a sized library data object gets R_VAX_COPY" \
+		|| bad copyrel "no COPY emitted"
+
+	python3 - "$tmp/cp" <<'XEOF' && ok copyzero "and the space it reserves ships as zeros" || bad copyzero "reservation is not zero"
+import sys
+b = open(sys.argv[1], 'rb').read()
+u32 = lambda o: int.from_bytes(b[o:o+4], 'little')
+phoff, phnum = u32(28), int.from_bytes(b[44:46], 'little')
+for i in range(phnum):
+    p = phoff + i * 32
+    if u32(p) == 1:
+        for j in range(u32(p + 4), u32(p + 4) + u32(p + 16), 4):
+            pass
+# find the COPY target from PT_DYNAMIC rather than hardcoding it
+dyn = next((phoff + i*32 for i in range(phnum) if u32(phoff + i*32) == 2), None)
+load = next((phoff + i*32 for i in range(phnum) if u32(phoff + i*32) == 1), None)
+off = lambda va: u32(load + 4) + va - u32(load + 8)
+tags = {}
+d0, dsz = u32(dyn + 4), u32(dyn + 16)
+for i in range(dsz // 8):
+    t, v = u32(d0 + i*8), u32(d0 + i*8 + 4)
+    if t == 0: break
+    tags[t] = v
+rela, relasz = tags[7], tags[8]
+for i in range(relasz // 12):
+    e = off(rela) + i * 12
+    if u32(e + 4) & 0xff == 19:              # R_VAX_COPY
+        sys.exit(0 if u32(off(u32(e))) == 0 else 1)
+sys.exit("no COPY relocation found")
+XEOF
+
+	APSIM_ROOT="$NBROOT" "$SIM" "$tmp/cp"; rc=$?
+	[ "$rc" = 1 ] \
+		&& ok copyrun "the loader copied libc's value in before _start" \
+		|| bad copyrun "exit=$rc, wanted 1"
 else
 	echo "rtld       SKIP  NetBSD sets absent (src/vax11-apsim/tests/netbsd)"
 fi

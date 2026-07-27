@@ -109,6 +109,7 @@ struct gsym {
 	int	 defined;
 	int	 common;  /* N_UNDF with a value: size wanted, not an address */
 	int	 dataref; /* an import whose ADDRESS is taken, not just called */
+	int	 copyrel; /* a library's data object, copied into this image */
 	uint32_t size;
 };
 
@@ -983,6 +984,7 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 	int	  i, k, nsym = 1, nbucket;
 	long	  strn = 1, ndyn = 0, needoff[32];
 	int	  impsym[4096], impg[4096], datsym[4096], datg[4096];
+	int	  copysym[4096], copyg[4096], ncopy = 0;
 	unsigned char *rela, *plt, *got;
 	uint32_t  gotaddr, pltaddr;
 	char	 *str;
@@ -1055,6 +1057,15 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 		 * that is already final; saying 1 would name a section that is
 		 * not there. */
 		e[14] = 0xf1; e[15] = 0xff;
+
+		/* A copied object is exported AND relocated: the loader has to
+		 * find it here by name, and then fill it from the library. */
+		if (Gsym[i].copyrel) {
+			copysym[ncopy] = nsym;
+			copyg[ncopy] = i;
+			ncopy++;
+		}
+
 		nsym++;
 	}
 
@@ -1109,7 +1120,7 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 	d->relaoff = DALIGN(d->hashoff + d->hashsz);
 	d->relan = d->nimp;
 	d->dynrel = DALIGN(d->relaoff + d->relan * 12);
-	d->dynreln = d->ndat;
+	d->dynreln = d->ndat + ncopy;
 	d->pltoff = DALIGN(d->dynrel + d->dynreln * 12);
 	d->pltn = d->nimp ? d->nimp + 1 : 0;	/* PLT0 only if there is work */
 	d->gotoff = DALIGN(d->pltoff + d->pltn * PLT_ENTSZ);
@@ -1141,6 +1152,16 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 		ple32(dynr + (long)k * 12 + 4,
 		      ((uint32_t)datsym[k] << 8) | R_VAX_GLOB_DAT);
 		ple32(dynr + (long)k * 12 + 8, 0);
+	}
+
+	/* R_VAX_COPY names the address of OUR copy, not a GOT slot: the loader
+	 * writes st_size bytes there, so r_offset is the object itself. */
+	for (k = 0; k < ncopy; k++) {
+		unsigned char *e = dynr + (long)(d->ndat + k) * 12;
+
+		ple32(e, Gsym[copyg[k]].value);
+		ple32(e + 4, ((uint32_t)copysym[k] << 8) | R_VAX_COPY);
+		ple32(e + 8, 0);
 	}
 
 	if (d->nimp) {
@@ -1193,7 +1214,7 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base)
 	DT(10, d->strsz);			/* DT_STRSZ  -- a size     */
 	DT(11, VO_ELFSYMSZ);			/* DT_SYMENT -- a size     */
 
-	if (d->ndat) {
+	if (d->dynreln) {
 		DT(7, base + (uint32_t)d->dynrel);	/* DT_RELA         */
 		DT(8, d->dynreln * 12);			/* DT_RELASZ       */
 		DT(9, 12);				/* DT_RELAENT      */
@@ -1453,6 +1474,68 @@ elf_link(void)
 
 				if (g >= 0 && !Gsym[g].defined && !Gsym[g].common)
 					Gsym[g].dataref = 1;
+			}
+		}
+	}
+
+	/* Data objects a library defines are COPIED into this image rather
+	 * than referenced where they live.  That is what R_VAX_COPY is for,
+	 * and it exists because an executable's references to a data symbol
+	 * are resolved at link time into fixed addresses -- there is no
+	 * indirection to redirect later.  So the linker reserves space of the
+	 * library's own st_size, resolves everything to THAT address, and the
+	 * loader copies the library's initial contents in before the program
+	 * starts.  Both definitions then exist and the library's own code,
+	 * which reaches its copy through the GOT, is pointed at ours.
+	 *
+	 * Space comes out of the image rather than out of bss because the
+	 * address has to be final before relocation, and bss is sized after.
+	 * The cost is st_size zero bytes in the file per copied object, which
+	 * for the stdio handles and errno is nothing worth a second pass.
+	 *
+	 * Only sized objects qualify.  A zero-size STT_OBJECT is a symbol the
+	 * library did not say how big it was, and copying a guessed number of
+	 * bytes is worse than leaving it as an ordinary import. */
+	if (Nshsym) {
+		long extra = 0;
+
+		for (i = 0; i < Ngsym; i++) {
+			struct shsym *sh;
+
+			if (Gsym[i].defined || Gsym[i].common)
+				continue;
+
+			sh = shlib_find(Gsym[i].name);
+
+			if (sh && sh->isobj && sh->size)
+				extra += (long)((sh->size + 3) & ~3u);
+		}
+
+		if (extra) {
+			unsigned char *nimg = realloc(img, (size_t)(imgsz + extra));
+
+			if (!nimg)
+				die("out of memory");
+
+			img = nimg;
+			memset(img + imgsz, 0, (size_t)extra);
+
+			for (i = 0; i < Ngsym; i++) {
+				struct shsym *sh;
+
+				if (Gsym[i].defined || Gsym[i].common)
+					continue;
+
+				sh = shlib_find(Gsym[i].name);
+
+				if (!sh || !sh->isobj || !sh->size)
+					continue;
+
+				Gsym[i].value = base + (uint32_t)imgsz;
+				Gsym[i].defined = 1;
+				Gsym[i].copyrel = 1;
+				Gsym[i].size = sh->size;
+				imgsz += (long)((sh->size + 3) & ~3u);
 			}
 		}
 	}
