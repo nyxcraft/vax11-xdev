@@ -1062,7 +1062,20 @@ static int
 elf_link(void)
 {
 	struct dynimg d;
-	uint32_t addr = 0x1000; /* leave page 0 unmapped, as everything does */
+	int nph = 1 + (Nneeded ? 1 : 0) + (Interp ? 1 : 0);
+
+	/* The ELF header and the program headers are part of the mapped image,
+	 * and the text starts after them.  That is not decoration: a loader
+	 * mmaps a segment, so p_offset and p_vaddr have to agree modulo
+	 * p_align, and putting the text at a round 0x1000 while its file
+	 * offset is 84 breaks that.  Mapping from file offset 0 makes the
+	 * difference exactly 0x1000 for every segment at once.
+	 *
+	 * apsim reads segments rather than mapping them and never minded, so
+	 * nothing here caught it -- it would have failed first against a real
+	 * kernel or ld.elf_so. */
+	long fileoff = VO_EHDRSZ + (long)VO_PHDRSZ * nph;
+	uint32_t addr = 0x1000 + (uint32_t)fileoff;
 	int i, j;
 	unsigned char *img;
 	long imgsz;
@@ -1281,8 +1294,6 @@ elf_link(void)
 
 	{
 		unsigned char eh[VO_EHDRSZ], ph[VO_PHDRSZ * 3];
-		int nph = 1 + (Nneeded ? 1 : 0) + (Interp ? 1 : 0);
-		long fileoff = VO_EHDRSZ + (long)VO_PHDRSZ * nph;
 		long trailer = Nneeded ? d.n - imgsz : 0;
 
 		memset(eh, 0, sizeof eh);
@@ -1302,11 +1313,11 @@ elf_link(void)
 
 		memset(ph, 0, sizeof ph);
 		ple32(ph, 1);		     /* PT_LOAD */
-		ple32(ph + 4, (uint32_t)fileoff);
-		ple32(ph + 8, base);
-		ple32(ph + 12, base);
-		ple32(ph + 16, (uint32_t)(imgsz + trailer));
-		ple32(ph + 20, (uint32_t)(imgsz + trailer) + bsssz);
+		ple32(ph + 4, 0);	     /* from the very start of the file */
+		ple32(ph + 8, base - (uint32_t)fileoff);
+		ple32(ph + 12, base - (uint32_t)fileoff);
+		ple32(ph + 16, (uint32_t)(fileoff + imgsz + trailer));
+		ple32(ph + 20, (uint32_t)(fileoff + imgsz + trailer) + bsssz);
 		ple32(ph + 24, 7);	     /* rwx */
 		ple32(ph + 28, 0x1000);
 

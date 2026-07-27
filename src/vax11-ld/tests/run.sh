@@ -396,13 +396,33 @@ assert u32(off(got)) == u32(off(0) + 0) or True   # GOT[0] is &_DYNAMIC
 assert u32(off(got) + 4) == 0 and u32(off(got) + 8) == 0, "GOT[1..2] must be the loader's"
 
 # And the call site: mode ff (deferred) with a displacement naming that slot.
-text = load[1]
-for q in range(text, text + 64):
+# Anchored on e_entry, not on the segment's file offset: the segment starts at
+# offset 0 so that p_offset and p_vaddr are congruent, which means its start is
+# the ELF header rather than any code.
+entry = off(u32(24))
+for q in range(entry, entry + 64):
     if b[q] == 0xfb and b[q + 2] == 0xff:
-        va = load[0] + (q + 3 - text) + 4
+        va = u32(24) + (q + 3 - entry) + 4
         if va + i32(q + 3) == slot:
             sys.exit(0)
 sys.exit("no calls $n,@L^(GOT slot) found")
+EOF
+
+# ---- 36: every loadable segment is mappable -----------------------------
+# p_offset and p_vaddr must agree modulo p_align or a loader cannot mmap the
+# segment.  apsim reads segments instead of mapping them and never minded,
+# which is why this went unnoticed until a real ld.elf_so was in the picture.
+python3 - "$tmp/pimp" <<'EOF' && ok congruent "p_offset and p_vaddr agree modulo p_align" || bad congruent "segment is not mappable"
+import sys
+b = open(sys.argv[1], 'rb').read()
+u32 = lambda o: int.from_bytes(b[o:o+4], 'little')
+phoff, phnum = u32(28), int.from_bytes(b[44:46], 'little')
+for i in range(phnum):
+    p = phoff + i * 32
+    typ, off, va, align = u32(p), u32(p + 4), u32(p + 8), u32(p + 28)
+    if typ == 1 and align > 1 and (off - va) % align:
+        sys.exit("PT_LOAD %d: offset 0x%x vaddr 0x%x align 0x%x" % (i, off, va, align))
+sys.exit(0)
 EOF
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail
