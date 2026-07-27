@@ -8,6 +8,7 @@ static char *sccsid ="@(#)stab.c	1.13 (Berkeley) 12/11/87";
  * symbolic debugging information into the object file.
  */
 
+#include <stdlib.h>
 #include "pass1.h"
 
 #include <sys/types.h>
@@ -20,21 +21,21 @@ static char *sccsid ="@(#)stab.c	1.13 (Berkeley) 12/11/87";
  * are defined.  A K&R call site with no declaration in scope implies an
  * extern int, which then conflicts with the static definition further down.
  * Declaring them here keeps every one of them private, as intended. */
-private int entertype();
-private int geninfo();
-private int genstruct();
-private int gentype();
-private int inittypes();
-private int maketype();
-private int old_fixarg();
-private int old_outstab();
-private int old_pfstab();
-private int old_plcstab();
-private int old_poffs();
-private int old_prcstab();
-private int old_psline();
-private int old_pstab();
-private int old_pstabdot();
+private int entertype(TWORD type, int arrindex, int strindex, int strtag);
+private int geninfo(register struct symtab *p);
+private int genstruct(TWORD t, int structid, int index, char *name, int size);
+private int gentype(struct symtab *sym);
+private int inittypes(void);
+private int maketype(char *name, int tnum, int eqtnum, long lower, long upper);
+private int old_fixarg(struct symtab *p);
+private int old_outstab(struct symtab *p);
+private int old_pfstab(char *sname);
+private int old_plcstab(int level);
+private int old_poffs(register struct symtab *p);
+private int old_prcstab(int level);
+private int old_psline(void);
+private int old_pstab(char *name, int type);
+private int old_pstabdot(int type, int value);
 
 #define and &&
 #define or ||
@@ -56,7 +57,9 @@ typedef int Boolean;
 
 extern int ddebug;
 extern int gdebug;
-extern char *malloc();
+/* malloc, which this file used to declare itself.  It has to come before the
+ * Ratfor-style shorthand below: `#define div /' collides with stdlib.h's div(),
+ * and the error it produces points at the #define, not at the include. */
 
 int stabLCSYM;
 
@@ -94,8 +97,7 @@ fixarg(struct symtab *p)
     class == EXTDEF or class == EXTERN or class == STATIC \
 )
 
-private Boolean zero_length_array(p)
-register struct symtab *p;
+private Boolean zero_length_array(register struct symtab *p)
 {
     Boolean b;
     int t;
@@ -227,11 +229,7 @@ private Typeid typetable[TABLESIZE];
  * Look for the given type word in the type table.
  */
 
-private Typeid typelookup(type, arrindex, strindex, strtag)
-TWORD type;
-int arrindex;
-int strindex;
-int strtag;
+private Typeid typelookup(TWORD type, int arrindex, int strindex, int strtag)
 {
     register TWORD tword;
     register int i1, i2;
@@ -266,11 +264,7 @@ int strtag;
  * Enter a type word and associated symtab indices into the type table.
  */
 
-private int entertype(type, arrindex, strindex, strtag)
-TWORD type;
-int arrindex;
-int strindex;
-int strtag;
+private int entertype(TWORD type, int arrindex, int strindex, int strtag)
 {
     register Typeid t;
     register int i;
@@ -294,12 +288,8 @@ int strtag;
  * as the old one.
  */
 
-private reentertype(typeid, type, arrindex, strindex, strtag)
-Typeid typeid;
-TWORD type;
-int arrindex;
-int strindex;
-int strtag;
+private int reentertype(Typeid typeid, TWORD type, int arrindex, int strindex,
+    int strtag)
 {
     register Typeid t;
     register int i;
@@ -321,7 +311,7 @@ int strtag;
 
 #define builtintype(type) entertype(type, NILINDEX, NILINDEX, NILINDEX)
 
-private inittypes()
+private int inittypes(void)
 {
     int t;
 
@@ -349,10 +339,7 @@ private inittypes()
  * Generate info for a new range type.
  */
 
-private maketype(name, tnum, eqtnum, lower, upper)
-char *name;
-int tnum, eqtnum;
-long lower, upper;
+private int maketype(char *name, int tnum, int eqtnum, long lower, long upper)
 {
     printf("\t.stabs\t\"%s:t%d=r%d;%d;%d;", name, tnum, eqtnum, lower, upper);
     geninfo((struct symtab *)nil);
@@ -362,8 +349,7 @@ long lower, upper;
  * Generate debugging information for the given type of the given symbol.
  */
 
-private gentype(sym)
-struct symtab *sym;
+private int gentype(struct symtab *sym)
 {
     register struct symtab *p;
     register TWORD t;
@@ -440,12 +426,7 @@ struct symtab *sym;
  * Generate type information for structures, unions, and enumerations.
  */
 
-private genstruct(t, structid, index, name, size)
-TWORD t;
-int structid;
-int index;
-char *name;
-int size;
+private int genstruct(TWORD t, int structid, int index, char *name, int size)
 {
     register int i;
     register struct symtab *field;
@@ -497,8 +478,7 @@ int size;
  * Generate offset and size info.
  */
 
-private geninfo(p)
-register struct symtab *p;
+private int geninfo(register struct symtab *p)
 {
     int stabtype;
 
@@ -739,8 +719,8 @@ pfstab(char *sname)
  * Old way of doing things.
  */
 
-private old_fixarg(p)
-struct symtab *p; {
+private int old_fixarg(struct symtab *p)
+{
 	if (gdebug) {
 		old_pstab(p->sname, N_PSYM);
 		if (gdebug) printf("0,%d,%d\n", p->stype, argoff/SZCHAR);
@@ -748,8 +728,8 @@ struct symtab *p; {
 	}
 }
 
-private old_outstab(p)
-struct symtab *p; {
+private int old_outstab(struct symtab *p)
+{
 	register TWORD ptype;
 	register char *pname;
 	register char pclass;
@@ -823,9 +803,8 @@ struct symtab *p; {
 	}
 }
 
-private old_pstab(name, type)
-char *name;
-int type; {
+private int old_pstab(char *name, int type)
+{
 #ifndef ASSTRINGS
 	register int i;
 	register char c;
@@ -851,9 +830,7 @@ int type; {
 }
 
 #ifdef STABDOT
-private old_pstabdot(type, value)
-	int	type;
-	int	value;
+private int old_pstabdot(int type, int value)
 {
 	if ( ! gdebug) return;
 	/* locctr(PROG);  /* .stabs must appear in .text for c2 */
@@ -862,8 +839,8 @@ private old_pstabdot(type, value)
 }
 #endif
 
-private old_poffs(p)
-register struct symtab *p; {
+private int old_poffs(register struct symtab *p)
+{
 	int s;
 	if (!gdebug) return;
 	if ((s = dimtab[p->sizoff]/SZCHAR) > 1) {
@@ -872,7 +849,8 @@ register struct symtab *p; {
 	}
 }
 
-private old_psline() {
+private int old_psline(void)
+{
 	static int lastlineno;
 	register char *cp, *cq;
 	register int i;
@@ -919,7 +897,8 @@ eq:	if (lineno == lastlineno) return;
 		}
 	}
 	
-private old_plcstab(level) {
+private int old_plcstab(int level)
+{
 	if (!gdebug) return;
 #ifdef STABDOT
 	old_pstabdot(N_LBRAC, level);
@@ -930,7 +909,8 @@ private old_plcstab(level) {
 #endif
 	}
 	
-private old_prcstab(level) {
+private int old_prcstab(int level)
+{
 	if (!gdebug) return;
 #ifdef STABDOT
 	pstabdot(N_RBRAC, level);
@@ -941,8 +921,8 @@ private old_prcstab(level) {
 #endif
 	}
 	
-private old_pfstab(sname) 
-char *sname; {
+private int old_pfstab(char *sname)
+{
 	if (!gdebug) return;
 	pstab(sname, N_FUN);
 #ifndef FLEXNAMES
