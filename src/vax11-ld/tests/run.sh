@@ -164,4 +164,43 @@ s407=$(stat -c%s "$tmp/pgN"); s413=$(stat -c%s "$tmp/pgz")
 	&& ok zmagic "0413 file is 992 bytes larger: the header pad to 1024" \
 	|| bad zmagic "difference is $((s413 - s407)), want 992"
 
+# ---- 15: -r output is RELINKABLE, and the result runs -------------------
+# The only test of a relocatable output worth having.  An intermediate can keep
+# every record, renumber every symbol and still be wrong in a way nothing shows
+# until a second link resolves it -- so the second link happens, and the program
+# it produces has to print its message.
+"$LD" -r -o "$tmp/part.o" "$tmp/m.o" "$tmp/h.o" 2>/dev/null
+"$LD" -o "$tmp/final" -e _start "$tmp/part.o" 2>/dev/null
+out=$(cd "$tmp" && "$SIM" final 2>&1)
+[ "$out" = "linked and running" ] \
+	&& ok relink "-r output linked again, and the program runs" \
+	|| bad relink "[$out]"
+
+# ---- 16: the intermediate really kept its relocation --------------------
+# A -r that quietly resolved everything would pass the check above by accident,
+# because a fully linked object relinks fine when nothing is left to do.
+tr=$("$BIN/vax11-readobj" -h "$tmp/part.o" | awk '/a_trsize/{print $4}')
+[ "$tr" -gt 0 ] 2>/dev/null \
+	&& ok relrec "the intermediate carries $tr bytes of text relocation" \
+	|| bad relrec "a_trsize is [$tr]"
+
+# ---- 17: the two paths agree instruction for instruction ----------------
+# Direct link against link-then-relink.  A pc-relative addend is tied to where
+# its field SITS, and -r moves fields -- so an addend not rebased with them
+# leaves an intermediate that looks well formed and resolves short by exactly
+# the distance it moved.  Comparing the final text is what catches that.
+"$LD" -o "$tmp/direct" -e _start "$tmp/m.o" "$tmp/h.o" 2>/dev/null
+"$BIN/vax11-das" -p "$tmp/direct" | grep -E '^[[:space:]]+[0-9a-f]{8}:' > "$tmp/t1"
+"$BIN/vax11-das" -p "$tmp/final"  | grep -E '^[[:space:]]+[0-9a-f]{8}:' > "$tmp/t2"
+cmp -s "$tmp/t1" "$tmp/t2" \
+	&& ok samecode "direct and relinked builds are instruction-identical" \
+	|| bad samecode "the two paths produced different code"
+
+# ---- 18: -r tolerates undefined symbols, a final link does not ----------
+"$LD" -r -o "$tmp/u.part" "$tmp/u.o" 2>/dev/null \
+	&& ok rundef "-r accepts an unresolved reference" || bad rundef "-r rejected it"
+"$LD" -o "$tmp/u.bin" "$tmp/u.part" >/dev/null 2>&1 \
+	&& bad rundef2 "the final link accepted it too" \
+	|| ok rundef2 "the final link still refuses it"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

@@ -514,6 +514,38 @@ relocate(struct obj *o, unsigned char *seg, long segoff, long relbase,
 			struct vo_sym s;
 			int g;
 
+			/* Under -r the reference stays external: the record is
+			 * carried out with its symbol renumbered, and the bytes
+			 * keep their addend so the next link can add to it.
+			 *
+			 * But a PC-RELATIVE addend is tied to where the field
+			 * sits.  The assembler stored -(r_address + size), and
+			 * -r has just moved the field by the segment base, so
+			 * the addend has to move with it or the next link
+			 * resolves short by exactly that distance.  This is the
+			 * same bias trap as the direct path, one link later --
+			 * and it is quieter, because the intermediate object
+			 * looks perfectly well formed. */
+			if (Rflag) {
+				if (r.pcrel && addrbase) {
+					uint32_t a = (nb == 4)   ? vo_le32(p)
+						     : (nb == 2) ? vo_le16(p)
+								 : p[0];
+
+					a -= addrbase;
+
+					if (nb == 4)
+						ple32(p, a);
+					else if (nb == 2)
+						p[0] = (unsigned char)a,
+						p[1] = (unsigned char)(a >> 8);
+					else
+						p[0] = (unsigned char)a;
+				}
+
+				continue;
+			}
+
 			if (!vo_sym_at(o->d, o->n, &o->e, (long)r.symbolnum, &s)
 			    || !s.name[0])
 				continue;
@@ -717,6 +749,85 @@ main(int argc, char **argv)
 	if (Errors)
 		die("%d error%s", Errors, Errors == 1 ? "" : "s");
 
+	if (Rflag)
+		Sflag = 0; /* a relocatable output without symbols is unusable */
+
+	/* -r: copy every relocation record out, with r_address moved to where
+	 * the field now sits and r_symbolnum renumbered into the OUTPUT symbol
+	 * table.  The renumbering is the part that has to be right: an index
+	 * left pointing into the input object's table names some unrelated
+	 * symbol in the result, which relinks without complaint. */
+	unsigned char *orel = NULL;
+	long ntrel = 0, ndrel = 0;
+
+	if (Rflag) {
+		long cap = 0, k;
+
+		for (i = 0; i < Nobj; i++)
+			cap += (long)Obj[i].e.trsize + (long)Obj[i].e.drsize;
+
+		orel = malloc((size_t)(cap ? cap : 1));
+
+		if (!orel)
+			die("out of memory");
+
+		for (k = 0; k < 2; k++)
+			for (i = 0; i < Nobj; i++) {
+				struct obj *o = &Obj[i];
+				long rb = o->e.txtoff + (long)o->e.text
+					  + (long)o->e.data
+					  + (k ? (long)o->e.trsize : 0);
+				uint32_t rs = k ? o->e.drsize : o->e.trsize;
+				uint32_t base = k ? o->dbase - Dstart : o->tbase;
+				uint32_t j;
+
+				for (j = 0; j + VO_RELSZ <= rs; j += VO_RELSZ) {
+					struct vo_reloc r;
+					unsigned char *q;
+					uint32_t w;
+
+					vo_reloc_at(o->d, rb + j, &r);
+					q = orel + ntrel + ndrel;
+					ple32(q, r.address + base);
+					w = (r.pcrel ? 1u << 24 : 0)
+					    | ((uint32_t)r.length << 25)
+					    | (r.extern_ ? 1u << 27 : 0);
+
+					if (r.extern_) {
+						struct vo_sym sy;
+						int g = -1;
+
+						if (vo_sym_at(o->d, o->n, &o->e,
+							      (long)r.symbolnum,
+							      &sy)
+						    && sy.name[0])
+							g = find_gsym(sy.name);
+
+						if (g < 0) {
+							fprintf(stderr, "%s: %s: "
+								"relocation names "
+								"an unknown "
+								"symbol\n", Prog,
+								o->name);
+							Errors++;
+							continue;
+						}
+
+						w |= (uint32_t)g & 0xffffff;
+					}
+					else
+						w |= r.symbolnum & 0xffffff;
+
+					ple32(q + 4, w);
+
+					if (k)
+						ndrel += VO_RELSZ;
+					else
+						ntrel += VO_RELSZ;
+				}
+			}
+	}
+
 	{
 		unsigned char h[VO_EXECSZ];
 		unsigned char *syms = NULL;
@@ -735,11 +846,18 @@ main(int argc, char **argv)
 			for (k = 0; k < Ngsym; k++) {
 				size_t l = strlen(Gsym[k].name) + 1;
 
-				if (!Gsym[k].defined)
+				/* Under -r EVERY global goes out, defined or
+				 * not, and in gsym order -- because that order
+				 * is exactly what the renumbered relocation
+				 * indices refer to.  Skipping the undefined
+				 * ones would shift every index after them. */
+				if (!Rflag && !Gsym[k].defined)
 					continue;
 
 				ple32(syms + symn, (uint32_t)strn);
-				syms[symn + 4] = (unsigned char)(VO_N_TEXT | VO_N_EXT);
+				syms[symn + 4] = (unsigned char)
+					(Gsym[k].defined ? (VO_N_TEXT | VO_N_EXT)
+							 : VO_N_EXT);
 				syms[symn + 5] = 0;
 				syms[symn + 6] = syms[symn + 7] = 0;
 				ple32(syms + symn + 8, Gsym[k].value);
@@ -760,6 +878,8 @@ main(int argc, char **argv)
 		ple32(h + 12, Bsize);
 		ple32(h + 16, (uint32_t)symn);
 		ple32(h + 20, entry);
+		ple32(h + 24, (uint32_t)ntrel);
+		ple32(h + 28, (uint32_t)ndrel);
 
 		out = fopen(Outname, "wb");
 
@@ -780,6 +900,9 @@ main(int argc, char **argv)
 
 		fwrite(text, 1, (size_t)Tsize, out);
 		fwrite(data, 1, (size_t)Dsize, out);
+
+		if (ntrel + ndrel)
+			fwrite(orel, 1, (size_t)(ntrel + ndrel), out);
 
 		if (symn)
 			fwrite(syms, 1, (size_t)symn, out);

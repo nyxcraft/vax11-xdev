@@ -83,10 +83,45 @@ sits at the rounded address, so a linker that wrote the magic byte and kept the
 test checks a data symbol's address moves from `0x28` to `0x200`, and runs all
 three under the simulator.
 
+## `-r`, relocatable output
+
+Every relocation record is carried out with `r_address` moved to where the field
+now sits and `r_symbolnum` **renumbered into the output's symbol table**. That
+renumbering is the part that must be right: an index left pointing into the
+input object's table names some unrelated symbol in the result, and relinks
+without complaint.
+
+Undefined symbols are permitted — that is what `-r` is for — and the whole
+global table goes out, defined or not, in a fixed order, because that order is
+exactly what the renumbered indices refer to. Dropping the undefined entries
+would shift every index after them.
+
+### The addend moves with the field
+
+A pc-relative addend is tied to **where its field sits**: the assembler stored
+`−(r_address + size)`. `-r` moves fields, so the addend has to move with them or
+the next link resolves short by exactly that distance.
+
+This is the same bias trap as the direct path, one link later — and quieter,
+because the intermediate object looks perfectly well formed. It was the first
+version's bug: `pushab _msg` came back as `pushab 60`.
+
 ## Not yet
 
-`-r` and `-s` are parsed but relocation is not carried through to the output,
-so a relinkable result is not yet possible. Output is BSD-format regardless of
-the inputs' flavour; converting afterwards is
-[`vax11-objcopy`](../vax11-objcopy/)'s job. ELF linking is a different
-undertaking and is not attempted.
+Output is BSD-format regardless of the inputs' flavour; converting afterwards is
+[`vax11-objcopy`](../vax11-objcopy/)'s job. **ELF linking is not attempted** —
+see below.
+
+## On linking ELF
+
+It is not a matter of another format in the same shape. a.out linking is
+concatenate-three-segments and patch; ELF is section merging by name and flags,
+a program header table to build, `.rela` sections with explicit addends rather
+than addends in the bytes, and — for anything NetBSD actually runs — a dynamic
+section, `.got`/`.plt`, symbol versioning and an interpreter. Each is a real
+piece of work, and a linker that did three of them would produce files that
+load and misbehave rather than files that fail.
+
+The reading half is already here: `vaxobj.h` decodes ELF headers, sections and
+symbols, and `nm`, `strings`, `size`, `readobj` and `addr2line` all use it. That
+is the foundation, not the job.
