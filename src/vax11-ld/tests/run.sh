@@ -674,4 +674,45 @@ else
 	echo "rtld       SKIP  NetBSD sets absent (src/vax11-apsim/tests/netbsd)"
 fi
 
+# ---- 38: a reference to .data resolves to the datum ---------------------
+# a.out lays text and data in one flat space, so a relocation against the
+# .data SECTION carries that flat base in its field; the ELF section symbol
+# has value 0 and gets its address at link time, so the base has to come back
+# out of the addend or it is added twice.  An external symbol needs no such
+# correction, which is why calls to undefined symbols always worked and this
+# did not: the load landed a_text bytes past the datum, in whatever the linker
+# placed next -- for a dynamic build, inside .dynstr, returning a byte of a
+# library name.
+#
+# Static and self-contained on purpose: the bug is in the a.out-to-ELF addend,
+# nothing to do with dynamic linking, and this must fail even with no NetBSD
+# tree present.
+cat > "$tmp/dref.s" <<'XEOF'
+	.globl	start
+start:	.word	0
+	movl	tbl,r0
+	pushl	r0
+	calls	$1,ex
+	halt
+ex:	.word	0
+	chmk	$1
+	ret
+	.data
+tbl:	.long	42
+XEOF
+(cd "$tmp" && "$AS" -melf -o dref.elf dref.s) 2>/dev/null
+"$LD" -o "$tmp/dref" -e start "$tmp/dref.elf" 2>/dev/null
+"$SIM" "$tmp/dref" >/dev/null 2>&1; rc=$?
+[ "$rc" = 42 ] \
+	&& ok dataref "a .data reference reads the datum, not past it" \
+	|| bad dataref "exit=$rc, wanted 42"
+
+# ---- 39: and the addend says so ------------------------------------------
+# The section relocation must carry the same -4 VAX pc bias an external one
+# does.  Checking the number as well as the behaviour, because the behaviour
+# only shows when something else happens to sit where the bad address lands.
+readelf -r "$tmp/dref.elf" 2>/dev/null | grep -q '\.data - 4' \
+	&& ok dataddend "the section addend carries the pc bias and nothing else" \
+	|| bad dataddend "addend is not -4"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

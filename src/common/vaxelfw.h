@@ -168,10 +168,34 @@ vax_write_elf(const unsigned char *d, long n, const struct vo_exec *e,
 				sym = (r.symbolnum < (uint32_t)ns)
 					      ? map[r.symbolnum]
 					      : 0;
-			else
-				sym = (r.symbolnum == VO_N_TEXT)   ? 1
-				      : (r.symbolnum == VO_N_DATA) ? 2
-								   : 3;
+			else {
+				/* A relocation against a SECTION needs the
+				 * section's a.out base taken back out of the
+				 * addend.  a.out lays text, data and bss in
+				 * one flat space -- data starts at a_text --
+				 * and the stored field encodes the target as
+				 * an address in it.  The ELF section symbol
+				 * has value 0 and gets its address at link
+				 * time, so leaving the flat base in the addend
+				 * adds it twice.
+				 *
+				 * An external symbol needs no such correction,
+				 * its value being 0 on both sides, which is
+				 * why a call to an undefined symbol resolved
+				 * correctly while `movl datum,r0' landed
+				 * a_text bytes past the datum -- inside
+				 * whatever the linker placed next. */
+				if (r.symbolnum == VO_N_TEXT)
+					sym = 1;
+				else if (r.symbolnum == VO_N_DATA) {
+					sym = 2;
+					addend -= (long)e->text;
+				}
+				else {
+					sym = 3;
+					addend -= (long)(e->text + e->data);
+				}
+			}
 
 			vew_ple32(q, r.address);
 			vew_ple32(q + 4, ((uint32_t)sym << 8) | (uint32_t)ty);
