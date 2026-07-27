@@ -288,4 +288,43 @@ if command -v readelf >/dev/null 2>&1; then
 	esac
 fi
 
+# ---- 28: the hash chains reach every symbol the image exports ------------
+# hashwalk.py resolves the way ld.elf_so does -- DT_HASH, bucket, chain -- so
+# this fails on a .dynsym that is byte-perfect but whose chains are wrong,
+# which is a state readelf reports as healthy.
+HW="$here/hashwalk.py"
+got=$(python3 "$HW" "$tmp/pdyn" 2>&1 | tr '\n' ' ')
+case $got in
+*_start*_puts*|*_puts*_start*) ok hashwalk "every exported name is reachable through the chains";;
+*) bad hashwalk "[$got]";;
+esac
+
+# ---- 29: and each one resolves to the address it was linked at -----------
+# e_entry is written by a different path through the writer than .dynsym is,
+# so agreeing means the trailer was not shifted or overwritten.
+hv=$(python3 "$HW" "$tmp/pdyn" _start 2>&1)
+ev=$(readelf -h "$tmp/pdyn" 2>/dev/null | sed -n 's/.*Entry point address: *//p')
+[ -n "$ev" ] && [ "$hv" = "$(printf '0x%08x' "$ev")" ] \
+	&& ok hashval "the entry symbol resolves through the hash to e_entry" \
+	|| bad hashval "hash=$hv entry=$ev"
+
+# ---- 30: a name that is not there must not resolve -----------------------
+# A bucket walk that runs off the end can return a neighbouring symbol, which
+# is worse than failing: the program calls the wrong function.
+[ "$(python3 "$HW" "$tmp/pdyn" nosuchsymbol 2>&1)" = unresolved ] \
+	&& ok hashmiss "an absent name resolves to nothing, not to its neighbour" \
+	|| bad hashmiss "a missing symbol resolved"
+
+# ---- 31: and none of it perturbed a single byte of text or data ----------
+# The strongest statement this slice can make.  Nothing is bound at run time
+# yet, so the image must be bit-identical to the static link; if it is not,
+# something in the trailer reached back into the program.
+"$LD" -o "$tmp/pstatic" -e _start "$tmp/m.elf" "$tmp/h.elf" 2>/dev/null
+python3 - "$tmp/pstatic" "$tmp/pdyn" <<'EOF' && ok dyn-image "text and data are bit-identical to the static link" || bad dyn-image "the image moved"
+import sys
+a = open(sys.argv[1], 'rb').read()[84:]      # ehdr + 1 phdr
+b = open(sys.argv[2], 'rb').read()[116:]     # ehdr + 2 phdrs
+sys.exit(0 if b[:len(a)] == a else 1)
+EOF
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

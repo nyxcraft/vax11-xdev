@@ -726,6 +726,179 @@ elf_symaddr(struct obj *o, int oi, long si, int *ok)
 	return val + (k >= 0 ? Esec[k].addr : 0);
 }
 
+/* ---- the dynamic trailer -------------------------------------------------
+ *
+ * .dynstr, .dynsym, .hash and .dynamic, built as one buffer appended after the
+ * text and data so everything in it has a real load address.  It is built in
+ * one place because the four are circular: .dynamic names the addresses of the
+ * other three, .hash is sized from .dynsym, and .dynsym indexes into .dynstr.
+ * Computing that inline beside the program headers was already at its limit
+ * with two sections.
+ *
+ * The symbols here are the ones this image EXPORTS.  Nothing is imported yet
+ * -- every reference is still bound at link time -- so a correct .dynsym must
+ * not change what the program does, which is exactly what makes it testable
+ * before a loader is involved. */
+struct dynimg {
+	unsigned char *b;
+	long n;			/* image size + trailer, i.e. the new end */
+	long stroff, strsz;	/* offsets are from the start of the image:  */
+	long symoff, symn;	/* add base for an address, fileoff for a    */
+	long hashoff, hashsz;	/* file position                             */
+	long dynoff, dynn;
+};
+
+/* The System V hash, unchanged since the gABI.  This is the function ld.elf_so
+ * computes when it looks a name up, so it is not ours to choose. */
+static uint32_t
+elf_hash(const char *s)
+{
+	uint32_t h = 0, g;
+
+	while (*s) {
+		h = (h << 4) + (unsigned char)*s++;
+
+		if ((g = h & 0xf0000000) != 0)
+			h ^= g >> 24;
+
+		h &= ~g;
+	}
+
+	return h;
+}
+
+static long
+dyn_str(char *str, long *strn, const char *name)
+{
+	long at = *strn;
+
+	strcpy(str + at, name);
+	*strn = at + (long)strlen(name) + 1;
+	return at;
+}
+
+#define DALIGN(n) (((n) + 3L) & ~3L)
+
+static void
+build_dyn(struct dynimg *d, long imgsz, uint32_t base)
+{
+	int	  i, k, nsym = 1, nbucket;
+	long	  strn = 1, ndyn = 0, needoff[32];
+	char	 *str;
+	uint32_t *bucket, *chain;
+	unsigned char *sym, *hash, *dyn;
+
+	memset(d, 0, sizeof *d);
+
+	/* Sized generously and once: the whole trailer is small next to the
+	 * image, and growing it later would mean re-deriving every offset. */
+	str = calloc(1, 65536);
+	sym = calloc((size_t)Ngsym + 1, VO_ELFSYMSZ);
+
+	if (!str || !sym)
+		die("out of memory");
+
+	for (i = 0; i < Ngsym; i++) {
+		unsigned char *e;
+
+		if (!Gsym[i].defined || Gsym[i].common)
+			continue;
+
+		e = sym + (long)nsym * VO_ELFSYMSZ;
+		ple32(e, (uint32_t)dyn_str(str, &strn, Gsym[i].name));
+		ple32(e + 4, Gsym[i].value);
+		ple32(e + 8, Gsym[i].size);
+		e[12] = (1 << 4);	/* STB_GLOBAL, STT_NOTYPE */
+		e[13] = 0;		/* st_other */
+
+		/* SHN_ABS, because the output carries no section table for a
+		 * st_shndx to point at.  Saying ABS is the truth about a value
+		 * that is already final; saying 1 would name a section that is
+		 * not there. */
+		e[14] = 0xf1; e[15] = 0xff;
+		nsym++;
+	}
+
+	/* The library names go into .dynstr HERE, before a single offset is
+	 * computed from strn.  Appending them after that -- which is where
+	 * they naturally want to live, next to the DT_NEEDED tags that use
+	 * them -- silently grows the string table past .dynsym's start, and
+	 * the symbol table then lands on top of the names.  The failure is
+	 * quiet: the file loads, and DT_NEEDED reads back a one-letter
+	 * library. */
+	for (k = 0; k < Nneeded; k++)
+		needoff[k] = dyn_str(str, &strn, Needed[k]);
+
+	nbucket = nsym < 4 ? 1 : nsym / 4;
+	bucket = calloc((size_t)nbucket, sizeof *bucket);
+	chain = calloc((size_t)nsym, sizeof *chain);
+	hash = calloc((size_t)(2 + nbucket + nsym), 4);
+	dyn = calloc((size_t)Nneeded + 8, 8);
+
+	if (!bucket || !chain || !hash || !dyn)
+		die("out of memory");
+
+	/* Chained in reverse so walking a bucket yields ascending symbol
+	 * indices, which is what every writer of this table produces. */
+	for (i = nsym - 1; i >= 1; i--) {
+		uint32_t h = elf_hash(str + vo_le32(sym + (long)i
+						    * VO_ELFSYMSZ));
+
+		chain[i] = bucket[h % (uint32_t)nbucket];
+		bucket[h % (uint32_t)nbucket] = (uint32_t)i;
+	}
+
+	ple32(hash, (uint32_t)nbucket);
+	ple32(hash + 4, (uint32_t)nsym);
+
+	for (i = 0; i < nbucket; i++)
+		ple32(hash + 8 + (long)i * 4, bucket[i]);
+
+	for (i = 0; i < nsym; i++)
+		ple32(hash + 8 + ((long)nbucket + i) * 4, chain[i]);
+
+	d->stroff = DALIGN(imgsz);
+	d->strsz = strn;
+	d->symoff = DALIGN(d->stroff + strn);
+	d->symn = nsym;
+	d->hashoff = DALIGN(d->symoff + (long)nsym * VO_ELFSYMSZ);
+	d->hashsz = (2 + (long)nbucket + nsym) * 4;
+	d->dynoff = DALIGN(d->hashoff + d->hashsz);
+
+	for (k = 0; k < Nneeded; k++) {
+		ple32(dyn + ndyn * 8, 1);		/* DT_NEEDED */
+		ple32(dyn + ndyn * 8 + 4, (uint32_t)needoff[k]);
+		ndyn++;
+	}
+
+#define DT(t, v) do { ple32(dyn + ndyn * 8, (t)); \
+		      ple32(dyn + ndyn * 8 + 4, (uint32_t)(v)); \
+		      ndyn++; } while (0)
+	DT(4, base + (uint32_t)d->hashoff);	/* DT_HASH   -- an address */
+	DT(5, base + (uint32_t)d->stroff);	/* DT_STRTAB -- an address */
+	DT(6, base + (uint32_t)d->symoff);	/* DT_SYMTAB -- an address */
+	DT(10, d->strsz);			/* DT_STRSZ  -- a size     */
+	DT(11, VO_ELFSYMSZ);			/* DT_SYMENT -- a size     */
+	DT(0, 0);				/* DT_NULL                 */
+#undef DT
+
+	d->dynn = ndyn;
+	d->n = d->dynoff + ndyn * 8;
+	d->b = calloc(1, (size_t)(d->n - imgsz));
+
+	if (!d->b)
+		die("out of memory");
+
+	/* One buffer covering everything past the image, so the writer appends
+	 * it whole rather than tracking four separate holes. */
+	memcpy(d->b + d->stroff - imgsz, str, (size_t)d->strsz);
+	memcpy(d->b + d->symoff - imgsz, sym, (size_t)nsym * VO_ELFSYMSZ);
+	memcpy(d->b + d->hashoff - imgsz, hash, (size_t)d->hashsz);
+	memcpy(d->b + d->dynoff - imgsz, dyn, (size_t)(ndyn * 8));
+
+	free(str); free(sym); free(bucket); free(chain); free(hash); free(dyn);
+}
+
 static int
 elf_link(void)
 {
@@ -911,40 +1084,14 @@ elf_link(void)
 		unsigned char eh[VO_EHDRSZ], ph[VO_PHDRSZ * 2];
 		int nph = Nneeded ? 2 : 1;
 		long fileoff = VO_EHDRSZ + (long)VO_PHDRSZ * nph;
-		unsigned char *dyn = NULL;
-		char *dstr = NULL;
-		long ndyn = 0, dstrn = 1, dynoff = 0, dstroff = 0;
+		long trailer = 0;
+		struct dynimg d;
 
-		/* .dynstr then .dynamic, both inside the loaded image so the
-		 * addresses DT_STRTAB names are real ones.  They go after the
-		 * text and data, which is why fileoff had to be known first. */
+		memset(&d, 0, sizeof d);
+
 		if (Nneeded) {
-			int k;
-
-			dstr = calloc(1, 4096);
-			dyn = calloc((size_t)Nneeded + 4, 8);
-
-			if (!dstr || !dyn)
-				die("out of memory");
-
-			for (k = 0; k < Nneeded; k++) {
-				ple32(dyn + ndyn * 8, 1); /* DT_NEEDED */
-				ple32(dyn + ndyn * 8 + 4, (uint32_t)dstrn);
-				strcpy(dstr + dstrn, Needed[k]);
-				dstrn += (long)strlen(Needed[k]) + 1;
-				ndyn++;
-			}
-
-			dstroff = imgsz;
-			dynoff = dstroff + dstrn;
-			ple32(dyn + ndyn * 8, 5); /* DT_STRTAB, an ADDRESS */
-			ple32(dyn + ndyn * 8 + 4, (uint32_t)(base + dstroff));
-			ndyn++;
-			ple32(dyn + ndyn * 8, 10); /* DT_STRSZ */
-			ple32(dyn + ndyn * 8 + 4, (uint32_t)dstrn);
-			ndyn++;
-			ple32(dyn + ndyn * 8, 0); /* DT_NULL */
-			ndyn++;
+			build_dyn(&d, imgsz, base);
+			trailer = d.n - imgsz;
 		}
 
 		memset(eh, 0, sizeof eh);
@@ -967,10 +1114,8 @@ elf_link(void)
 		ple32(ph + 4, (uint32_t)fileoff);
 		ple32(ph + 8, base);
 		ple32(ph + 12, base);
-		ple32(ph + 16, (uint32_t)(imgsz + dstrn * !!Nneeded
-					  + ndyn * 8));
-		ple32(ph + 20, (uint32_t)(imgsz + dstrn * !!Nneeded
-					  + ndyn * 8) + bsssz);
+		ple32(ph + 16, (uint32_t)(imgsz + trailer));
+		ple32(ph + 20, (uint32_t)(imgsz + trailer) + bsssz);
 		ple32(ph + 24, 7);	     /* rwx */
 		ple32(ph + 28, 0x1000);
 
@@ -978,11 +1123,11 @@ elf_link(void)
 			unsigned char *q = ph + VO_PHDRSZ;
 
 			ple32(q, 2); /* PT_DYNAMIC */
-			ple32(q + 4, (uint32_t)(fileoff + dynoff));
-			ple32(q + 8, base + (uint32_t)dynoff);
-			ple32(q + 12, base + (uint32_t)dynoff);
-			ple32(q + 16, (uint32_t)(ndyn * 8));
-			ple32(q + 20, (uint32_t)(ndyn * 8));
+			ple32(q + 4, (uint32_t)(fileoff + d.dynoff));
+			ple32(q + 8, base + (uint32_t)d.dynoff);
+			ple32(q + 12, base + (uint32_t)d.dynoff);
+			ple32(q + 16, (uint32_t)(d.dynn * 8));
+			ple32(q + 20, (uint32_t)(d.dynn * 8));
 			ple32(q + 24, 6); /* rw */
 			ple32(q + 28, 4);
 		}
@@ -996,14 +1141,11 @@ elf_link(void)
 		fwrite(ph, 1, (size_t)VO_PHDRSZ * nph, out);
 		fwrite(img, 1, (size_t)imgsz, out);
 
-		if (Nneeded) {
-			fwrite(dstr, 1, (size_t)dstrn, out);
-			fwrite(dyn, 1, (size_t)(ndyn * 8), out);
-		}
+		if (Nneeded)
+			fwrite(d.b, 1, (size_t)trailer, out);
 
 		fclose(out);
-		free(dyn);
-		free(dstr);
+		free(d.b);
 		chmod(Outname, 0755);
 	}
 
