@@ -45,3 +45,4 @@ BIN     = ../../bin
 # bits) and a bare `("Illegal lsym");` that had lost its call verb -- both real
 # bugs, fixed in asparse.c rather than silenced.
 COMPAT  = -std=gnu17 -fcommon -fwrapv -fno-strict-aliasing
+YACC ?= yacc
