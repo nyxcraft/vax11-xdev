@@ -178,4 +178,33 @@ else
 	bad ofile "$(head -1 "$tmp/err")"
 fi
 
+
+# ---- 14: --std= selects which release's cpp this is ---------------------
+# System III's cpp has NO unterminated-conditional check: its end-of-input path
+# tests plvl for an unterminated macro call and nothing else.  CSRG added the
+# check between 1980 and 1990, and it is worth having -- test 11 above is the
+# reason -- so it stays on by default and --std=sys3 turns it off.  Measured
+# against System III's own cpp built from its own sources: rc 0, no message,
+# and the same output.  libc/vax/gen/l3.c is the file in the wild that needs
+# it; it has four #ifdefs and two #endifs.
+printf '#ifdef NOPE\nhidden\n#else\nvisible\n' > "$tmp/in.c"
+
+"$CPP" "$tmp/in.c" >/dev/null 2>&1
+strict=$?
+"$CPP" --std=sys3 "$tmp/in.c" >"$tmp/o.i" 2>"$tmp/o.err"
+relax=$?
+
+if [ "$strict" != 0 ] && [ "$relax" = 0 ] && [ ! -s "$tmp/o.err" ] \
+   && grep -q visible "$tmp/o.i"; then
+	ok stdsys3 "--std=sys3 accepts an unterminated #ifdef; the default does not"
+else
+	bad stdsys3 "default rc=$strict, sys3 rc=$relax, err=[$(head -1 "$tmp/o.err")]"
+fi
+
+# An unknown release must be refused rather than silently ignored, or a typo
+# would quietly select the default and change what the file means.
+"$CPP" --std=nosuch "$tmp/in.c" >/dev/null 2>&1 \
+	&& bad stdbad "--std=nosuch was accepted" \
+	|| ok stdbad "an unknown --std= is refused"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

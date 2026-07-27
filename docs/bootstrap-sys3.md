@@ -156,11 +156,27 @@ longer a guess:
 and the resulting `l3.o` defines `_l3tol` and `_ltol3`, the same two symbols
 the shipped library has.  The library is 168 members and complete.
 
-Building its cpp needed one diagnostic ignored, of the same family: cpp.c
-defines `PWB` as EMPTY and then writes `# if PWB`, which is an empty
-conditional expression.  The 1990 cpp reports a syntax error and takes the
-branch anyway, which is the branch AT&T's cpp takes, so the output is the
-right output with a complaint attached.
+Reading the two sources says exactly why.  System III's end-of-input path
+checks `plvl`, for an unterminated macro call, and nothing else; CSRG added
+
+    if (trulvl || flslvl)
+            if (incomment) pperror("unterminated comment");
+            else           pperror("missing endif");
+
+somewhere between 1980 and 1990.  That check is worth having, so `vax11-cpp`
+keeps it by default and `--std=sys3` (also `32v`, `v7`) turns it off, spelled
+the way `vax11-as` and `vax11-ld` spell the same idea.  With it, our own cpp
+compiles all 85 of the libc's C files and produces a token stream on `l3.c`
+byte-identical to what System III's cpp produces -- so the native cpp is no
+longer needed to build the native libc.
+
+Building its cpp needs one diagnostic ignored, and it turns out NOT to be a
+dialect difference -- I first wrote that it was.  `cpp.c` defines `PWB` as
+EMPTY and then writes `# if PWB`, an empty conditional expression.  Measured
+against System III's own cpp on the same input, both report `syntax error`,
+both exit 1, and both take the branch: the behaviour is identical and the
+output is right with a complaint attached.  Its own build had to tolerate it
+too.
 
 ## End to end
 

@@ -218,6 +218,15 @@ STATIC struct symtab *lneloc;
 STATIC struct symtab *ulnloc;
 STATIC struct symtab *uflloc;
 STATIC struct symtab *identloc; /* Sys 5r3 compatibility */
+/* --std=: which release's cpp this is being asked to be.  The only behaviour
+ * it selects today is whether an unterminated conditional at end of input is
+ * an error.  System III's cpp has no such check -- its end-of-input path tests
+ * plvl for an unterminated macro call and nothing else -- and CSRG added the
+ * check between 1980 and 1990.  It is a real improvement, so it stays on by
+ * default and --std=sys3 turns it off for source that predates it.
+ */
+STATIC int std_eof_endif = 1;	/* 0 under --std=sys3/32v/v7 */
+
 STATIC int trulvl;
 STATIC int flslvl;
 
@@ -412,11 +421,12 @@ register char *p;
 						plvl = 0;
 					return (p);
 				}
-				if (trulvl || flslvl)
+				if (std_eof_endif && (trulvl || flslvl)) {
 					if (incomment)
 						pperror("unterminated comment");
 					else
 						pperror("missing endif");
+				}
 				inp = p;
 				dump();
 				exit(exfail);
@@ -1830,6 +1840,31 @@ main(int argc, char *argv[])
 				continue;
 			case 'R':
 				++rflag;
+				continue;
+			case '-':
+				/* --std=RELEASE.  Named to match vax11-as and
+				 * vax11-ld, which spell the same idea the same
+				 * way. */
+				if (strncmp(argv[i], "--std=", 6) == 0) {
+					char *v = argv[i] + 6;
+
+					if (!strcmp(v, "sys3") || !strcmp(v, "sysiii")
+					    || !strcmp(v, "32v") || !strcmp(v, "v7"))
+						std_eof_endif = 0;
+					else if (!strcmp(v, "bsd3") || !strcmp(v, "3bsd")
+						 || !strcmp(v, "4bsd")
+						 || !strncmp(v, "bsd4", 4)
+						 || !strncmp(v, "4.", 2))
+						std_eof_endif = 1;
+					else {
+						pperror("unknown --std=%s", v);
+						exit(8);
+					}
+
+					continue;
+				}
+
+				pperror("unknown option %s", argv[i]);
 				continue;
 			case 'C':
 				passcom++;
