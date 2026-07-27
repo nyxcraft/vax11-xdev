@@ -69,4 +69,42 @@ printf 'f(a,b) int a,b; { int i,s; s=0; for(i=0;i<b;i++) s+=a; return s; }\n' > 
 	&& ok aob "a counted loop becomes aoblss/sobgeq, not cmpl+jlss" \
 	|| bad aob "the loop instruction was not generated"
 
+
+# bitopt is OFF by default and -b turns it on.  CSRG disabled this
+# transformation outright in c21.c 4.25 after it trapped the kernel: JBC/JBS on
+# a memory operand touch the longword containing the bit, so a bit test on an
+# object at the end of a page reaches into the next one.  Quasijarus branched
+# before that delta and still had it live, which is why the default here is a
+# decision rather than an inheritance.
+printf 'f(a) int a; { if (a & 8) return 1; return 0; }\n' > "$tmp/b.c"
+"$CC" < "$tmp/b.c" > "$tmp/b.s" 2>/dev/null
+off=$("$C2"    < "$tmp/b.s" 2>/dev/null | grep -cE '(^|:)[[:space:]]*(jbc|jbs|jlbc|jlbs)')
+on=$( "$C2" -b < "$tmp/b.s" 2>/dev/null | grep -cE '(^|:)[[:space:]]*(jbc|jbs|jlbc|jlbs)')
+[ "$off" = 0 ] && [ "$on" -gt 0 ] \
+	&& ok bitopt "off by default (CSRG 4.25), -b restores it" \
+	|| bad bitopt "default emitted $off jbc/jbs, -b emitted $on"
+
+
+# The distance guard.  SOB/AOB carry a byte displacement; this c2 was written
+# against an assembler that relaxes an out-of-range one by tunnelling, and
+# vax11-as does not -- it says "Branch too far" and stops.  So CSRG's guard is
+# back: decline the transformation when the target is more than eight
+# instructions away.  A loop with a large body must therefore NOT become a
+# loop instruction, and -r (assembler relaxes) must let it.
+{ printf 'f(a,b) int a,b; { int i,s; s=0;\n for(i=0;i<b;i++) {\n'
+  i=0; while [ $i -lt 12 ]; do printf '  s+=a; s^=i; s-=b;\n'; i=$((i+1)); done
+  printf ' }\n return s; }\n'; } > "$tmp/big.c"
+"$CC" < "$tmp/big.c" > "$tmp/big.s" 2>/dev/null
+g=$("$C2"    < "$tmp/big.s" 2>/dev/null | grep -cE '(^|:)[[:space:]]*(sobgtr|sobgeq|aoblss|aobleq)')
+r=$("$C2" -r < "$tmp/big.s" 2>/dev/null | grep -cE '(^|:)[[:space:]]*(sobgtr|sobgeq|aoblss|aobleq)')
+[ "$g" = 0 ] && [ "$r" -gt 0 ] \
+	&& ok sobguard "a far loop target declines sob/aob; -r allows it" \
+	|| bad sobguard "guarded emitted $g, -r emitted $r"
+
+# and the guarded output must assemble, which is the whole point
+"$C2" < "$tmp/big.s" > "$tmp/big2.s" 2>/dev/null
+"$AS" -melf -o "$tmp/big2.o" "$tmp/big2.s" 2>"$tmp/bae" \
+	&& ok sobasm "and the guarded output assembles" \
+	|| bad sobasm "$(grep -m1 . "$tmp/bae")"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

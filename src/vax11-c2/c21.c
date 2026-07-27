@@ -13,6 +13,8 @@ static	char sccsid[] = "@(#)c21.c 4.35 8/31/00";
 
 #define NUSE 6
 int ioflag;
+int bitflag;			/* -b: see c20.c */
+int relaxflag;			/* -r: the assembler relaxes sob/aob/acb */
 int biti[NUSE] = {1,2,4,8,16,32};
 int bitsize[] = {	/* index by type codes */
 	0,		/* 0	not allocated */
@@ -549,7 +551,7 @@ mov:
 		else lastrand=regs[RT3];
 		repladdr(p);
 		if (p->op==CALLS || p->op==MOVC3) clearreg();
-		if (p->op==BIT) bitopt(p);
+		if (p->op==BIT && bitflag) bitopt(p); /* see bitflag in c20.c */
 		ccloc[0]=0; break;
 
 	case CBR:
@@ -995,6 +997,41 @@ jumpsw()
  * relaxing will always be at least as good as what c2 used to do in the past,
  * often better.
  */
+/* Would the loop instruction's branch reach?
+ *
+ * SOBGEQ, SOBGTR, AOBLSS and AOBLEQ carry a BYTE displacement, so their target
+ * has to be within about 128 bytes.  This version of c2 emits them regardless,
+ * because delta 4.34 was written against an assembler that had just learned to
+ * relax an out-of-range one by tunnelling through a nearby jump -- Quasijarus's
+ * as, asjxxx.c deltas 5.5 through 5.9.  vax11-as does not do that: it reports
+ * "Branch too far" and stops.
+ *
+ * So the guard CSRG's c2 had before Quasijarus removed it is reinstated here,
+ * heuristic and all: refuse the transformation when the target is more than
+ * eight instructions away.  It is a count of intermediate instructions rather
+ * than of bytes, which is why it is conservative -- eight VAX instructions can
+ * exceed 128 bytes, but rarely by much, and being wrong in this direction only
+ * costs an optimisation.
+ *
+ * Measured on 108 files of 4.3BSD libc: without the guard, three of them
+ * (crypt, ndbm, doscan) failed to assemble.  With it, all 108 assemble and 25
+ * of the 28 loop instructions are still generated.
+ *
+ * -r says the assembler relaxes, and turns the guard off.
+ */
+static int
+sobfar(p, p1)
+register struct node *p, *p1;
+{
+	if (relaxflag)
+		return(0);
+
+	if (p1->ref == 0)
+		return(0); /* no resolved target to measure against */
+
+	return(abs(p->seq - p1->ref->seq) > 8);
+}
+
 addsob()
 {
 	register struct node *p, *p1, *p2, *p3, *p4;
@@ -1004,6 +1041,9 @@ addsob()
 		if (p->combop == T(DEC,LONG)
 		    && (p1->combop == T(CBR,JGE) || p1->combop == T(CBR,JGT))) {
 			/* See if it's a SOB candidate. */
+			if (sobfar(p, p1))
+				continue;
+
 			if (p1->subop == JGE)
 				p->combop = SOBGEQ;
 			else
@@ -1034,6 +1074,9 @@ addsob()
 			splitrand(p);
 			if (source(regs[RT1]))
 				continue;
+			if (sobfar(p, p1))
+				continue;
+
 			if ((p2 = p->back)->combop == T(INC,LONG)) {
 				if (!equstr(p2->code, regs[RT1]))
 					continue;

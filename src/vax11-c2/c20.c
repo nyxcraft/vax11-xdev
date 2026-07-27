@@ -22,6 +22,21 @@ int ncore;
 int ioflag;
 int fflag;
 
+/* bitopt() turns `bitx $<power of 2>,a' plus a JEQ/JNE into JBC/JBS.  On a
+ * memory operand those touch a longword containing the bit, so a bit test on
+ * an object at the end of a page reaches into the next one.  CSRG's response
+ * to a kernel trap from exactly that was to switch the whole transformation
+ * off -- c21.c 4.25, sklower, 92/07/15, "bit operations generate longword
+ * reference which may reference the following page; caused a trap in the
+ * kernel".  Quasijarus branched before that delta and still has it live.
+ *
+ * Off by default here, on the same reasoning: it is a considered response to
+ * an observed fault, and this compiler is used on kernel sources.  -b puts it
+ * back for anyone who wants the optimisation and knows the operands are safe.
+ */
+int bitflag;
+int relaxflag;	/* -r: assembler relaxes sob/aob/acb; drop c2's distance guard */
+
 long	isn	= 2000000;
 
 struct optab *oplook();
@@ -83,6 +98,8 @@ char **argv;
 		else if (**argv=='-') {
 			if ((*argv)[1]=='i') ioflag++;
 			else if ((*argv)[1]=='f') fflag++;
+			else if ((*argv)[1]=='b') bitflag++;
+			else if ((*argv)[1]=='r') relaxflag++;
 			else nflag++;
 		} else if (infound==0) {
 			if (freopen(*argv, "r", stdin) ==NULL) {
