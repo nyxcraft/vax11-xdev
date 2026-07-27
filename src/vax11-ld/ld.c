@@ -1,33 +1,74 @@
 /*
- * vax11-ld -- link VAX a.out objects and archives into an executable.
+ * vax11-ld -- link VAX objects and archives into an executable or a library.
  *
- * usage: vax11-ld [-o out] [-e sym] [-N] [-r] [-s] [-L dir] [-l lib] file ...
- *          -o  output (default a.out)     -e  entry symbol (default the first
- *          -N  OMAGIC 0407 (the default)      text address)
- *          -s  strip the output           -r  keep relocation, stay relinkable
- *          -L  a directory to search      -l  link libNAME.a from it
+ * usage: vax11-ld [-o out] [-e sym] [-N|-z] [-r] [-s] [-L dir] [-l name]
+ *                 [-shared] [-soname name] [-dynamic-linker path] [-R name]
+ *                 file ...
  *
- * The three jobs, and what each one costs across the personalities:
+ *   -o out            output (default a.out)
+ *   -e sym            entry symbol (default the first text address)
+ *   -N / -z           a.out OMAGIC 0407 (default) / ZMAGIC 0413
+ *   -r                keep relocation, stay relinkable
+ *   -s                strip the output
+ *   -L dir            a directory to search
+ *   -l name           link libNAME.so from it, or libNAME.a -- shared first
+ *   -R name           record a DT_NEEDED without opening anything
+ *   -shared           emit ET_DYN linked at zero, not an executable
+ *   -soname name      what the library calls itself, for DT_SONAME
+ *   -dynamic-linker p PT_INTERP: who loads this at run time
+ *
+ * Two input formats, two output shapes.  a.out in and a.out out is the
+ * original job and still the default; ELF in and ELF out is the path that
+ * carries dynamic linking, and the two do not mix in one link.
+ *
+ * The three jobs, and what each one costs:
  *
  *   resolve   Every undefined symbol must find a definition.  Archives are
  *             searched REPEATEDLY until a pass adds nothing, because a member
- *             pulled in to satisfy one symbol arrives with undefined symbols of
- *             its own -- a single pass links libraries that happen to be in
- *             dependency order and silently fails on the ones that are not.
+ *             pulled in to satisfy one symbol arrives with undefined symbols
+ *             of its own -- a single pass links libraries that happen to be
+ *             in dependency order and silently fails on the ones that are not.
+ *             With -l, a shared library is opened and read, so a symbol
+ *             nothing defines is an error here rather than a load failure on
+ *             another machine.
  *
  *   lay out   Text from every object, then data, then bss.  Each object's
  *             segments move by a different amount, and the amount is what
- *             relocation is applied with.
+ *             relocation is applied with.  For ELF the text and data become
+ *             separate page-aligned PT_LOADs: a loader maps segments, so
+ *             p_offset and p_vaddr must agree modulo p_align, and one page
+ *             cannot hold both r-x and rw- content.  ld.elf_so refuses a
+ *             single-segment shared object outright -- it opens the file and
+ *             then reports it as `not found'.
  *
- *   relocate  For each relocation record: add the resolved symbol value if it
- *             is external, or the distance that segment moved if it is not,
- *             then subtract the final address if it is pc-relative.  The addend
- *             is already IN the bytes -- a.out relocation is additive -- so the
- *             patch reads what is there and adds, rather than replacing.
+ *   relocate  For each record: add the resolved symbol value if it is
+ *             external, or the distance that segment moved if it is not, then
+ *             subtract the final address if it is pc-relative.  a.out is REL,
+ *             so the addend is already IN the bytes and the patch reads and
+ *             adds; ELF is RELA and the addend is in the record, so it
+ *             writes.
  *
- * Both a.out flavours are read, through vaxobj.h.  The output is BSD-format
- * because that is what everything from 4.0BSD on wants and what vax11-as
- * produces; converting afterwards is vax11-objcopy's job.
+ * Dynamic linking, when there is a library to link against:
+ *
+ *   A call to an imported symbol is not patched with a value, it has its
+ *   ADDRESSING MODE changed -- L^(pc) becomes L^(pc) deferred, so the
+ *   displacement names a GOT slot rather than the callee.  Taking an address
+ *   is the same trick one level up: pushal becomes pushl of the same slot.
+ *   Both are R_VAX_PC32 in the input, so the opcode has to be read to tell
+ *   them apart.
+ *
+ *   Four dynamic relocation types come out of that.  JMP_SLOT for a call,
+ *   through a PLT stub that is a real VAX procedure with an entry mask,
+ *   because the call site CALLS it.  GLOB_DAT for an address taken.  COPY for
+ *   a data object a library defines, whose space is reserved here and filled
+ *   by the loader, since an executable's data references are fixed addresses
+ *   with no indirection left to redirect.  RELATIVE for a pointer in a
+ *   library's own data.  The PLT format was read out of NetBSD 10/vax
+ *   /bin/echo rather than from a specification.
+ *
+ * Nothing in the output is both writable and executable.  The PLT is the only
+ * part of the dynamic trailer that is ever jumped to, so it is reserved after
+ * the text and the rest stays with the data.
  */
 #include <sys/stat.h>
 #include <errno.h>
@@ -1767,17 +1808,17 @@ elf_link(void)
 
 				/* A pointer stored in a shared library's data
 				 * holds a link-time address, and the library
-				 * is linked at zero -- so at run time it is
-				 * short by the load base unless an
+				 * is linked at zero, so at run time it is
+				 * short by the load base until an
 				 * R_VAX_RELATIVE tells the loader to add it.
-				 * That is not implemented, and a wrong pointer
-				 * is a silent miscompile, so refuse rather
-				 * than emit one.  Code is unaffected: the VAX
-				 * reaches everything through L^(pc), which is
-				 * why a library's text needs no relocation at
-				 * all. */
-				/* Fill in the R_VAX_RELATIVE the pre-pass
-				 * reserved for this site.  The two walks visit
+				 * Only data: the VAX reaches everything
+				 * through L^(pc), which is why a library's
+				 * TEXT needs no relocation at all -- every one
+				 * of libc.so.12's 1624 RELATIVE records lands
+				 * in its data segment.
+				 *
+				 * This fills in the record the pre-pass
+				 * reserved for the site.  The two walks visit
 				 * the same records in the same order, so the
 				 * running index lines up -- checked against
 				 * the r_offset rather than assumed, because
@@ -1849,15 +1890,15 @@ elf_link(void)
 			 * program headers, which is what makes p_offset and
 			 * p_vaddr congruent for every segment at once.
 			 *
-			 * The data segment is still executable, and should not
-			 * be: the PLT lives in the trailer at the end of the
-			 * image, and a stub in a non-executable page faults on
-			 * the first call through it.  Moving .plt and the
-			 * read-only dynamic sections into the text segment
-			 * needs build_dyn to size the trailer before the data
-			 * is placed and fill it after -- a two-phase layout,
-			 * which this is not.  Splitting the segments at all is
-			 * what a loader requires; W^X is the next step. */
+			 * The data segment is rw-, not rwx.  What made that
+			 * possible was noticing that only the PLT is ever
+			 * jumped to: the symbol and string tables, the
+			 * relocation tables, the GOT and .dynamic are data,
+			 * so reserving space for the stubs after the text was
+			 * enough.  Moving the read-only dynamic sections up
+			 * there as well would need build_dyn to size the
+			 * trailer before the data is placed and fill it after,
+			 * and would buy nothing the hardware can see. */
 			uint32_t dstart = datava ? datava - base : (uint32_t)imgsz;
 			unsigned char *q = ph + VO_PHDRSZ;
 
