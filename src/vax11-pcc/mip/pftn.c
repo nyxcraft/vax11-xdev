@@ -1559,6 +1559,7 @@ types(TWORD t1, TWORD t2, TWORD t3)
 
 	TWORD t[3], noun, adj, unsg;
 	register int i;
+	int longlong;
 
 	t[0] = t1;
 	t[1] = t2;
@@ -1567,6 +1568,7 @@ types(TWORD t1, TWORD t2, TWORD t3)
 	unsg = INT;   /* INT or UNSIGNED */
 	noun = UNDEF; /* INT, CHAR, or FLOAT */
 	adj = INT;    /* INT, LONG, or SHORT */
+	longlong = 0;
 
 	for (i = 0; i < 3; ++i) {
 		switch (t[i]) {
@@ -1585,6 +1587,20 @@ types(TWORD t1, TWORD t2, TWORD t3)
 			continue;
 
 		case LONG:
+			/* A SECOND `long'.  Without this the two collide on
+			 * `adj' and `long long' comes out as "illegal type
+			 * combination" -- which is what 4.4BSD's <sys/types.h>
+			 * produces, and it says nothing about what is wrong.
+			 * Taken from 4.3BSD-Quasijarus pftn.c 1.28.
+			 *
+			 * This makes it PARSE.  It does not make it work: see
+			 * the diagnostic below. */
+			if (adj == LONG) {
+				longlong = 1;
+				continue;
+			}
+			/* FALLTHROUGH */
+
 		case SHORT:
 			if (adj != INT)
 				goto bad;
@@ -1599,6 +1615,18 @@ types(TWORD t1, TWORD t2, TWORD t3)
 			noun = t[i];
 			continue;
 		}
+	}
+
+	/* This machine has 32-bit longs and no 64-bit integer type, so `long
+	 * long' is diagnosed rather than silently accepted as a long -- which
+	 * would compile every quad_t in a 4.4BSD header to half its width and
+	 * say nothing.  Quasijarus guards the alternative with LONGLONG and
+	 * never defines it; there is no 64-bit code generation behind it, and
+	 * its own QUAD design note puts the work in table.c, unwritten.
+	 */
+	if (longlong) {
+		uerror("no long long int support on this machine");
+		return (INT);
 	}
 
 	/* now, construct final type */

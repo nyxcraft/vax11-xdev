@@ -97,6 +97,29 @@ grep -q 'warning' "$tmp/w" \
 	&& ok diagwarn "a warning survives the same path" \
 	|| bad diagwarn "no warning: [$(cat "$tmp/w")]"
 
+# ---- `long long' is diagnosed, not misread -------------------------------
+# 4.3BSD-Quasijarus pftn.c 1.28 added the parse for a second `long'.  Without
+# it the two collide on `adj' and the message is "illegal type combination",
+# which says nothing about what is wrong -- and that is exactly what 4.4BSD's
+# <sys/types.h> produces on its quad_t.
+#
+# It is a DIAGNOSTIC, not support.  Quasijarus guards the alternative with
+# LONGLONG and never defines it; SZLONG is 32 there as here, and its own QUAD
+# note leaves the code generation unwritten.  Accepting `long long' as a long
+# would compile every quad_t to half its width in silence.
+printf 'typedef long long quad_t;\nf(){ return 1; }\n' > "$tmp/ll.c"
+got=$("$CC" < "$tmp/ll.c" 2>&1 >/dev/null)
+case $got in
+*"no long long int support"*) ok longlong "long long is named in the diagnostic";;
+*) bad longlong "[$got]";;
+esac
+
+# And ordinary long/short/unsigned still resolve silently.
+printf 'f(){ long a; unsigned long b; short c; unsigned d; return a+b+c+d; }\n' > "$tmp/l2.c"
+[ -z "$("$CC" < "$tmp/l2.c" 2>&1 >/dev/null)" ] \
+	&& ok longok "long, short and unsigned are unaffected" \
+	|| bad longok "the ordinary types now warn"
+
 # ---- real 4.3BSD libc, when the tree is on hand -------------------------
 # Separate script because it needs an external tree and skips without it.
 "$here/libc.sh" || fail=1

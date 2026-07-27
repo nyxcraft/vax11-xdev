@@ -1395,7 +1395,7 @@ optim2(register NODE *p)
 	/* do local tree transformations and optimizations */
 
 	int o;
-	int i, mask;
+	int i, mask, nbits;
 	register NODE *l, *r;
 
 	switch (o = p->in.op) {
@@ -1431,7 +1431,21 @@ optim2(register NODE *p)
 		if (r->in.op == ICON && r->in.name[0] == 0) {
 			/* check for degenerate operations */
 			l = p->in.left;
-			mask = (1 << tlen(l) * SZCHAR) - 1;
+
+			/* host: a shift by the full word width.  On the VAX
+			 * `1 << 32' is 0, so this yields -1 -- every bit set,
+			 * which is what a mask for an int is meant to be.  On
+			 * a host that masks the shift count to five bits it
+			 * yields 1, so mask becomes 0, `~lval & mask' is 0,
+			 * the code below decides the mask is redundant, and
+			 * `x &= c' is replaced by `x' -- the assignment
+			 * silently disappears with no diagnostic.
+			 *
+			 * That is what blocked the 3BSD bootstrap: pcc's own
+			 * `busy[j] &= ~TBUSY' compiled to an empty loop. */
+			nbits = tlen(l) * SZCHAR;
+			mask = nbits >= (int)(sizeof(int) * 8) ? ~0
+							       : (1 << nbits) - 1;
 			if (o == ASG AND || ISUNSIGNED(r->in.type)) {
 				i = ~r->tn.lval & mask;
 				if (i == 0) {
