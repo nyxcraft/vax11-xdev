@@ -245,6 +245,30 @@ code is correct.  14 of those 137 files contain `&=` -- `_flag &= ~_IONBF` in
 stdio, `sg_flags &= ~ECHO` in gen -- and every one of those statements was
 silently dropped.  The files compile; they would not work.
 
+### Bootstrapped, stable, from source only
+
+Three eras, each built from its own sources with its own yacc, no vendor
+binaries anywhere:
+
+| release | stage 2 | stage 3 | stage 4 | stage 3 == stage 4 |
+|---|---|---|---|---|
+| 32V     | 94052  | 95365  | 95365  | byte-identical |
+| 3BSD    | 94897  | 95853  | 95853  | byte-identical |
+| 4.0BSD  | 101492 | 102455 | 102455 | byte-identical |
+
+Stage 2 is the release's pcc built by our cross toolchain; stage 3 is it built
+by stage 2; stage 4 by stage 3.  Stage 2 differs from 3 because a different
+compiler produced it.  Stage 3 against stage 4 is the fixpoint, and it holds in
+all three.
+
+Each needs its own yacc first: the shipped `cgram.c' reads AT&T yacc's external
+tables (yyexca, yyact, yypact, yypgo, yyr1, yyr2, yychk, yydef), no modern yacc
+emits those names, and bison's own output declares tokens with an enum that a
+1978 compiler cannot parse.  So yacc is built from y1-y4.c, run under apsim on
+cgram.y, and the `:yyfix' split produces rodata.c.  For 32V the source-built
+yacc's output is byte-identical to the 1979 /usr/bin/yacc in the distribution,
+which is a useful check on the compiler that built it.
+
 ### V7 / 32V
 
 32V is not on this machine -- no sources, no row in the syscall table, and apsim
