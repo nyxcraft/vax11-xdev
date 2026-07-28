@@ -779,6 +779,28 @@ load_file(const char *path)
 
 static uint32_t Tsize, Dsize, Bsize, Tbase, Dstart;
 
+/* --universe=NAME: the kernel personality the executable will run under.  The
+ * linker stamps it into the image as an absolute symbol __univ, whose VALUE is
+ * the era id -- the same numbering apsim uses (v7=7, 3bsd=30, 4.2=42, 4.3=43),
+ * so the two tools agree.  One universal libc reads it at run time and
+ * dispatches the few calls whose ABI moved between eras; there are no
+ * per-universe libraries.  -1 means no --universe was given. */
+static long Universe = -1;
+
+static long
+univ_id(const char *name)
+{
+	if (!strcmp(name, "32v") || !strcmp(name, "v7"))	return 7;
+	if (!strcmp(name, "3bsd") || !strcmp(name, "bsd3"))	return 30;
+	if (!strcmp(name, "4.0bsd") || !strcmp(name, "bsd40")
+	    || !strcmp(name, "4.1bsd") || !strcmp(name, "bsd41"))return 41;
+	if (!strcmp(name, "4.2bsd") || !strcmp(name, "bsd42"))	return 42;
+	if (!strcmp(name, "4.3bsd") || !strcmp(name, "bsd43"))	return 43;
+	if (!strcmp(name, "4.4") || !strcmp(name, "4.4bsd"))	return 44;
+	if (!strcmp(name, "sys3") || !strcmp(name, "sysiii"))	return 3;
+	return -1;
+}
+
 /* --std=: the data-page rounding the INPUT objects were assembled with.
  * 0 = 4.x (data follows text); 0x1FF = 32V/System III; 0x3FF = 3BSD. */
 static long Datbase_mask;
@@ -2104,6 +2126,12 @@ main(int argc, char **argv)
 			else
 				die("unknown --std=%s (32v, sys3, bsd3, 4bsd)", v);
 		}
+		else if (!strncmp(a, "--universe=", 11)) {
+			Universe = univ_id(a + 11);
+			if (Universe < 0)
+				die("unknown --universe=%s (32v, 3bsd, "
+				    "4.2bsd, 4.3bsd, sys3, 4.4)", a + 11);
+		}
 		else if (!strcmp(a, "-N"))
 			Omagic = 0407; /* impure: data packed straight after text */
 		else if (!strcmp(a, "-n"))
@@ -2156,6 +2184,22 @@ main(int argc, char **argv)
 
 	if (!Nobj)
 		die("no input objects");
+
+	/* Stamp the universe in: __univ is an absolute symbol whose value IS the
+	 * era id.  crt0 copies $__univ into a data cell the universal libc reads
+	 * to dispatch the calls whose ABI moved.  A synthesized definition, so a
+	 * reference relocates to the value directly; if an input object also
+	 * defines it and disagrees, the image's format, libc and recorded
+	 * identity would be at odds, so that is an error. */
+	if (Universe >= 0) {
+		int g = find_gsym("__univ");
+		if (g >= 0 && Gsym[g].defined && (long)Gsym[g].value != Universe)
+			die("__univ already defined as %u, --universe wants %ld",
+			    Gsym[g].value, Universe);
+		g = add_gsym("__univ");
+		Gsym[g].defined = 1;
+		Gsym[g].value = (uint32_t)Universe;
+	}
 
 	/* One format per link.  Mixing them would need a converter in the
 	 * middle, and objcopy already is one. */
