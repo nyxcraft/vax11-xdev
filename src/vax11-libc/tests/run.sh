@@ -14,12 +14,6 @@ LD="$BIN/vax11-ld" SIM="$BIN/vax11-apsim"
 LIB="$D/build/libc.a" CRT0="$D/build/crt0.o"
 INC="-I$D/include"
 
-# universe -> apsim personality
-case $univ in
-32v)	KERN=v7 ;;
-*)	KERN=$univ ;;
-esac
-
 fail=0; tmp=$(mktemp -d) || exit 1; trap 'rm -rf "$tmp"' EXIT
 ok()  { printf '%-10s ok    %s\n' "$1" "$2"; }
 bad() { printf '%-10s FAIL  %s\n' "$1" "$2"; fail=1; }
@@ -33,8 +27,8 @@ run() {
 	"$AS" -o "$tmp/t.o" "$tmp/t.s" 2>/dev/null || { bad "$name" "as failed"; return; }
 	"$LD" --universe=$univ -o "$tmp/t" "$CRT0" "$tmp/t.o" "$LIB" 2>"$tmp/e" \
 		|| { bad "$name" "ld: $(head -1 "$tmp/e")"; return; }
-	( cd "$tmp" && VAX11_UNIVERSE=$KERN "$SIM" "$tmp/t" >/dev/null 2>&1 ); got=$?
-	[ "$got" = "$want" ] && ok "$name" "runs under apsim $KERN -> $want" \
+	( cd "$tmp" && VAX11_UNIVERSE=$univ "$SIM" "$tmp/t" >/dev/null 2>&1 ); got=$?
+	[ "$got" = "$want" ] && ok "$name" "runs under $univ -> $want" \
 			     || bad "$name" "got $got, wanted $want"
 }
 
@@ -123,8 +117,8 @@ main() {
 case $univ in
 32v)	uid=7  ;;
 3bsd)	uid=30 ;;
-4.2bsd)	uid=42 ;;
-4.3bsd)	uid=43 ;;
+bsd42)	uid=42 ;;
+bsd43)	uid=43 ;;
 *)	uid=0  ;;
 esac
 run univ $uid 'extern int __univ;

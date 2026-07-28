@@ -27,11 +27,50 @@ import os
 import sys
 
 # __univ ids, the same numbering vax11-ld --universe stamps and apsim uses.
-UNIV_ID = {
-    '32v': 7, 'v7': 7, 'sys3': 3, '3bsd': 30,
-    '4.0bsd': 41, '4.1bsd': 41, '4.2bsd': 42, '4.3bsd': 43,
-    '4.3tahoe': 43, '4.4bsd': 44,
-}
+# The universe id + aliases come from the shared table, not a private copy, so
+# a canonical name (bsd42) resolves to both its __univ id (42) and its numbers.tsv
+# personality (4.2bsd, reached through the aliases).
+def load_universes(path=None):
+    if path is None:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            '..', '..', 'common', 'universes.tsv')
+    u = {}
+    with open(path) as f:
+        for line in f:
+            line = line.rstrip('\n')
+            if not line or line.startswith('#'):
+                continue
+            name, uid, kern, flag, rnd, aliases, desc = line.split('\t')
+            u[name] = {'id': int(uid),
+                       'aliases': [a for a in aliases.split(',') if a]}
+    return u
+
+
+UNIV = load_universes()
+
+
+def univ_id(u):
+    if u in UNIV:
+        return UNIV[u]['id']
+    for canon, rec in UNIV.items():
+        if u in rec['aliases']:
+            return rec['id']
+    sys.exit('%s: unknown universe (not in universes.tsv)' % u)
+
+
+def numkey(u, per):
+    """The numbers.tsv personality name for universe u: u itself or the first of
+    its aliases that the table actually carries (bsd42 -> 4.2bsd)."""
+    cands = [u] + UNIV.get(u, {}).get('aliases', [])
+    if u not in UNIV:
+        for canon, rec in UNIV.items():
+            if u in rec['aliases']:
+                cands = [canon, u] + rec['aliases']
+                break
+    for c in cands:
+        if c in per:
+            return c
+    return None
 
 # The pure syscall stubs -- the ones that are nothing but chmk and an error
 # check.  Everything else in common/sys is hand-written (real logic, multiple
@@ -103,7 +142,7 @@ def generatable(per, universes):
     listed universe.  Used by --list so the Makefile knows the objects up front."""
     names = []
     for name in STUBS:
-        if any(name in per[u] for u in universes):
+        if any(name in per[numkey(u, per)] for u in universes if numkey(u, per)):
             names.append(name)
     return names
 
@@ -111,18 +150,18 @@ def generatable(per, universes):
 def main(table, outdir, universes):
     per = load(table)
     for u in universes:
-        if u not in per:
-            sys.exit('%s: no such personality in %s' % (u, table))
-        if u not in UNIV_ID:
-            sys.exit('%s: no __univ id known (add it to UNIV_ID)' % u)
+        if numkey(u, per) is None:
+            sys.exit('%s: no syscall numbers for this universe in %s' % (u, table))
+        univ_id(u)  # validate it is a known universe
 
     os.makedirs(outdir, exist_ok=True)
     pure, disp, absent = [], [], []
     for name in STUBS:
         variants = {}          # univ_id -> number, over universes that have it
         for u in universes:
-            if name in per[u]:
-                variants[UNIV_ID[u]] = per[u][name]
+            nk = numkey(u, per)
+            if name in per[nk]:
+                variants[univ_id(u)] = per[nk][name]
         if not variants:
             absent.append(name)
             continue
