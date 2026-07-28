@@ -81,6 +81,7 @@
 
 #include "vaxar.h"
 #include "vaxobj.h"
+#include "universe.h"
 
 static const char *Prog = "vax11-ld";
 static const char *Outname = "a.out";
@@ -779,31 +780,51 @@ load_file(const char *path)
 
 static uint32_t Tsize, Dsize, Bsize, Tbase, Dstart;
 
-/* --universe=NAME: the kernel personality the executable will run under.  The
- * linker stamps it into the image as an absolute symbol __univ, whose VALUE is
- * the era id -- the same numbering apsim uses (v7=7, 3bsd=30, 4.2=42, 4.3=43),
- * so the two tools agree.  One universal libc reads it at run time and
- * dispatches the few calls whose ABI moved between eras; there are no
- * per-universe libraries.  -1 means no --universe was given. */
+/* --universe=NAME (-u): the runtime universe.  ld stamps its id into the image
+ * as the absolute symbol __univ, which the universal libc reads at run time to
+ * dispatch the few calls whose ABI moved between releases.  There are no
+ * per-universe libraries.  Universe == -1 means no universe was selected. */
 static long Universe = -1;
 
-static long
-univ_id(const char *name)
-{
-	if (!strcmp(name, "32v") || !strcmp(name, "v7"))	return 7;
-	if (!strcmp(name, "3bsd") || !strcmp(name, "bsd3"))	return 30;
-	if (!strcmp(name, "4.0bsd") || !strcmp(name, "bsd40")
-	    || !strcmp(name, "4.1bsd") || !strcmp(name, "bsd41"))return 41;
-	if (!strcmp(name, "4.2bsd") || !strcmp(name, "bsd42"))	return 42;
-	if (!strcmp(name, "4.3bsd") || !strcmp(name, "bsd43"))	return 43;
-	if (!strcmp(name, "4.4") || !strcmp(name, "4.4bsd"))	return 44;
-	if (!strcmp(name, "sys3") || !strcmp(name, "sysiii"))	return 3;
-	return -1;
-}
-
-/* --std=: the data-page rounding the INPUT objects were assembled with.
- * 0 = 4.x (data follows text); 0x1FF = 32V/System III; 0x3FF = 3BSD. */
+/* --std=NAME: the data-page rounding the INPUT objects were assembled from --
+ * an object-format property that must match the vax11-as --std that produced
+ * them (see obj_dorg).  0 = 4.x (data follows text; what our as emits by
+ * default); 0x1FF = 32V/System III; 0x3FF = 3BSD.  Distinct from --universe:
+ * you can link modern (round 0) objects for any runtime universe. */
 static long Datbase_mask;
+
+/* the shared universe table (src/common/universes.tsv), projected to what ld
+ * needs: the __univ id and the input rounding mask, per canonical name. */
+static const struct univrec { const char *name; long id, round; } Univ[] = {
+#define X(n, id, k, f, r, d) { n, id, r },
+	UNIVERSE_TABLE(X)
+#undef X
+};
+static const struct { const char *alias, *canon; } UnivAlias[] = {
+#define X(a, c) { a, c },
+	UNIVERSE_ALIASES(X)
+#undef X
+};
+
+/* Resolve a universe name (canonical or a period/historical alias); die if
+ * unknown.  --universe and --std both look up here, taking .id / .round. */
+static const struct univrec *
+univ_find(const char *name)
+{
+	const char *canon = name;
+	size_t i;
+
+	for (i = 0; i < sizeof UnivAlias / sizeof *UnivAlias; i++)
+		if (!strcmp(name, UnivAlias[i].alias)) {
+			canon = UnivAlias[i].canon;
+			break;
+		}
+	for (i = 0; i < sizeof Univ / sizeof *Univ; i++)
+		if (!strcmp(canon, Univ[i].name))
+			return &Univ[i];
+	die("unknown universe '%s' (see: vax11-universe --list)", name);
+	return NULL; /* unreached */
+}
 
 /* Where a segment-relative reference in object `o' should now point.  Each
  * object's text moved by a different amount, and its data by another -- which
@@ -2109,29 +2130,12 @@ main(int argc, char **argv)
 			else
 				die("too many -R");
 		}
-		else if (!strncmp(a, "--std=", 6)) {
-			/* Which era assembled the INPUT objects.  This selects
-			 * the data-page rounding their addresses were expressed
-			 * from -- see obj_dorg().  It says nothing about the
-			 * output, which -N/-n/-z control. */
-			const char *v = a + 6;
-
-			if (!strcmp(v, "32v") || !strcmp(v, "sys3") || !strcmp(v, "sysiii"))
-				Datbase_mask = 0x1FFL; /* 512-byte data page */
-			else if (!strcmp(v, "bsd3") || !strcmp(v, "3bsd"))
-				Datbase_mask = 0x3FFL; /* 1024-byte data page */
-			else if (!strcmp(v, "4bsd") || !strcmp(v, "bsd40") || !strcmp(v, "bsd41")
-				 || !strcmp(v, "bsd42") || !strcmp(v, "bsd43") || !strcmp(v, "4.4"))
-				Datbase_mask = 0; /* data follows text */
-			else
-				die("unknown --std=%s (32v, sys3, bsd3, 4bsd)", v);
-		}
-		else if (!strncmp(a, "--universe=", 11)) {
-			Universe = univ_id(a + 11);
-			if (Universe < 0)
-				die("unknown --universe=%s (32v, 3bsd, "
-				    "4.2bsd, 4.3bsd, sys3, 4.4)", a + 11);
-		}
+		else if (!strncmp(a, "--std=", 6))
+			Datbase_mask = univ_find(a + 6)->round;
+		else if (!strncmp(a, "--universe=", 11))
+			Universe = univ_find(a + 11)->id;
+		else if ((!strcmp(a, "--universe") || !strcmp(a, "-u")) && i + 1 < argc)
+			Universe = univ_find(argv[++i])->id;
 		else if (!strcmp(a, "-N"))
 			Omagic = 0407; /* impure: data packed straight after text */
 		else if (!strcmp(a, "-n"))
@@ -2184,6 +2188,14 @@ main(int argc, char **argv)
 
 	if (!Nobj)
 		die("no input objects");
+
+	/* No universe on the command line?  Take the one vax11-universe activated
+	 * in the environment.  An explicit --universe/-u always wins. */
+	if (Universe < 0) {
+		const char *e = getenv("VAX11_UNIVERSE");
+		if (e && *e)
+			Universe = univ_find(e)->id;
+	}
 
 	/* Stamp the universe in: __univ is an absolute symbol whose value IS the
 	 * era id.  crt0 copies $__univ into a data cell the universal libc reads

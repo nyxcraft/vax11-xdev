@@ -4,7 +4,7 @@ include ../common/config.mk
 CFLAGS = $(OPT) $(COMPAT) -I$(COMMON)
 TARGET = $(BIN)/vax11-ld
 
-DEPS = ld.c $(COMMON)/vaxobj.h $(COMMON)/vaxar.h
+DEPS = ld.c $(COMMON)/vaxobj.h $(COMMON)/vaxar.h $(COMMON)/universe.h
 
 all: $(TARGET)
 

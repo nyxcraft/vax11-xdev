@@ -56,13 +56,19 @@ enum univ_flag {
 	X("v7", "32v") \
 	X("bsd3", "3bsd") \
 	X("4.0", "bsd40") \
+	X("4.0bsd", "bsd40") \
 	X("4bsd", "bsd40") \
 	X("4.1", "bsd41") \
+	X("4.1bsd", "bsd41") \
 	X("4.1c", "bsd41c") \
+	X("4.1cbsd", "bsd41c") \
 	X("4.2", "bsd42") \
+	X("4.2bsd", "bsd42") \
 	X("4.3", "bsd43") \
+	X("4.3bsd", "bsd43") \
 	X("ucb", "bsd43") \
 	X("4.4", "bsd44") \
+	X("4.4bsd", "bsd44") \
 	X("lite", "bsd44") \
 	X("ult", "ultrix") \
 	X("reno", "net2") \
