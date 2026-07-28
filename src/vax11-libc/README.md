@@ -5,49 +5,47 @@ and meant to host native VAX tools (the target release's own `as`, `cpp`,
 `pcc`, `ld`, and ultimately gcc's `cc1`) under `vax11-apsim`.
 
 See [`../../docs/libc-universe-design.md`](../../docs/libc-universe-design.md)
-for the design.  The short version: **the kernel ABI is selected at link time,
-not probed at run time.**  One source tree serves several UNIX personalities by
-splitting the code where the kernel boundary is:
+for the design.  The short version: **there is ONE library.**  The universe is
+chosen when a program is LINKED -- `vax11-ld --universe=NAME` stamps an absolute
+`__univ` into the executable -- and the few routines whose ABI moved between
+releases read that flag and dispatch at run time.  So the same `libc.a` serves
+every personality; the source is split only where the kernel boundary is:
 
 ```
-common/          Universal library -- one build serves every era.
+common/          The whole library -- one build serves every era.
   gen/           ABI-independent C: string, ctype, malloc, qsort.
   stdio/         the stdio core.
-  sys/           calls whose ABI MOVED between eras, kept as one routine that
-                 dispatches on __univ at run time (setjmp/longjmp so far).
-  csu/           crt0 -- copies the __univ flag ld stamps into a C-readable cell.
-abi/
-  32v/           the still-per-universe kernel edge: the syscall-number stubs
-    sys/         and cerror.  Being collapsed into table-generated stubs.
+  sys/           the kernel boundary: the syscall-number stubs, cerror, sbrk,
+                 and the handful of routines whose ABI moved (setjmp/longjmp,
+                 fork) written as one function that dispatches on __univ.
+  csu/           crt0/mcrt0 -- copy the __univ flag ld stamps into a C cell.
 include/         the matched header set (a libc and its headers are one unit)
-build/<univ>/    products: libc.a + crt0.o (git-ignored)
+build/           products: libc.a + crt0.o (git-ignored)
 ```
 
 ## Universes
 
-Each universe is one `abi/<name>` plus the shared `common/`, selected with
-`UNIV=`:
+The library builds once; a universe is selected at link and matched to an apsim
+kernel at run:
 
 ```sh
-make            UNIV=32v      # -> build/32v/{libc.a,crt0.o}
-make check      UNIV=32v      # link hosted-C programs, run under apsim v7
-make check      UNIV=3bsd     # same programs, apsim 3bsd, abi/3bsd
-make check-all                # every universe in the UNIVERSES list
+make                         # -> build/{libc.a,crt0.o}  (universal)
+make check                   # link hosted-C programs --universe=32v, apsim v7
+make check-all               # the SAME libc.a under every universe in UNIVERSES
 ```
 
-- **32v** -- the VAX port of V7 -- vendored from 32V's own `libc`; apsim
-  personality `v7`.  It is exactly this pcc's native K&R dialect: all 91 C files
-  compile and the assembly assembles unmodified.
-- **3bsd** -- the same `common/`, only `abi/3bsd` swapped in (72 stubs incl.
-  `vfork`, `mpxcall`); apsim personality `3bsd`.  3BSD kept 32V's kernel
-  interface, so the shared C library carries over untouched -- which is the
-  whole point of the split.
+- **32v** -- the VAX port of V7 -- the sources are 32V's own `libc`, this pcc's
+  native K&R dialect; apsim personality `v7`.
+- **3bsd** -- 3BSD kept 32V's kernel interface, so between these two universes
+  no syscall NUMBER differs; only `fork`'s child/parent test was rewritten (and
+  3BSD adds `vfork`/`mpxcall`/`vread`/`vwrite`).  Both are in the one library,
+  `fork` dispatched on `__univ`.
 
-`make check` proves each library HOSTS C: stdio (`printf` through `doprnt`),
-`malloc`, the syscall ABI (`open`/`read`/`write`/…), `setjmp`/`longjmp`, and a
-`SIGFPE` handler all work on real programs, under that universe's personality.
-32V's own `cpp` and native compiler have also been built against the 32v libc
-and run under apsim.
+`make check` proves the library HOSTS C: stdio (`printf` through `doprnt`),
+`malloc`, the syscall ABI (`open`/`read`/`write`/…), `fork`/`wait`,
+`setjmp`/`longjmp`, and a `SIGFPE` handler all work on real programs, under each
+universe's personality -- from a single `libc.a`.  32V's own `cpp` and native
+compiler have also been built against this libc and run under apsim.
 
 ## Vendored, so it can be modified
 

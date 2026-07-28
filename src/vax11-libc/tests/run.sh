@@ -10,7 +10,8 @@ here=$(cd "$(dirname "$0")" && pwd); D=$(cd "$here/.." && pwd)
 BIN=$(cd "$D/../../bin" && pwd)
 CPP="$BIN/vax11-cpp" PCC="$BIN/vax11-pcc" AS="$BIN/vax11-as"
 LD="$BIN/vax11-ld" SIM="$BIN/vax11-apsim"
-LIB="$D/build/$univ/libc.a" CRT0="$D/build/$univ/crt0.o"
+# ONE universal library; the universe is chosen at link with --universe
+LIB="$D/build/libc.a" CRT0="$D/build/crt0.o"
 INC="-I$D/include"
 
 # universe -> apsim personality
@@ -56,6 +57,17 @@ run syscall 42 'main() {
 	fd = open("libc.tmp", 0); if (fd < 0) exit(2);
 	n = read(fd, b, sizeof b); close(fd); unlink("libc.tmp");
 	exit(n == 3 && b[0] == 97 ? 42 : 3);
+}'
+
+# fork + wait -- exercises the __univ-dispatched fork (32V tests r1 before the
+# carry, 3BSD checks carry then jlbc): child _exit(7), parent reads it back.
+run fork 42 'main() {
+	int pid, st;
+	pid = fork();
+	if (pid == 0) _exit(7);
+	if (pid < 0) exit(1);
+	wait(&st);
+	exit((st >> 8) == 7 ? 42 : 2);
 }'
 
 # setjmp/longjmp -- fidelity, as a test.  32V/V7 shipped longjmp broken (it

@@ -12,11 +12,13 @@
 .globl	_etext
 .globl	_environ
 .globl	__cleanup
+.globl	___univ
 .comm	countbase,4
 
 
 start:
 	.word	0x0000
+	movl	$__univ,___univ  #  stamp the era id (as crt0 does; profiled build)
 	subl2	$8,sp
 	movl	8(sp),(sp)  #  argc
 	movab	12(sp),r0
@@ -59,6 +61,7 @@ L2:
 
 	.data
 _environ:	.space	4
+___univ:	.long	0
 emsg:
 	.byte	'N,'o,' ,'s,'p,'a,'c,'e,' ,'f,'o,'r,' 
 	.byte	'm,'o,'n,'i,'t,'o,'r,' ,'b,'u,'f,'f,'e,'r,0xa,0x0

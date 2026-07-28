@@ -1,10 +1,14 @@
 # vax11-libc -- a K&R C library for VAX UNIX, built by the vax11 cross tools.
 #
-# One source tree, selected per UNIVERSE at build time.  `common' is the
-# ABI-independent C library (string, ctype, malloc, qsort, the stdio core);
-# `abi/<universe>' is the kernel boundary -- syscall stubs, cerror, sbrk,
-# setjmp -- and `include' is the matched header set.  The 32V universe is
-# vendored from 32V's own libc, which is this pcc's native K&R dialect.
+# ONE universal library, not a build per era.  `common/gen' and `common/stdio'
+# are the ABI-independent C (string, ctype, malloc, qsort, the stdio core);
+# `common/sys' is the kernel boundary -- the syscall-number stubs plus the few
+# routines whose ABI moved between releases, which are single functions that
+# dispatch on __univ at run time; `common/csu' is the startup; and `include' is
+# the matched header set.  The universe is chosen when a program is LINKED
+# (vax11-ld --universe=NAME stamps __univ), not when the library is built, so
+# the same libc.a serves every personality.  The sources are 32V's own libc --
+# this pcc's native K&R dialect -- with 3BSD's additions folded in.
 #
 # The tools are the cross toolchain in ../../bin, not the host cc: this builds
 # VAX objects.  A `.s' is assembled directly -- vax11-as reads a `#' comment as
@@ -18,19 +22,18 @@ AS     = $(BIN)/vax11-as
 AR     = $(BIN)/vax11-ar
 RANLIB = $(BIN)/vax11-ranlib
 
-UNIV   = 32v
 INC    = -Iinclude
 PPF    = $(INC) -Dvax
 
-OBJ    = build/$(UNIV)
+OBJ    = build
 LIB    = $(OBJ)/libc.a
 CRT0   = $(OBJ)/crt0.o
 
-VPATH  = common/gen common/stdio common/sys abi/$(UNIV)/sys abi/$(UNIV)/csu
+VPATH  = common/gen common/stdio common/sys common/csu
 
 CSRC   = $(wildcard common/gen/*.c) $(wildcard common/stdio/*.c)
 SSRC   = $(wildcard common/gen/*.s) $(wildcard common/stdio/*.s) \
-	 $(wildcard common/sys/*.s) $(wildcard abi/$(UNIV)/sys/*.s)
+	 $(wildcard common/sys/*.s)
 OBJS   = $(addprefix $(OBJ)/,$(notdir $(CSRC:.c=.o)) $(notdir $(SSRC:.s=.o)))
 
 all: $(LIB) $(CRT0)
@@ -52,20 +55,21 @@ $(LIB): $(OBJS)
 	$(AR) r -f bsd-portable $(LIB) $(OBJS)
 	$(RANLIB) $(LIB)
 
-# one crt0 for every universe; it reads the __univ flag ld stamps in
+# the startup reads the __univ flag ld stamps in; one crt0 for every universe
 $(CRT0): common/csu/crt0.s | $(OBJ)
 	$(AS) -o $@ $<
 
-check: all
-	@sh tests/run.sh $(UNIV)
-
-# every universe that has an abi/<name>; build and test each
+# every universe apsim can host.  All run against the SAME libc.a -- the point
+# of the collapse -- selected with --universe at link and the matching kernel.
 UNIVERSES = 32v 3bsd
 
-check-all:
+check: all
+	@sh tests/run.sh 32v
+
+check-all: all
 	@for u in $(UNIVERSES); do \
 		echo "== $$u =="; \
-		$(MAKE) --no-print-directory check UNIV=$$u || exit 1; \
+		sh tests/run.sh $$u || exit 1; \
 	done
 
 clean:
