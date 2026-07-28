@@ -1,0 +1,74 @@
+/* GENERATED from universes.tsv by mkuniverse.py -- do not edit. */
+#ifndef VAX11_UNIVERSE_H
+#define VAX11_UNIVERSE_H
+
+/* apsim personality flags (0 = plain BSD era, governed by Kern) */
+enum univ_flag {
+	UF_NONE,
+	UF_SYS3,
+	UF_SVR2,
+	UF_K44,
+	UF_ULTRIX,
+	UF_NET2,
+	UF_NETBSD,
+};
+
+/* __univ era ids: the value ld stamps and libc dispatches on. */
+#define UNIV_SYS3     3
+#define UNIV_SVR2     5
+#define UNIV_32V      7
+#define UNIV_3BSD     30
+#define UNIV_BSD40    41
+#define UNIV_BSD41    41
+#define UNIV_BSD41C   41
+#define UNIV_BSD42    42
+#define UNIV_BSD43    43
+#define UNIV_BSD44    44
+#define UNIV_ULTRIX   42
+#define UNIV_NET2     43
+#define UNIV_NETBSD   200
+
+/* X(name, univ_id, apsim_kern, apsim_flag, ld_round, "desc") */
+#define UNIVERSE_TABLE(X) \
+	X("sys3", 3, 0, UF_SYS3, 0x1FF, "UNIX System III") \
+	X("svr2", 5, 0, UF_SVR2, 0x1FF, "UNIX System V Release 2") \
+	X("32v", 7, 7, UF_NONE, 0x1FF, "UNIX/32V (V7-lineage VAX ABI)") \
+	X("3bsd", 30, 30, UF_NONE, 0x3FF, "3BSD") \
+	X("bsd40", 41, 41, UF_NONE, 0, "4.0BSD") \
+	X("bsd41", 41, 41, UF_NONE, 0, "4.1BSD") \
+	X("bsd41c", 41, 41, UF_NONE, 0, "4.1cBSD") \
+	X("bsd42", 42, 42, UF_NONE, 0, "4.2BSD") \
+	X("bsd43", 43, 43, UF_NONE, 0, "4.3BSD") \
+	X("bsd44", 44, 44, UF_K44, 0, "4.4BSD") \
+	X("ultrix", 42, 42, UF_ULTRIX, 0, "Ultrix-32") \
+	X("net2", 43, 43, UF_NET2, 0, "4.3BSD-Reno / Net2") \
+	X("netbsd", 200, 0, UF_NETBSD, 0, "NetBSD/vax") \
+
+/* X(alias, canonical) -- period/historical input spellings */
+#define UNIVERSE_ALIASES(X) \
+	X("sysiii", "sys3") \
+	X("system3", "sys3") \
+	X("iii", "sys3") \
+	X("s3", "sys3") \
+	X("sysv", "svr2") \
+	X("s5", "svr2") \
+	X("att", "svr2") \
+	X("v7", "32v") \
+	X("bsd3", "3bsd") \
+	X("4.0", "bsd40") \
+	X("4bsd", "bsd40") \
+	X("4.1", "bsd41") \
+	X("4.1c", "bsd41c") \
+	X("4.2", "bsd42") \
+	X("4.3", "bsd43") \
+	X("ucb", "bsd43") \
+	X("4.4", "bsd44") \
+	X("lite", "bsd44") \
+	X("ult", "ultrix") \
+	X("reno", "net2") \
+	X("net/2", "net2") \
+	X("nbsd", "netbsd") \
+
+#define UNIVERSE_COUNT 13
+
+#endif /* VAX11_UNIVERSE_H */

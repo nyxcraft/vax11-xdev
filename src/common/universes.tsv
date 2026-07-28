@@ -1,0 +1,32 @@
+# The canonical VAX UNIX universes -- the single source of truth shared by
+# vax11-ld (--universe / __univ), vax11-apsim (VAX11_UNIVERSE -> Kern/flags),
+# vax11-universe (the selector), and vax11-libc (tools/mkstubs.py, dispatch).
+#
+# src/common/universe.h is GENERATED from this file (make -C src/common); do not
+# edit the header by hand.  Canonical names are period-free (bsd42, not 4.2bsd);
+# period and historical spellings are accepted as input aliases only.
+#
+# columns (tab-separated):
+#   name      canonical, period-free
+#   univ_id   the value ld stamps as __univ and libc dispatches on (ordered by
+#             era so the < threshold tests in the dispatchers hold)
+#   kern      apsim's Kern era number (0 where a flag governs instead)
+#   flag      apsim personality flag: none|sys3|svr2|k44|ultrix|net2|netbsd
+#   round     ld input data-page rounding mask (was --std): 0x1FF / 0x3FF / 0
+#   aliases   comma-separated accepted input spellings (period/historical)
+#   desc      human-readable description
+#
+#name	univ_id	kern	flag	round	aliases	desc
+sys3	3	0	sys3	0x1FF	sysiii,system3,iii,s3	UNIX System III
+svr2	5	0	svr2	0x1FF	sysv,s5,att	UNIX System V Release 2
+32v	7	7	none	0x1FF	v7	UNIX/32V (V7-lineage VAX ABI)
+3bsd	30	30	none	0x3FF	bsd3	3BSD
+bsd40	41	41	none	0	4.0,4bsd	4.0BSD
+bsd41	41	41	none	0	4.1	4.1BSD
+bsd41c	41	41	none	0	4.1c	4.1cBSD
+bsd42	42	42	none	0	4.2	4.2BSD
+bsd43	43	43	none	0	4.3,ucb	4.3BSD
+bsd44	44	44	k44	0	4.4,lite	4.4BSD
+ultrix	42	42	ultrix	0	ult	Ultrix-32
+net2	43	43	net2	0	reno,net/2	4.3BSD-Reno / Net2
+netbsd	200	0	netbsd	0	nbsd	NetBSD/vax
