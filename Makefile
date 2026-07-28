@@ -7,7 +7,8 @@
 
 TOOLS = vax11-as vax11-das vax11-apsim vax11-ar vax11-ranlib vax11-nm vax11-strip \
 	vax11-objdump vax11-objcopy vax11-strings vax11-readobj vax11-size \
-	vax11-addr2line vax11-editobj vax11-ld vax11-cpp vax11-pcc vax11-c2 vax11-cc vax11-lorder
+	vax11-addr2line vax11-editobj vax11-ld vax11-cpp vax11-pcc vax11-c2 vax11-cc vax11-lorder \
+	vax11-universe
 
 all: $(TOOLS)
 
@@ -36,6 +37,7 @@ check test: all
 	$(MAKE) -C src/vax11-c2 check
 	$(MAKE) -C src/vax11-cc check
 	$(MAKE) -C src/vax11-lorder check
+	$(MAKE) -C src/vax11-universe check
 	cd src/vax11-apsim/tests && ./run.sh
 
 check-san: vax11-as

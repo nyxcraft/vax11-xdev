@@ -8,6 +8,7 @@ Host-side, multi-version **VAX-11 cross-development tools**, split off from the
 | **`vax11-as`**   | Universal full-ISA VAX-11 assembler (4.1BSD base + `--std` presets)|
 | **`vax11-das`**  | Full-binary VAX-11 disassembler (reads `a.out` 0407/0410/0413)     |
 | **`vax11-apsim`**| User-mode VAX-11 Unix simulator (runs genuine 4.1BSD VAX `a.out`)  |
+| **`vax11-universe`** | Select a coordinated toolchain and apsim personality environment |
 
 All three run on a modern LP64 Linux host. They share a single **VAX ISA source
 of truth** — the assembler's own `instrs` / `instrs.esc` operand-signature
