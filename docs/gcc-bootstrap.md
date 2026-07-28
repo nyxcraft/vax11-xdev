@@ -86,7 +86,7 @@ its read buffer from it, and every source file arrived truncated -- reported as
 come from the same release.
 
 **`vax11-as` needs `--std=bsd43`.**  gcc emits `.dfloat`, one of the 4.1c+
-directives, which the default 4.0/4.1 personality does not install.  None of
+directives, which the default 4.0/4.1 universe does not install.  None of
 gcc's own 59 sources use it, so the bootstrap below is unaffected; 4.4's
 `strtod.c` does.
 

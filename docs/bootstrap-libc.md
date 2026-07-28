@@ -85,11 +85,11 @@ That makes the trio `signal` + `setjmp` + `longjmp` a single dependency, and it
 has to work before any source containing a large floating constant can be
 compiled.  The VAX versions are assembly and short.
 
-## Do these numbers hold across the personalities?
+## Do these numbers hold across the universes?
 
 **No.** Seven of the twelve primitives have the same number everywhere; five do
 not, and two of those do not exist at all on some systems.  Checked against
-`src/vax11-apsim/docs/syscalls/numbers.tsv`, which carries 21 personalities.
+`src/vax11-apsim/docs/syscalls/numbers.tsv`, which carries 21 universes.
 
 Stable in all 21 — safe to hard-code:
 
@@ -125,19 +125,19 @@ and the question disappears.
 than three numbers — `signal`, `sigvec` and `sigaction` take different
 arguments and different structs.  It is also the one `ccom` cannot do without,
 since `SIGFPE` plus `longjmp` is how constant folding recovers.  This wants a
-per-personality shim with three implementations, and it is worth writing early
+per-universe shim with three implementations, and it is worth writing early
 because everything else can be tested without it and this cannot.
 
 `sbrk` versus `break` is a two-way choice with both available on most systems;
 `stat` and `lseek` are plain number differences.  All three fit a table keyed
-by personality, which is the same shape apsim already uses.
+by universe, which is the same shape apsim already uses.
 
 ### The cheaper alternative
 
-A mini libc that targets ONE personality needs no dispatch at all, and 4.3BSD
+A mini libc that targets ONE universe needs no dispatch at all, and 4.3BSD
 is the obvious choice: it is what pcc was written for, what the 137 libc files
 here come from, and its numbers are the middle column above.  Portability
-across personalities is a second-stage goal, and the table above is what it
+across universes is a second-stage goal, and the table above is what it
 will cost when the time comes.
 
 ## What is NOT needed
@@ -170,7 +170,7 @@ the cross toolchain in the meantime.
 
 `src/vax11-libc/tools/bootstrap-3bsd.sh` compiles 3BSD's own pcc with the cross
 toolchain into a VAX executable and it runs under apsim.  46 objects: 16 for the
-compiler, 16 of libc, 10 syscall stubs generated from the personality table,
+compiler, 16 of libc, 10 syscall stubs generated from the universe table,
 crt0, cerror, sbrk, and two stubs for entries 3BSD's tree does not carry as
 source here (`abort`, `gtty`).
 
@@ -383,8 +383,8 @@ not been done here.
 ### V7 / 32V
 
 32V is not on this machine -- no sources, no row in the syscall table, and apsim
-has no 32V personality.  What it does have is `v7', and 32V is the VAX port of
-V7 with the same kernel interface, so that is the personality to use.
+has no 32V universe.  What it does have is `v7', and 32V is the VAX port of
+V7 with the same kernel interface, so that is the universe to use.
 
 V7's numbers were added to numbers.tsv by extracting them from V7's OWN libc
 stubs, which write them as `.lseek	= 19.' in PDP-11 assembler.  48 calls.  Of
@@ -392,7 +392,7 @@ the 43 that 3BSD also has, **all 43 are identical** -- 3BSD kept 32V's interface
 unchanged, which is the historical claim and now a measured one.
 
 So the bootstrap needs nothing new for V7/32V.  The generated stubs are
-byte-identical to the 3BSD ones apart from the comment naming the personality,
+byte-identical to the 3BSD ones apart from the comment naming the universe,
 and:
 
     stage 3 compiling all 16 sources under APSIM_KERN=v7
@@ -402,6 +402,11 @@ and:
 
 `sbrk` is reported absent for V7, correctly: V7 has `break` (17) and no sbrk
 syscall, exactly as 3BSD does, and 3BSD's sbrk.s builds one on top of it.
+
+A cross-built native 32V `ccom` mis-compiles its own `pftn.c` (a dropped `movl`
+opcode in `_upoff`/`_oalloc`) on some object layouts. That was root-caused to a
+latent out-of-bounds read in 32V's own `toreg()` -- not our tools, not apsim --
+and closed; see [`32v-toreg-garble.md`](32v-toreg-garble.md).
 
 ### What this does NOT test
 

@@ -13,7 +13,7 @@ same instruction set and `chmk` ABI.
 the same `a.out`, the same instruction set, and a syscall interface that is 4.2
 with DEC's own additions bolted on above it. Five calls were missing, all of them
 DEC additions that Ultrix numbers for itself. They are implemented now under
-`APSIM_KERNEL=ultrix` — a 4.2BSD base plus this handful. The numbers are from
+`VAX11_UNIVERSE=ultrix` — a 4.2BSD base plus this handful. The numbers are from
 each distribution's own `syscall.h`, not inferred:
 
 | | | |
@@ -100,10 +100,10 @@ pair. Its header is DEC's own — `@(#)syscall.h 1.3 (ULTRIX) 6/28/85` above the
 Berkeley line it derives from — where 1.1 shipped that Berkeley line untouched.
 
 See [`docs/syscalls/`](docs/syscalls/) for the numbers themselves, per
-personality, with provenance — and for the tools that get the distributions
+universe, with provenance — and for the tools that get the distributions
 back out of a tape or disk image.
 
-Beyond Ultrix, the same sweep was run against every personality apsim claims.
+Beyond Ultrix, the same sweep was run against every universe apsim claims.
 It found 41 numbers that fell through to the dispatcher's default; 34 are now
 answered. The additions worth naming: `sbrk` (69) returns the old break the way
 an allocator needs, `mincore` (78) reports residency and — the useful half —
@@ -127,7 +127,7 @@ pretending otherwise would be worse than the error. That is why `chfn`, `chsh`,
 `startcpu` and `stopcpu` still do not work on 4.5 — the calls are answered now,
 but answered "no".
 
-The set is gated on the personality, because the range is **not** free
+The set is gated on the universe, because the range is **not** free
 elsewhere: NetBSD numbers 151–170 for its own calls, and Ultrix carries the
 System V calls *individually* at 151–159 (`msgctl`, `msgget`, `semop`,
 `shmsys`…) where System V R2 multiplexes them through
@@ -178,7 +178,7 @@ All configuration is by environment variable:
 |---|---|
 | `APSIM_ROOT`   | guest-root directory; guest absolute paths resolve under it |
 | `APSIM_ENV`    | guest environment, `\|`-separated (default `TERM`/`HOME`/`PATH`) |
-| `APSIM_KERNEL` | emulated-kernel personality: `auto` (default) `v7` `3bsd` `4.1` `4.2` `4.3` `sys3` `svr2` `netbsd` |
+| `VAX11_UNIVERSE` | emulated-kernel universe: `auto` (default) `v7` `3bsd` `4.1` `4.2` `4.3` `sys3` `svr2` `netbsd` |
 | `APSIM_DIRFMT` | directory `read()` format override: `16-byte` (V7/4.1) or `4.2` (FFS) |
 | `APSIM_UID` / `APSIM_GID` | guest credentials as the guest sees them (stat ownership, `getuid`); does **not** change host credentials |
 | `APSIM_NET`    | enable BSD sockets (`AF_UNIX` + `AF_INET`); off by default (real host network access) |
@@ -212,7 +212,7 @@ Supporting all of that:
 - **CPU** — the scalar integer / EIS / character-string / bit-field instruction
   set, packed decimal (`cvtlp`/`editpc`/…), the vector instructions, and
   bit-exact softfloat floating point (F/D/G/H; no host FP is used).
-- **Personalities** — the `a.out` eras (V7/3BSD/4.1/4.2/4.3, auto-detected by
+- **Universes** — the `a.out` eras (V7/3BSD/4.1/4.2/4.3, auto-detected by
   scanning the image), System III and System V R2 (with SysV IPC), and NetBSD
   (ELF).
 - **Process model** — guest `fork`/`execve`/`wait` are real host operations, so
@@ -283,7 +283,7 @@ apsim, not the host from the guest. See
 
 ## Limitations
 
-- **No file `mmap`** for the `a.out` personalities — faithfully so: `smmap()` was
+- **No file `mmap`** for the `a.out` universes — faithfully so: `smmap()` was
   `#ifdef notdef` in both 4.2 and 4.3, so returning `EINVAL` matches the real
   kernels. NetBSD `mmap`(197) *is* implemented (anonymous + file-backed) for the
   ELF world, which is what `ld.elf_so` needs.

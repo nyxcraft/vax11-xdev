@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract the VAX syscall numbers for every personality apsim implements, from
+"""Extract the VAX syscall numbers for every universe apsim implements, from
 each system's own authoritative file, and emit numbers.tsv.
 
 Four formats, because the answer moved as UNIX did:
@@ -22,7 +22,7 @@ CACHE = HOME + "/.cache/claude-vax11-apsim/ultrix"
 REPO = os.path.normpath(os.path.dirname(os.path.abspath(__file__)) + "/../../../..")
 
 # (id, label, path, format).  Order is chronological, which is also the order
-# the personalities inherit from one another.
+# the universes inherit from one another.
 SOURCES = [
     ("3bsd",       "3BSD",              HOME + "/bsd/3bsd/usr/include/sys.s",                   "set"),
     ("4.1bsd",     "4.1BSD",            HOME + "/bsd/4.1/usr/include/sys.s",                    "set"),
@@ -119,11 +119,11 @@ def main():
 
     here = os.path.dirname(os.path.abspath(__file__))
     with open(here + "/numbers.tsv", "w") as fh:
-        fh.write("personality\tnumber\tname\n")
+        fh.write("universe\tnumber\tname\n")
         for sid, n, name in sorted(rows, key=lambda r: (r[0], r[1])):
             fh.write("%s\t%d\t%s\n" % (sid, n, name))
     with open(here + "/MANIFEST.tsv", "w") as fh:
-        fh.write("personality\tlabel\tformat\tcount\tsha256_16\tsource\n")
+        fh.write("universe\tlabel\tformat\tcount\tsha256_16\tsource\n")
         for row in manifest:
             fh.write("\t".join(str(c) for c in row) + "\n")
     print("wrote numbers.tsv (%d rows) and MANIFEST.tsv" % len(rows), file=sys.stderr)

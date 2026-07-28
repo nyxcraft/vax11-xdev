@@ -568,7 +568,7 @@ int fam = Knetbsd ? rb(gaddr + 1) : r16(gaddr);
 4.2BSD lays out `{ u_short sa_family; ... }`; the 4.3-Reno/NetBSD form is
 `{ u_char sa_len; u_char sa_family; ... }`. Reading a 16-bit family under NetBSD
 would yield `sa_len | (sa_family << 8)`, and every `connect()` failed "address
-family not supported" — hence the personality-dependent read.
+family not supported" — hence the universe-dependent read.
 
 - **`AF_INET`**: a 16-byte `sockaddr_in`; `sin_port` (@+2) and `sin_addr` (@+4)
   are copied **verbatim** (both already network byte order).
@@ -580,7 +580,7 @@ family not supported" — hence the personality-dependent read.
 
 `apsim_io.c:sockaddr_h2g(sa, gaddr, glenp)` writes the 16-byte generic form back
 (used by `accept`, `getsockname`, `getpeername`, `recvfrom`). The family byte(s)
-match the personality — NetBSD gets `sa_len = 16` at byte 0 and the family at
+match the universe — NetBSD gets `sa_len = 16` at byte 0 and the family at
 byte 1; BSD gets the family as a little-endian `u_short` at byte 0 — and for
 `AF_INET` the port/addr are copied verbatim. `glenp`, when non-zero, receives 16.
 
@@ -609,7 +609,7 @@ run while they wait ([06](06-lwp-gil-threads.md)); payload buffers move through
 
 ## 7. System V IPC
 
-Enabled by the SVR2 personality (`Ksvr2`, `APSIM_KERNEL=svr2`). The three VAX
+Enabled by the SVR2 universe (`Ksvr2`, `VAX11_UNIVERSE=svr2`). The three VAX
 SVR2 multiplexed calls — `msgsys` (49), `semsys` (53), `shmsys` (52) — each take
 a leading sub-op selector and translate to host SysV IPC. The `IPC_CREAT`/`EXCL`/
 `NOWAIT` flags and the `IPC_RMID`/`SET`/`STAT` commands are identical to the

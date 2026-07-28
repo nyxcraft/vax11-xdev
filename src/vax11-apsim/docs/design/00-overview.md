@@ -68,7 +68,7 @@ apsim has two nested loops that matter:
 
 2. **The syscall path** (`apsim_syscall.c:do_syscall`), reached from the `chmk`
    case of the instruction loop. A small coordinator decodes the call number
-   (resolving the guest personality), invokes the per-number implementation,
+   (resolving the guest universe), invokes the per-number implementation,
    then applies the shared return/restart policy and commits the result to the
    guest registers. Described in [04](04-syscalls.md).
 
@@ -88,11 +88,11 @@ The split is by subsystem, not by convenience:
 | `apsim.c` | 170 | `main()`: option/env parsing, install signal handlers, load the image, build the initial stack, enter `exec()` | [07](07-process-loading.md) |
 | `apsim_core.c` | 3650 | the machine: guest memory (page table + accessors), the register file and condition codes, the fetch/decode/execute loop, all integer/CISC/control instruction implementations, and the scalar-FP and vector dispatch. Includes the ISA tables (`vaxisa.h`, `vaxfp.h`) — the only unit that does, so `Optab` is a single instance. | [01](01-guest-machine.md), [02](02-instruction-set.md), [03](03-floating-point-vector.md) |
 | `apsim_call.c` | 340 | the `calls`/`callg`/`ret` call-frame builder, integer condition-code helpers, packed-decimal primitives, and `editpc` | [02](02-instruction-set.md) |
-| `apsim_syscall.c` | 5200 | `do_syscall`: the `chmk` dispatcher and coordinator, one `case` per syscall number across all personalities, plus the ERESTART/restart policy and syscall tracing | [04](04-syscalls.md) |
+| `apsim_syscall.c` | 5200 | `do_syscall`: the `chmk` dispatcher and coordinator, one `case` per syscall number across all universes, plus the ERESTART/restart policy and syscall tracing | [04](04-syscalls.md) |
 | `apsim_io.c` | 1770 | the kernel-side data translators: guest path/string translation (`hostpath`) and identity mapping (`map_uid`/`map_gid`), directory snapshotting, errno mapping, sockets, `termios`, `stat`/`statvfs`, `execve` argument gathering, System V IPC structure conversion, `/proc` scanning, kqueue | [08](08-io-filesystem.md) |
 | `apsim_signal.c` | 1900 | guest identity/root/brk globals, signal delivery (both ABIs), the host-signal catcher + self-pipe, `sigcontext`/`sigreturn`, per-LWP signal state, the NetBSD native signal trampolines, the ptrace channel, and the `_lwp` park/unpark primitives | [05](05-signals.md), [09](09-ptrace.md) |
 | `apsim_lwp.c` | 610 | the global interpreter lock (GIL) and the LWP scheduler: one host thread per guest LWP, park/unpark/wait, LWP creation/exit, and per-LWP signal delivery (`deliver_signals`/`raise_fault`, over the signal state in `apsim_signal.c`) | [06](06-lwp-gil-threads.md), [05](05-signals.md) |
-| `apsim_load.c` | 520 | `a.out` and ELF image loading, guest-stack construction (argv/envp/auxv/`ps_strings`), and the era/personality scan | [07](07-process-loading.md) |
+| `apsim_load.c` | 520 | `a.out` and ELF image loading, guest-stack construction (argv/envp/auxv/`ps_strings`), and the era/universe scan | [07](07-process-loading.md) |
 
 Shared header `apsim.h` carries the host `#include`s, the guest-machine macros
 (register indices, page geometry, type widths), the cross-module struct types
@@ -144,7 +144,7 @@ points at the guest argument list. The coordinator (see [04](04-syscalls.md)):
 3. dispatches through a ~240-case `switch` on the number. The **same number
    means different calls in different guests** — e.g. 13 is `time` on historic
    BSD but `fchdir` on NetBSD; 57 is `symlink` on BSD but `utssys` on System
-   III — so the cases consult the active personality (`Knetbsd`, `Ksys3`,
+   III — so the cases consult the active universe (`Knetbsd`, `Ksys3`,
    `Ksvr2`, `Kern`) to select behavior;
 4. each case decodes its arguments with `sysarg`, performs the host call
    (dropping the GIL around anything that can block), translates any structures
@@ -199,7 +199,7 @@ envp, and for NetBSD the auxv and `ps_strings`), seeds `R[SP]/R[FP]/R[AP]` and
   thread of control.
 - **GIL** — Global Interpreter Lock; the single lock host threads take turns
   holding so only one interprets guest code at a time.
-- **personality / era** — which guest OS ABI is in force (`Kern` = 7/30/41/42/43
+- **universe / era** — which guest OS ABI is in force (`Kern` = 7/30/41/42/43
   for the BSD line, plus `Ksys3`, `Ksvr2`, `Knetbsd`), selecting syscall
   meanings, the directory on-disk format, and other ABI details.
 - **softfloat / `Vfp`/`Hfp`** — the bit-exact software VAX floating point;

@@ -978,4 +978,41 @@ XEOF
 	&& ok comdistinct "a store to one ELF common leaves its neighbour intact" \
 	|| bad comdistinct "exit=$rc, wanted 42 -- commons overlap"
 
+# --universe / -u / VAX11_UNIVERSE: the universe selector stamps __univ, which
+# a program can read back through crt0's copy.  Same object, six ways to name
+# the era; the exit status is the __univ value apsim reads.
+cat > "$tmp/u.s" <<'EOF'
+	.globl	start
+	.globl	___univ
+start:	.word	0
+	movl	$__univ,___univ
+	pushl	___univ
+	calls	$1,ex
+	halt
+ex:	.word	0
+	chmk	$1
+	ret
+	.data
+___univ:	.long	0
+EOF
+"$AS" -o "$tmp/u.o" "$tmp/u.s" 2>/dev/null
+usel() { "$LD" "$@" -o "$tmp/u" -e start "$tmp/u.o" 2>"$tmp/e" && "$SIM" "$tmp/u" >/dev/null 2>&1; echo $?; }
+uok=1
+[ "$(usel --universe=bsd42)" = 42 ] || uok=0     # canonical, =form
+[ "$(usel -u 3bsd)" = 30 ]         || uok=0       # -u short form
+[ "$(usel --universe 32v)" = 7 ]   || uok=0       # space form; 32v is NOT 3bsd
+[ "$(usel -u 4.2)" = 42 ]          || uok=0       # period alias
+[ "$(usel -u v7)" = 7 ]            || uok=0       # historical alias
+env='VAX11_UNIVERSE=bsd43'
+[ "$(env $env sh -c '"'"$LD"'" -o "'"$tmp"'/u" -e start "'"$tmp"'/u.o" && "'"$SIM"'" "'"$tmp"'/u" >/dev/null 2>&1; echo $?')" = 43 ] || uok=0
+[ "$uok" = 1 ] \
+	&& ok universe "--universe/-u/VAX11_UNIVERSE and aliases stamp the right __univ" \
+	|| bad universe "a universe selector resolved to the wrong __univ"
+# an unknown universe is a hard error, not a silent 0
+if "$LD" -u not-a-universe -o "$tmp/u" "$tmp/u.o" 2>/dev/null; then
+	bad universe-bad "unknown universe accepted"
+else
+	ok universe-bad "an unknown universe is rejected"
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

@@ -32,7 +32,7 @@ documents give the structure those comments assume. Read the overview first.
   pack/unpack/round, the scalar FP dispatch, and the vector processor.
 - [04 — System calls](04-syscalls.md) — the `chmk` dispatcher, the shared
   coordinator (result commit, ERESTART/restart policy, tracing), the kernel
-  personalities and how syscall numbers are disambiguated, argument decoding,
+  universes and how syscall numbers are disambiguated, argument decoding,
   and guest/host structure translation.
 - [05 — Signals](05-signals.md) — 4.1 `ssig` one-shot vs 4.2 reliable
   `sigvec`, the host-signal catcher, delivery between instructions via the CPU
@@ -44,7 +44,7 @@ documents give the structure those comments assume. Read the overview first.
 - [07 — Process loading and startup](07-process-loading.md) — `a.out`
   (OMAGIC/NMAGIC/ZMAGIC) and ELF (with the `ld.elf_so` dynamic interpreter)
   image loading, stack construction (argv/envp/auxv/`ps_strings`), `execve`,
-  and era/personality auto-detection.
+  and era/universe auto-detection.
 - [08 — I/O and the filesystem view](08-io-filesystem.md) — directory
   snapshotting and the two on-disk formats, pathname remapping under
   `APSIM_ROOT`, errno translation, terminal/`termios` translation, sockets,

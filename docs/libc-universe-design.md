@@ -13,10 +13,10 @@
 VAX tools such as the target release's own `as`, `cpp`, `pcc` and `ld`.  Most
 of the implementation is shared, but the kernel boundary is not: syscall
 numbers, argument conventions, flags, error numbers and returned structures
-vary across the UNIX personalities that apsim runs.
+vary across the UNIX universes that apsim runs.
 
 This document defines how ONE libc -- one source tree and one `libc.a` --
-supports those personalities without guessing the kernel at run time.
+supports those universes without guessing the kernel at run time.
 
 The central decision is:
 
@@ -51,7 +51,7 @@ trees, and the first link needed to get target tools running.
 ## Why selection cannot be inferred safely
 
 There is no historical cross-UNIX syscall that reports the active syscall
-table.  Identification interfaces are themselves personality-specific:
+table.  Identification interfaces are themselves universe-specific:
 System III has `utssys`, Ultrix has `getsysinfo`, later BSD has other
 interfaces, and early 32V/BSD has no reliable query.
 
@@ -92,24 +92,25 @@ see the open items at the end.)
 ## Universe identifiers
 
 The id is `__univ`'s value.  It is **apsim's kernel id** -- the same numbering
-`vax11-apsim` uses for `APSIM_KERNEL` -- so the linker and the simulator agree
-without a second table, and a libc `__univ` branch and an apsim `Kern` test read
-the same constant:
+`vax11-apsim` uses for `VAX11_UNIVERSE` -- so the linker and the simulator agree,
+and a libc `__univ` branch and an apsim `Kern` test read the same constant:
 
 ```text
- 3   System III
- 7   V7 / 32V
-30   3BSD
-41   4.0/4.1BSD
-42   4.2BSD
-43   4.3BSD (and 4.3-Tahoe)
-44   4.4BSD
+ 3   System III        42   4.2BSD (ultrix rides on it)
+ 5   System V R2        43   4.3BSD, 4.3-Tahoe (net2 rides on it)
+ 7   V7 / 32V           44   4.4BSD
+30   3BSD              200   NetBSD/vax
+41   4.0 / 4.1BSD
 ```
 
-These are ABI once emitted by a released linker.  The mapping lives in two
-places that must stay in step: `univ_id()` in `vax11-ld` and `UNIV_ID` in
-`tools/mkstubs.py` (the generator stamps the same thresholds into the dispatched
-stubs).
+These are ABI once emitted by a released linker, and they live in ONE place:
+[`src/common/universes.tsv`](../src/common/universes.tsv).  `mkuniverse.py`
+generates [`src/common/universe.h`](../src/common/universe.h) from it -- named
+`UNIV_*` id macros plus X-macro tables (`UNIVERSE_TABLE`, `UNIVERSE_ALIASES`) --
+and vax11-ld, vax11-apsim and vax11-universe include that header while
+`tools/mkstubs.py` reads the tsv directly.  **Adding a universe is adding a row.**
+Canonical names are period-free (`bsd42`, not `4.2bsd`); period and historical
+spellings (`4.2`, `4.2bsd`, `v7`, `ucb`, `nbsd`, …) are accepted input aliases.
 
 Old object formats restrict externally visible names to eight characters, so
 the linker-defined symbol is `__univ` (the assembler name).  `crt0` copies it
@@ -117,32 +118,33 @@ into the C-visible cell `__univ` (assembler `___univ`), which the library reads.
 
 ## Linker behavior
 
-`vax11-ld` gains a universe selection:
+`vax11-ld` selects the universe with `--universe=NAME` or `-u NAME`:
 
 ```sh
 vax11-ld --universe=32v ...
-vax11-ld --universe=bsd43 ...
-vax11-ld --universe=sys3 ...
+vax11-ld -u bsd43 ...
+VAX11_UNIVERSE=sys3 vax11-ld ...      # env default; an explicit flag wins
 ```
 
-As implemented, `--universe` does exactly one thing: **define `__univ`.**  It
-does not pick a format, an alignment, a startup object or an archive path -- one
-`crt0` and one `libc.a` serve every era, and executable layout stays with
-`--std`.  This is deliberately narrower than the original design, which had
-`--universe` select per-era files that no longer exist.
+`--universe` does exactly one thing: **define `__univ`.**  It does not pick a
+format, an alignment, a startup object or an archive path -- one `crt0` and one
+`libc.a` serve every era.  When no `--universe`/`-u` is on the command line ld
+takes the one `VAX11_UNIVERSE` names (what `vax11-universe` exports), so an
+activated universe links correctly without repeating the flag.
+
+Object-format *rounding* is a separate axis: `--std=NAME` sets the data-page
+rounding the INPUT objects were assembled with (it must match the `vax11-as
+--std` that produced them).  It is deliberately NOT folded into `--universe`:
+our objects are round-0, and you can link them for any runtime universe, so
+"which era's objects" and "which universe it runs in" stay independent.
 
 The linker treats `__univ` as a synthesized absolute definition.  A reference
 such as `$__univ` in `crt0` is fully relocated into the executable; the symbol
 does not have to survive stripping.
 
-If an input object also defines `__univ` and its value disagrees with
-`--universe`, the link fails.  Silently choosing one would produce an executable
-whose libc boundary and recorded identity disagree.
-
-If no universe is supplied, a program that references `__univ` (anything linking
-`crt0`) is a plain undefined-symbol error: you must choose an era.  A session
-default (`VAX11_UNIVERSE`, shared with apsim) is future work; for now the choice
-is explicit on the link line.  `--std` remains the narrow object-layout control.
+If an input object also defines `__univ` and its value disagrees with the
+selected universe, the link fails -- an executable whose libc boundary and
+recorded identity disagree would be worse than an error.
 
 ## `crt0` behavior
 
@@ -172,7 +174,7 @@ differ in nothing, because the only per-era input is the value ld stamps.
 
 ## apsim coordination
 
-`vax11-apsim` already selects a syscall personality through `APSIM_KERNEL`.
+`vax11-apsim` already selects a syscall universe through `VAX11_UNIVERSE`.
 The universe session should set both tools consistently:
 
 ```sh
@@ -186,10 +188,10 @@ The tools interpret the shared universe as follows:
 ```text
 vax11-as     assembler dialect/object conventions
 vax11-ld     executable layout, startup, libc ABI and __univ
-vax11-apsim  syscall/structure personality
+vax11-apsim  syscall/structure universe
 ```
 
-For compatibility, `APSIM_KERNEL` remains an explicit simulator override.
+For compatibility, `VAX11_UNIVERSE` remains an explicit simulator override.
 If both variables are present and disagree, apsim should warn or fail under a
 strict option.  The initial implementation need not add startup registers,
 private syscalls or a modified a.out header.
@@ -203,7 +205,7 @@ first implementation.
 
 The pure stubs -- the ones that are nothing but `chmk` and an error check -- are
 **generated** from `src/vax11-apsim/docs/syscalls/numbers.tsv` by
-`tools/mkstubs.py`, for the set of universes the library serves.  A personality
+`tools/mkstubs.py`, for the set of universes the library serves.  A universe
 is a column in that table, not a directory of files.  The generator does more
 than name-to-number: given the universe SET, for each stub it either
 
@@ -255,7 +257,7 @@ The build order is:
 5. resolve providers from the target tree's own libc
 6. use xdev libc ABI members only as explicit fallback
 7. link target tools with the selected universe
-8. run them under the matching apsim personality
+8. run them under the matching apsim universe
 9. rebuild target tools and then the target's complete libc natively
 ```
 
@@ -310,13 +312,13 @@ For each supported universe:
 
 * a K&R program links with the universe's default `crt0` and libc;
 * `__univ` has the intended value during libc initialization;
-* the executable runs under the matching apsim personality;
+* the executable runs under the matching apsim universe;
 * file I/O, allocation, errors, `stat`, signals and stdio pass ABI-specific
   tests;
 * target `as` assembles a probe whose object matches the target release;
 * target `pcc` compiles that probe through target `as`;
 * a self-hosting stage reaches a stable compiler output;
-* selecting a conflicting linker standard, libc ABI or apsim personality
+* selecting a conflicting linker standard, libc ABI or apsim universe
   produces a visible diagnostic rather than a subtly incorrect executable.
 
 The result is one maintainable K&R libc implementation with explicit ABI

@@ -84,10 +84,10 @@ which is.  (The `ptrace` gap means `adb` can't trace a child; `APSIM_ROOT`
 substitutes for `chroot`.)  `sigreturn` is handled at both its 4.2 (139) and
 4.3 (103) numbers.
 
-**Kernel era (`APSIM_KERNEL`).**  Most era differences are already disambiguated
+**Kernel era (`VAX11_UNIVERSE`).**  Most era differences are already disambiguated
 by syscall number (a 4.1 binary calls `stat`=18/`fstat`=28, a 4.2 binary calls
 38/62, and they coexist), so a handful of reused numbers and the *directory
-format* are the only genuine forks.  `APSIM_KERNEL` selects the era's defaults
+format* are the only genuine forks.  `VAX11_UNIVERSE` selects the era's defaults
 (currently the directory format; the hook for future era-specific behavior).
 The default is **auto**: at each image load apsim scans the text for a 4.2-only
 syscall (`chmk $N` with N>=64, or the 4.2 `stat`/`lstat` numbers 38/40) and
@@ -97,7 +97,7 @@ Note: v7/3bsd/4.1 share one ABI and are *not* distinguishable in a static
 binary (there is no era stamp); the detectable split is <=4.1 vs >=4.2.
 `APSIM_DIRFMT` still overrides the format explicitly.
 
-`APSIM_KERNEL=sys3` selects the AT&T/USG **System III** personality instead of
+`VAX11_UNIVERSE=sys3` selects the AT&T/USG **System III** universe instead of
 the BSD lineage.  System III shares the V7 core but diverges at three numbers,
 which apsim then routes to the USG meaning rather than BSD's: 57 `utssys`
 (uname/ustat) not `symlink`, 62 `fcntl` not `fstat`, and 63 `ulimit` (BSD
@@ -109,7 +109,7 @@ port's kernel sources are here but its shipped userland is PDP-11, so this is
 verified with vax11-as probes: `utssys` type 0 returns the `utsname`, `ulimit`
 returns limits, `fcntl` passes through.)
 
-`APSIM_KERNEL=svr2` selects the **System V Release 2** personality: the System
+`VAX11_UNIVERSE=svr2` selects the **System V Release 2** universe: the System
 III core (so it routes `utssys`/`fcntl`/`ulimit` exactly as `sys3` does) *plus*
 the SysV IPC cluster, which fills three slots left `nosys` in BSD -- `msgsys`
 (49), `shmsys` (52), `semsys` (53) -- and `plock` (45).  Message queues and
@@ -153,7 +153,7 @@ auto-detects an ELF image by its `\x7fELF` magic and loads it: each `PT_LOAD`
 segment is mapped at its `p_vaddr` (bss past `p_filesz` reads back as zero,
 since guest pages are `calloc`'d) and execution starts at `e_entry` (real code,
 no a.out entry-mask skip); the a.out path is unchanged.  Loading an ELF selects
-the NetBSD personality.  A synthetic `write`+`exit` binary (`tests/netbsd/`,
+the NetBSD universe.  A synthetic `write`+`exit` binary (`tests/netbsd/`,
 assembled by `vax11-as` and wrapped by `mkelf.py`) confirms the loader in
 isolation; the real payoff is that **genuine, unmodified NetBSD 10.0/vax
 binaries run**.
@@ -166,7 +166,7 @@ writes a `struct ps_strings` at `PS_STRINGS` (`USRSTACK-16`), and sets `r9`.
 The auxv carries `AT_PHDR`/`AT_PHENT`/`AT_PHNUM`/`AT_ENTRY`/`AT_PAGESZ`/
 `AT_BASE`/`AT_{EU,RU,EG,RG}ID`.
 
-*Startup syscalls* (all gated to the NetBSD personality, since the numbers
+*Startup syscalls* (all gated to the NetBSD universe, since the numbers
 diverge from BSD above the shared low block): `mmap`(197) anonymous (bump
 allocator; file-backed reads via `pread`) for the TLS block, `__sysctl`(202)
 for `KERN_ARND` (stack-guard entropy) and `HW_PAGESIZE`, `_lwp_setprivate`/
@@ -278,7 +278,7 @@ prompt -- **works in `ksh`**.  Closing it took three more kernel behaviours:
   simply abandons its frame -- interactive `sh`'s `^C` handler does exactly
   that, and used to die after 16 of them when each delivery leaked a host-side
   nesting slot (`tests/netbsd/intrjmp.c` regression-guards 20 of them).
-  a.out personalities keep the classic 4.2-style frame.
+  a.out universes keep the classic 4.2-style frame.
 
 **Complete signal numbering and real networking.**  The guest<->host signal
 maps now cover the whole NetBSD 1-31 range: SIGXCPU/XFSZ/VTALRM/PROF/USR1/USR2
@@ -497,7 +497,7 @@ process resets the child to a single LWP with a fresh GIL (only the calling
 thread survives), which is safe because at fork no sibling is inside apsim's own
 state -- they are all in a kernel block or a condvar wait.
 
-`APSIM_KERNEL=netbsd` forces the NetBSD ABI for an a.out so the probes exercise
+`VAX11_UNIVERSE=netbsd` forces the NetBSD ABI for an a.out so the probes exercise
 it: `tests/lwp.s` (a worker writes shared memory, exits, main reaps -- proving
 the shared address space), `tests/lwppark.s` (a five-round park/unpark
 ping-pong), `tests/lwppipe.s` (one LWP blocks in a host `read` on an empty pipe
@@ -544,7 +544,7 @@ creation.  apsim passed F_SETFL/F_GETFL flag words **raw** between guest and
 host, and NetBSD `O_NONBLOCK` is `0x4` while Linux's is `0x800` -- so the
 guest's `O_NONBLOCK` silently did nothing, the "non-blocking" pipe stayed
 blocking, and the first drain of an empty pipe hung the event loop forever.
-(4.2BSD `FNDELAY`=04 has the same value, so the historical personalities were
+(4.2BSD `FNDELAY`=04 has the same value, so the historical universes were
 equally affected.)  The fix is `fl_g2h`/`fl_h2g` translation of
 NONBLOCK/APPEND/ASYNC on both fcntl paths.  With it, **the full debugger loop
 works**: `starti` stops at the rtld entry, `x/4i $pc` disassembles real VAX

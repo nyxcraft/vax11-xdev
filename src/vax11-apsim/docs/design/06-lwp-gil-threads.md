@@ -686,7 +686,7 @@ a blocking `read`, symbolized against `nm` of the traced binary (see the
 blocking-boundary bug this subsystem exists to make tractable.
 
 The behavioural probes that regression-guard the model (all run under
-`APSIM_KERNEL=netbsd`, which forces the NetBSD ABI onto a hand-assembled a.out):
+`VAX11_UNIVERSE=netbsd`, which forces the NetBSD ABI onto a hand-assembled a.out):
 
 - `tests/lwp.s` — worker writes shared memory, exits, main reaps: proves the shared address space.
 - `tests/lwppark.s` — a five-round park/unpark ping-pong.

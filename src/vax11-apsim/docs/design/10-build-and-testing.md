@@ -107,7 +107,7 @@ apsim reads a set of `APSIM_*` environment variables at startup
 ([07](07-process-loading.md) has the full list); the ones relevant to
 development are:
 
-- `APSIM_KERNEL` — the guest era/personality (`auto`, `netbsd`, `svr2`,
+- `VAX11_UNIVERSE` — the guest era/universe (`auto`, `netbsd`, `svr2`,
   `sys3`, `4.3`/`4.2`/`4.1`, `v7`). Auto-detects from the image when `auto`.
 - `-s` / `APSIM_*` tracing — `-s` traces each syscall entry/exit; `-t` traces
   each instruction; `APSIM_TRACEDIR` redirects the trace to a per-pid file.
@@ -194,7 +194,7 @@ Every bug fix in this codebase carries a regression probe:
 
 Write `tests/NAME.s` following the convention (§4.1), add `NAME` to the
 instruction-probe loop in `run.sh`, and confirm `./run.sh` stays green and
-`./opcov.sh` climbs. Use `APSIM_KERNEL=netbsd` when running a probe directly so
+`./opcov.sh` climbs. Use `VAX11_UNIVERSE=netbsd` when running a probe directly so
 `chmk $4`/`chmk $1` (write/exit) use the expected ABI.
 
 ## 6. Known limits of this strategy
@@ -220,7 +220,7 @@ of 388, the three remainders being `escd`/`esce`/`escf`, which are
 two-byte-opcode prefix bytes and cannot be executed. So **"99%" must not be
 read as the ISA being 99% verified.** Unmeasured: every opcode against every
 addressing mode against every initial condition-code state, operand boundaries
-and overlap, branch directions, syscall personality × error class. The
+and overlap, branch directions, syscall universe × error class. The
 dimensions where defects were actually found — condition codes, addressing
 modes, and the kind of exception a fault leaves behind — are pinned by
 hand-written probes, but that is depth at points, not breadth.

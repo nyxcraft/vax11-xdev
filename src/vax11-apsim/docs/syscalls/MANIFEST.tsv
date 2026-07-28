@@ -1,4 +1,4 @@
-personality	label	format	count	sha256_16	source
+universe	label	format	count	sha256_16	source
 3bsd	3BSD	set	54	4452755e88228f3c	~/bsd/3bsd/usr/include/sys.s
 4.1bsd	4.1BSD	set	56	9cb0f9871ff81fca	~/bsd/4.1/usr/include/sys.s
 sys3	System III (VAX)	sysent	59	d6ef39cc9026fd44	~/unix/sys3/usr/src/uts/vax/os/sysent.c

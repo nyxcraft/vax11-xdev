@@ -1,14 +1,14 @@
-# Syscall numbers, per personality
+# Syscall numbers, per universe
 
 apsim stands in for a kernel at the `chmk` boundary, so a number like 164 has no
 meaning until you say *whose* 164. This directory is the ground truth for that
 question: `numbers.tsv` holds every VAX syscall number and name for every
-personality apsim implements, extracted from each system's own authoritative
+universe apsim implements, extracted from each system's own authoritative
 file, with `MANIFEST.tsv` recording exactly which file and its checksum.
 
 It exists because guessing here is silent. A wrong number does not fail to
 compile or crash; it answers the wrong question convincingly, and the program
-carries on. Two defects found while adding the Ultrix personality were of
+carries on. Two defects found while adding the Ultrix universe were of
 exactly that shape, and both would have been visible at a glance in the table
 below.
 
@@ -48,7 +48,7 @@ vintage binaries include `rm`, `dd` and `newfs`.
 
 ## Where each one comes from
 
-| personality | authoritative file | obtained from |
+| universe | authoritative file | obtained from |
 |---|---|---|
 | 3BSD | `usr/include/sys.s` | TUHS |
 | 4.1BSD | `usr/include/sys.s` | TUHS |
@@ -129,14 +129,14 @@ declines to run. Nothing it does contain needs a call apsim lacks. No base
 Of the 31 numbers DEC added on top of BSD, apsim answers 8. The interesting
 part is not the count but the split, which `gaps.py` prints: **12 of the 23
 unanswered are already implemented**, reachable only from another
-personality's number. System V IPC is the clearest — apsim translates it to
+universe's number. System V IPC is the clearest — apsim translates it to
 the host's, but only through SVR2's multiplexed `msgsys`/`semsys`/`shmsys` at
 49/53/52, so an Ultrix guest asking for `msgget` at 152 gets `ENOSYS` from
 machinery sitting right there. `setsid`, `sigpending`, `plock` and `ustat` are
 the same story at 172, 171, 160 and 162.
 
 That is this project's recurring trap seen from the other side: the numbering
-is per-personality, and a gate that correctly keeps NetBSD's 164 away from
+is per-universe, and a gate that correctly keeps NetBSD's 164 away from
 Ultrix's also keeps Ultrix away from work already done.
 
 7 more are deliberate refusals (the NFS server group, the audit subsystem,
@@ -146,7 +146,7 @@ a silent `ENOSYS`, which is how `exportfs` got overlooked until someone asked.
 
 ## What is still unimplemented, and why
 
-Seven numbers across all the personalities still reach the dispatcher's
+Seven numbers across all the universes still reach the dispatcher's
 default, and they are listed rather than left to be discovered:
 
 | number | call | why not |
@@ -167,14 +167,14 @@ before the switch, so `case`-counting reports it missing when it is not.
 ## Gaps
 
 No source on hand for **32V** or **System V R2**, both of which apsim has a
-personality for. Their numbers in the code rest on the reasoning recorded in
+universe for. Their numbers in the code rest on the reasoning recorded in
 `apsim_io.c` beside `Ksvr2` and in the syscall cases themselves, not on a
 vendor file that has been read. That is worth closing if either turns up.
 
 ## The thing this table is for
 
 113 of the 470 distinct numbers mean different things in different
-personalities, across 21 of them. A few that matter:
+universes, across 21 of them. A few that matter:
 
 | number | System III | 4.2/4.3BSD | Ultrix 2.0–4.5 | NetBSD 10 |
 |---|---|---|---|---|
@@ -217,7 +217,7 @@ Note the near-inversion: Ultrix puts `getdirentries` at 164 where NetBSD has
 `ouname`, and 4.4BSD puts `getdirentries` at 156 where Ultrix has `semget`.
 Answering one of these for the wrong guest would not fail loudly — it would do
 a plausible wrong thing with arguments meant for another call. `tests/
-ultrixgate.s` is the negative check: under a non-Ultrix personality every one
+ultrixgate.s` is the negative check: under a non-Ultrix universe every one
 of them must still come back `ENOSYS`.
 
 BSD's own numbering is uniform across its ports — not one of these headers has

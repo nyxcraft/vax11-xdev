@@ -50,7 +50,7 @@ os.makedirs(SAND, exist_ok=True)
 # APSIM_ROOT prefixes the guest's absolute paths, so /etc/passwd resolves inside
 # the extracted tree rather than the host's -- the sweep runs a few hundred
 # vintage binaries and they should not be able to reach out of it.
-env = dict(os.environ, APSIM_KERNEL=KERN, APSIM_ULTRIX=REL,
+env = dict(os.environ, VAX11_UNIVERSE=KERN, APSIM_ULTRIX=REL,
            APSIM_DOMAIN="apsim.test", APSIM_ROOT=TREE)
 miss = collections.Counter()
 bad, ok = [], 0

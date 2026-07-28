@@ -1,4 +1,4 @@
-personality	number	name
+universe	number	name
 32v	1	exit
 32v	10	unlink
 32v	12	chdir

@@ -33,7 +33,7 @@ stubs in the same shape 3BSD uses:
 so the VAX side is what gets bootstrapped, and the PDP-11 binaries are only
 evidence about what the original build produced.
 
-The stub numbers agree with apsim's `sys3` personality wherever they overlap.
+The stub numbers agree with apsim's `sys3` universe wherever they overlap.
 `uname` and `ustat` look like mismatches at first and are not: both set *two*
 symbols, `utssys,57` for the call and a sub-function selector for the operation.
 
@@ -116,7 +116,7 @@ of it builds:
 
 With those in a guest root, System III's own cc drives its own passes:
 
-    $ vax11-apsim $R/bin/cc -O /work/hello.c        # APSIM_ROOT, APSIM_KERNEL=sys3
+    $ vax11-apsim $R/bin/cc -O /work/hello.c        # APSIM_ROOT, VAX11_UNIVERSE=sys3
     $ vax11-apsim $R/a.out
     sum of squares 1..10 = 385
 
@@ -192,7 +192,7 @@ too.
 
 ## End to end
 
-    $ vax11-apsim ./comp3 < prog.i > prog.s      # APSIM_KERNEL=sys3
+    $ vax11-apsim ./comp3 < prog.i > prog.s      # VAX11_UNIVERSE=sys3
     $ vax11-as --std=sys3 -o prog.o prog.s
     $ vax11-ld --std=sys3 -o prog crt0.o prog.o libc3.a
     $ vax11-apsim ./prog

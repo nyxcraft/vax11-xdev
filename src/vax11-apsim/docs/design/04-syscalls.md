@@ -3,7 +3,7 @@
 This document describes the code path that turns a guest `chmk` (change-mode-to-
 kernel) instruction into a host Linux system call: the calling convention, the
 recently-refactored coordinator and its ERESTART/restart policy, the multiple
-kernel personalities and the syscall-number collisions they resolve, argument
+kernel universes and the syscall-number collisions they resolve, argument
 decoding and its safety bounds, the GIL discipline around blocking calls, the
 `fcntl` file-status-flag translation, and the errno/structure translators. It
 assumes you have read [00 — Overview](00-overview.md).
@@ -11,7 +11,7 @@ assumes you have read [00 — Overview](00-overview.md).
 The layer is two files:
 
 - `apsim_syscall.c` (~5130 lines) — the `do_syscall` coordinator plus one
-  `case` per syscall number across every personality.
+  `case` per syscall number across every universe.
 - `apsim_io.c` (~1575 lines) — the kernel-side data translators (`syscall_ret`,
   `errno_h2g`, `sysarg`, and the `stat`/`statvfs`/`sockaddr`/`termios`/IPC
   structure converters). The heavy structure work is documented in
@@ -179,7 +179,7 @@ void do_syscall(uint32_t code, uint32_t argbase)
 }
 ```
 
-The `switch` has roughly 240 cases spanning all personalities. The `default`
+The `switch` has roughly 240 cases spanning all universes. The `default`
 faults the way a real kernel fails an unassigned number: it reports `EINVAL` and
 logs the number and PC. Most cases fall through to the shared exit
 (`syscall_finish`); the exceptions are the *context-replacing* calls (§2.5),
@@ -339,7 +339,7 @@ chmk (apsim_core.c 0xbc)
     switch (code):
         case ...:                                     one case per number
             decode args via sysarg()
-            resolve personality (Knetbsd/Ksys3/Ksvr2/Kern)   [§3]
+            resolve universe (Knetbsd/Ksys3/Ksvr2/Kern)   [§3]
             clamp guest lengths to GIOMAX                     [§4]
             gil_block_enter()  ---.  (only if the call can block) [§4.4]
             rv = host_syscall(...) |
@@ -356,18 +356,18 @@ chmk (apsim_core.c 0xbc)
 
 ---
 
-## 3. Kernel personalities
+## 3. Kernel universes
 
 The same syscall *number* means different things in different guest operating
-systems. apsim runs one binary at a time under one personality, selected at
+systems. apsim runs one binary at a time under one universe, selected at
 startup and refined at image load, and the affected cases branch on the
-personality flags.
+universe flags.
 
-### 3.1 Selecting the personality
+### 3.1 Selecting the universe
 
-`APSIM_KERNEL` picks the era/ABI in `apsim.c`:
+`VAX11_UNIVERSE` picks the era/ABI in `apsim.c`:
 
-| `APSIM_KERNEL` | flags set | meaning |
+| `VAX11_UNIVERSE` | flags set | meaning |
 |---|---|---|
 | unset / `auto` | `KernAuto = 1` | auto-detect per image at load |
 | `netbsd` / `nbsd` | `Knetbsd = 1`, `ForceNetbsd = 1` | NetBSD/VAX ABI, forced even for an a.out |
@@ -397,7 +397,7 @@ so the real split is ≤4.1 vs ≥4.2.
 The loader (`apsim_load.c`) refines this per image:
 
 - an **ELF** image is always NetBSD: `Knetbsd = 1`.
-- an **a.out** is BSD unless `APSIM_KERNEL=netbsd` forced it: if `!ForceNetbsd`,
+- an **a.out** is BSD unless `VAX11_UNIVERSE=netbsd` forced it: if `!ForceNetbsd`,
   `Knetbsd = 0`.
 - under `auto`, `text_uses_42_syscall()` scans the text segment for 4.2-only
   syscall numbers and sets `Kern = 42` or `41` accordingly.
@@ -408,7 +408,7 @@ So `Knetbsd`, `Ksys3`, `Ksvr2`, and `Kern` are the four dials a case can read.
 ### 3.2 The number collisions
 
 These are the concrete number reuses the switch has to resolve. Empty cells mean
-the number is unassigned (or `nosys`) in that personality and the case reports
+the number is unassigned (or `nosys`) in that universe and the case reports
 `EINVAL`.
 
 | number | BSD (`Kern`) | System III (`Ksys3`) | System V R2 (`Ksvr2`) | NetBSD (`Knetbsd`) | case |
@@ -439,7 +439,7 @@ and the native context/signal calls (`getcontext` 307, `setcontext` 308,
 break; }` at the top of the case, so a BSD a.out that stumbled onto the number
 gets the historically-correct "unassigned" failure.
 
-### 3.3 How a case consults the personality — worked examples
+### 3.3 How a case consults the universe — worked examples
 
 The pattern is a guard at the top of the case that switches meaning. The `time`
 vs `fchdir` collision (case 13) shows why getting it wrong is not benign:
@@ -494,7 +494,7 @@ case 62: {  /* fstat(fd,buf) [BSD] / fcntl(fd,cmd,arg) [System III] */
 ```
 
 The SysV IPC multiplexors (§7) all begin `if (!Ksvr2) { e = EINVAL; break; }`,
-so those numbers stay unassigned outside the SVR2 personality.
+so those numbers stay unassigned outside the SVR2 universe.
 
 ---
 
@@ -764,7 +764,7 @@ cited section for the cross-cutting machinery.
   (101/102/133/125/114/113), `shutdown` (134), `getsockname`/`getpeername`
   (150/141), `setsockopt`/`getsockopt` (105/118). Structures in
   [08](08-io-filesystem.md).
-- **System V IPC** (`APSIM_KERNEL=svr2`). Three multiplexed calls dispatching on
+- **System V IPC** (`VAX11_UNIVERSE=svr2`). Three multiplexed calls dispatching on
   a leading selector: `msgsys` (49) → `{msgget,msgctl,msgrcv,msgsnd}`, `shmsys`
   (52) → `{shmat,shmctl,shmdt,shmget}`, `semsys` (53) → `{semctl,semget,semop}`,
   plus `lock`/`plock` (45). These translate the guest 32-bit `*id_ds` structs to
@@ -781,7 +781,7 @@ cited section for the cross-cutting machinery.
   `_lwp_ctl`/`_lwp_self`/… (309/310/312/318/325/…) and the park/unpark
   primitives (320/321/322/434/478). These are the thread substrate and are
   documented in [06 — LWP/GIL/threads](06-lwp-gil-threads.md).
-- **ptrace.** `ptrace` (26, opt-in `APSIM_PTRACE`) serves every personality
+- **ptrace.** `ptrace` (26, opt-in `APSIM_PTRACE`) serves every universe
   (the number and the `struct reg` order match across the BSD lineage and
   NetBSD). The cooperative tracer channel and the `pt_wait` integration in
   `wait`/`__wait450` are [09 — ptrace](09-ptrace.md).
@@ -809,9 +809,9 @@ cited section for the cross-cutting machinery.
   the call is a never-restart one (select/poll/pause/sigpause/sigsuspend/kevent).
   Context-replacing calls (exit, successful execve, fork, sigreturn, setcontext,
   pipe) `return` before `finish`.
-- Personality flags `Knetbsd`/`Ksys3`/`Ksvr2`/`Kern` resolve number collisions
+- Universe flags `Knetbsd`/`Ksys3`/`Ksvr2`/`Kern` resolve number collisions
   (13, 43, 57, 62, 63, 81, 82, 25, and the SVR2 IPC numbers 45/49/52/53) and
-  gate the NetBSD-only number block. They are chosen by `APSIM_KERNEL` and
+  gate the NetBSD-only number block. They are chosen by `VAX11_UNIVERSE` and
   refined at image load (ELF ⇒ NetBSD; a.out auto-scans for 4.2 syscalls).
 - Untrusted guest lengths are clamped to `GIOMAX` (16 MiB) before any
   guest-driven allocation; allocations are checked; `errno` is captured on the

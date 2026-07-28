@@ -5,7 +5,7 @@ emulated VAX instruction: how `main()` parses options and environment, how an
 image file (`a.out` or ELF) is decoded into the guest address space, how the
 initial guest stack is built so a genuine `crt0` finds its `argc`, `argv`,
 `envp` (and, for NetBSD, its `auxv` and `ps_strings`), and how the same
-machinery is reused in place for `execve`. It closes with the era/personality
+machinery is reused in place for `execve`. It closes with the era/universe
 auto-detection scan that decides *which* guest ABI a bare `a.out` runs under.
 
 The code is almost entirely in `apsim_load.c` (loading and stack construction),
@@ -51,7 +51,7 @@ environment variable read once, here, in this order:
 | `APSIM_DBG` | `Dbg` | loader/diagnostic verbosity; a non-numeric value still forces `Dbg=1` |
 | `APSIM_WATCH` | `g_watch` | 32-bit guest VA; writes into `[g_watch, g_watch+4)` are reported |
 | `APSIM_UID` / `APSIM_GID` | `Guid` / `Ggid` | guest credentials (default `1`/`1`), reported by `getuid`/`getgid` and seeded into the NetBSD auxv |
-| `APSIM_KERNEL` | `KernAuto`, `Knetbsd`, `ForceNetbsd`, `Ksys3`, `Ksvr2`, `Kern` | emulated-kernel **era**, which selects the syscall ABI and struct layouts (§1.3) |
+| `VAX11_UNIVERSE` | `KernAuto`, `Knetbsd`, `ForceNetbsd`, `Ksys3`, `Ksvr2`, `Kern` | emulated-kernel **era**, which selects the syscall ABI and struct layouts (§1.3) |
 | `APSIM_DIRFMT` | `DirfmtExplicit`, `Dir42` | force the directory on-disk format independent of the era ([08](08-io-filesystem.md)) |
 | `APSIM_NET` | `Gnet` | opt-in: enable BSD sockets |
 | `APSIM_PTRACE` | `Gptrace` | opt-in: enable the cooperative ptrace channel ([09](09-ptrace.md)) |
@@ -65,13 +65,13 @@ environment variable read once, here, in this order:
 forked child re-runs so a process tree yields one trace file per PID instead of
 interleaving on `stderr`.
 
-### 1.3 Era selection from `APSIM_KERNEL`
+### 1.3 Era selection from `VAX11_UNIVERSE`
 
-`APSIM_KERNEL` chooses which guest personality the syscall/struct layer presents
+`VAX11_UNIVERSE` chooses which guest universe the syscall/struct layer presents
 ([04](04-syscalls.md)). The parse is substring-based and falls through to
 auto-detection when the variable is unset or contains `auto`:
 
-| `APSIM_KERNEL` matches | globals set | personality |
+| `VAX11_UNIVERSE` matches | globals set | universe |
 |---|---|---|
 | unset, or contains `auto` | `KernAuto = 1` | auto-detect per loaded image (§6) |
 | `netbsd` / `nbsd` | `Knetbsd = 1`, `ForceNetbsd = 1` | force NetBSD ABI even for an `a.out` (test probes) |
@@ -338,10 +338,10 @@ start = load_elf_obj(hostpath_s(interp), RTLD_BASE, 0, 0, 0);
 - `NB_interp_base` becomes the auxv `AT_BASE` (`0` for a static binary); the
   process starts at the interpreter's entry, not the program's.
 
-### 3.5 Personality and the entry `+2`
+### 3.5 Universe and the entry `+2`
 
-`load_elf` fixes the personality unconditionally — `Knetbsd = 1; KernAuto = 0;`
-(ELF/`EM_VAX` *is* the NetBSD personality) — and applies the same VAX entry
+`load_elf` fixes the universe unconditionally — `Knetbsd = 1; KernAuto = 0;`
+(ELF/`EM_VAX` *is* the NetBSD universe) — and applies the same VAX entry
 convention as a.out (`return start + 2`), but
 for a reason that bites harder here. Static `crt0` pads the mask slot with
 `nop;nop`, so entering at `+0` happened to work; `ld.elf_so`'s `_rtld_start`
@@ -532,7 +532,7 @@ first.
 ### 5.2 Rebuild the stack and registers
 
 With the new image mapped, the stack is rebuilt from the *host* copies of
-argv/envp, choosing the builder by the new image's personality:
+argv/envp, choosing the builder by the new image's universe:
 
 ```c
 sp = Knetbsd ? setup_stack_nb(argc, argv, envc ? envp : 0)
@@ -597,9 +597,9 @@ its trace in its own `trace.<pid>` file under `APSIM_TRACEDIR`.
 
 ---
 
-## 6. Era / personality auto-detection
+## 6. Era / universe auto-detection
 
-When `APSIM_KERNEL` is unset or `auto`, `KernAuto` is set and the loader must
+When `VAX11_UNIVERSE` is unset or `auto`, `KernAuto` is set and the loader must
 decide, per `a.out` image, whether it is a 4.1-or-earlier or a 4.2+ binary —
 because the same syscall numbers mean different things across that boundary, and
 the directory on-disk format changed with it.
@@ -644,14 +644,14 @@ runs inside `load_aout`, it re-fires on every `execve`, so each image in an
 Two paths short-circuit the a.out scan:
 
 - **ELF**: `load_elf` sets `Knetbsd = 1` and clears `KernAuto` — an ELF/`EM_VAX`
-  file is unambiguously the NetBSD personality, so no scan is needed.
-- **`ForceNetbsd`** (`APSIM_KERNEL=netbsd`): the a.out probes in the test suite
+  file is unambiguously the NetBSD universe, so no scan is needed.
+- **`ForceNetbsd`** (`VAX11_UNIVERSE=netbsd`): the a.out probes in the test suite
   are built as `a.out` but must be run under the NetBSD ABI. `ForceNetbsd`
   keeps `Knetbsd` set across an `a.out` load — recall `load_image` otherwise
   resets `Knetbsd = 0` for any a.out — so those probes exercise the NetBSD
   syscall/struct layer without an ELF container.
 
-The a.out default, absent forcing, is a BSD-family personality (`Kern`,
+The a.out default, absent forcing, is a BSD-family universe (`Kern`,
 `Ksys3`/`Ksvr2`), never NetBSD.
 
 ---

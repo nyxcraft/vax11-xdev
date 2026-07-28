@@ -234,7 +234,7 @@ and `pt_pump_stops`) actually sends and consumes **four**, the fourth being the
 
 The guest issues `ptrace(request, pid, addr, data)` as syscall 26 (the number is
 `ptrace` in both the BSD a.out lineage and NetBSD, and the VAX `struct reg`
-order is identical across them, so one case serves every personality). The
+order is identical across them, so one case serves every universe). The
 dispatcher is `apsim_syscall.c` case 26: `PT_TRACE_ME` is handled locally
 (set `Traced`); every other request is relayed by `apsim_signal.c:pt_tracer_op`,
 whose non-zero return becomes the guest `errno` and whose `*prv` becomes the
@@ -541,7 +541,7 @@ One implementation note worth keeping in mind: gdb's `nbsd-nat.c` does `if (code
 re-tag and assert `switch_to_thread: thr != NULL`. This is why every stop carries
 a real code — `TRAP_EXEC`(3), `TRAP_BRKPT`(1), `TRAP_TRACE`(2) — in `GSI[5].code`,
 propagated to `t->stopcode` and served by `PT_GET_SIGINFO`. (Separately,
-`starti`/`stepi` also needed the `F_SETFL` `O_NONBLOCK` personality translation —
+`starti`/`stepi` also needed the `F_SETFL` `O_NONBLOCK` universe translation —
 `0x4` NetBSD vs `0x800` Linux — so gdb's non-blocking event-pipe drain does not
 hang; unrelated to the channel proper.)
 

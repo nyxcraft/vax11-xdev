@@ -1,7 +1,7 @@
-# The 4.4BSD and Net/2 personalities
+# The 4.4BSD and Net/2 universes
 
-`APSIM_KERNEL=4.4` (also `lite1`, `lite2`, `44`) and `APSIM_KERNEL=net2` (also
-`reno`).  Two personalities, because the renumbering that separates 4.3 from
+`VAX11_UNIVERSE=4.4` (also `lite1`, `lite2`, `44`) and `VAX11_UNIVERSE=net2` (also
+`reno`).  Two universes, because the renumbering that separates 4.3 from
 4.4 happened in two steps and there are binaries from between them.
 
 ## Tahoe is not one either
@@ -9,7 +9,7 @@
 4.3BSD-Tahoe's `syscall.h` is **byte-identical** to 4.3's -- same 114 entries,
 same sha256.  So are its `struct stat` and its `struct direct`; the only change
 in `types.h` is an added `qaddr_t` typedef, which nothing apsim marshals uses.
-Tahoe was a machine-independence release, not an ABI one, and `APSIM_KERNEL=4.3`
+Tahoe was a machine-independence release, not an ABI one, and `VAX11_UNIVERSE=4.3`
 is exactly right for a Tahoe binary.
 
 ## Net/1 is not one of them
@@ -19,16 +19,16 @@ Net/1 (1989) is the *networking* release: the socket layer (`uipc_*.c`,
 It ships no `sys/syscall.h`, no `sysent[]`, and no syscall stubs -- its
 `lib/libc` is `inet`, `net` and `ns`, none of which contain a `chmk`.  It was
 meant to drop onto a 4.3BSD system, so a Net/1 binary's numbering *is* 4.3's
-and `APSIM_KERNEL=4.3` is the right answer for one.  There is nothing to add.
+and `VAX11_UNIVERSE=4.3` is the right answer for one.  There is nothing to add.
 
-## Reno and Net/2 are one personality
+## Reno and Net/2 are one universe
 
 4.3-Reno (1990) is where the low renumbering happened -- sockets already at
 27-32, `sigaction` 46, `sigprocmask` 48, `sigpending` 52, `geteuid` 25,
 `getegid` 43, `getppid` 39.  Net/2 (1991) is Reno's table less `execv` (11) and
 `quota` (149), with 82 respelled from `setpgrp` to `setpgid`; apsim serves 11
 and 149 canonically already, so `reno` is an alias rather than a second
-personality.
+universe.
 
 They agree on every shape too, and not merely in the fields that matter:
 `struct stat` and `struct direct` are textually identical between the two
@@ -55,7 +55,7 @@ entirely that 4.4 *moved* a set of calls up into 188-204 to carry a quad
     getdirentries   156       156          196
 
 So Net/2 is 4.4's low numbering on 4.3's shapes, and that is exactly what the
-`net2` personality is: the same remap table as 4.4 for everything below 188,
+`net2` universe is: the same remap table as 4.4 for everything below 188,
 `Dir42` rather than `Dir44`, `put_guest_stat42` rather than `put_guest_stat44`,
 and no quad arguments anywhere.
 
@@ -69,7 +69,7 @@ and never the offset, so Net/2's six arguments line up with it exactly.
 
 4.4 renumbered the system call table more heavily than any release since V7,
 and the numbers it reused are the problem.  A 4.4 binary run under the 4.3
-personality does not fail cleanly: syscall 46 is `sigaction` to the binary and
+universe does not fail cleanly: syscall 46 is `sigaction` to the binary and
 `setgid` to the kernel, so installing a signal handler quietly changes the
 process group id and reports success.
 
@@ -98,7 +98,7 @@ Three distinct things happened; they need different treatment.
 **The sockets moved down into 27-32**, onto numbers the earlier lineage spends
 on `alarm`/`fstat`/`pause`/`utime`/`stty`/`gtty`.  NetBSD inherited this
 arrangement, so apsim already keeps its canonical socket handlers at the old
-compat_43 numbers (99, 113, 114, 125, 141, 150) and both personalities route to
+compat_43 numbers (99, 113, 114, 125, 141, 150) and both universes route to
 them.
 
 **Calls whose arguments outgrew their shape moved up into 188-204.**  `off_t`
@@ -106,7 +106,7 @@ became a quad and `struct stat` grew from 64 bytes to 96, so `stat`/`fstat`/
 `lstat` went to 188/189/190 and `lseek`/`truncate`/`ftruncate` to 199/200/201.
 The old numbers stay behind with the old shape -- which is why 38 can mean one
 thing to a 4.3 binary and another to a 4.4 one, and why apsim marshals by how
-the call arrived rather than by which personality is set.
+the call arrived rather than by which universe is set.
 
 **Numbers 4.3 had retired as "old" came back.**  23 was old `setuid` and is
 POSIX `setuid`; 25 was old `stime` and is `geteuid`; 43 was `times` and is
@@ -203,5 +203,5 @@ where 4.4 puts `st_rdev`), `getdirentries` on 156 with a `u_short d_namlen`,
 `lseek` on 19 with a plain long, and `sigaction`/`sigpending` working.  It must
 pass under `net2` and `reno` and fail under BOTH neighbours: under 4.3 because
 the signal calls are not there, under 4.4 because 156 is not `getdirentries`.
-That two-sided failure is what makes Net/2 a personality rather than an alias
+That two-sided failure is what makes Net/2 a universe rather than an alias
 of either.

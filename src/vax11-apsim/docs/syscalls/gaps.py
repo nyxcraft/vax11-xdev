@@ -39,11 +39,11 @@ def main():
     src = open(SRC).read()
     cases = {int(m.group(1)) for m in re.finditer(r"^\t\tcase (\d+):", src, re.M)}
     rows = list(csv.DictReader(open(TSV), delimiter="\t"))
-    bsd = {int(r["number"]) for r in rows if r["personality"] in ("4.2bsd", "4.3bsd")}
+    bsd = {int(r["number"]) for r in rows if r["universe"] in ("4.2bsd", "4.3bsd")}
     ult = collections.defaultdict(dict)
     for r in rows:
-        if r["personality"].startswith("ultrix"):
-            ult[int(r["number"])][r["personality"]] = r["name"]
+        if r["universe"].startswith("ultrix"):
+            ult[int(r["number"])][r["universe"]] = r["name"]
 
     dec = {n: v for n, v in ult.items() if n not in bsd}
     missing = sorted(n for n in dec if n not in cases)
