@@ -17,14 +17,13 @@ got=$(VAX11_UNIVERSE= "$U" --show)
 	&& ok show "an inactive shell reports unset" \
 	|| bad show "reported [$got]"
 
-got=$("$U" 32v -- sh -c 'printf "%s/%s" "$VAX11_UNIVERSE" "$APSIM_KERNEL"')
-[ "$got" = 32v/v7 ] \
-	&& ok command "one command inherits the canonical tool and apsim settings" \
+got=$("$U" 32v -- sh -c 'printf "%s" "$VAX11_UNIVERSE"')
+[ "$got" = 32v ] \
+	&& ok command "one command inherits the canonical universe" \
 	|| bad command "got [$got]"
 
 if sh -c 'eval "$("'"$U"'" --emit BSD-4.3)"
 	[ "$VAX11_UNIVERSE" = bsd43 ] &&
-	[ "$APSIM_KERNEL" = 4.3 ] &&
 	[ "${PS1#"[vax11:bsd43] "}" != "$PS1" ]'; then
 	ok emit "emitted code sets environment and prompt in the current shell"
 else
@@ -33,8 +32,7 @@ fi
 
 if sh -c 'eval "$("'"$U"'" --emit 32v)"
 	_vax11_universe sys3
-	[ "$VAX11_UNIVERSE" = sys3 ] &&
-	[ "$APSIM_KERNEL" = sys3 ]'; then
+	[ "$VAX11_UNIVERSE" = sys3 ]'; then
 	ok switch "the installed function changes the current shell again"
 else
 	bad switch "the installed function did not switch to sys3"

@@ -7,9 +7,9 @@ tools and simulator.  With a universe name it starts an interactive subshell:
 vax11-universe bsd43
 ```
 
-The prompt is prefixed with `[vax11:bsd43]`, `VAX11_UNIVERSE` is exported for
-the toolchain, and `APSIM_KERNEL` is set to the corresponding apsim
-personality.  Exit the subshell to restore the parent environment.
+The prompt is prefixed with `[vax11:bsd43]` and `VAX11_UNIVERSE` is exported for
+the toolchain -- vax11-ld (its `--universe` default) and vax11-apsim both resolve
+that one name.  Exit the subshell to restore the parent environment.
 
 To activate the current shell instead, evaluate the emitted POSIX shell code:
 

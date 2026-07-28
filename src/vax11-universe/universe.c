@@ -23,27 +23,27 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "universe.h"
+
 struct universe {
 	const char *name;
-	const char *apsim;
 	const char *description;
 };
 
+/* the canonical universes and their input aliases, both from the shared table
+ * (src/common/universes.tsv).  vax11-universe exports VAX11_UNIVERSE=<name>;
+ * vax11-ld and vax11-apsim resolve that same name through the same table. */
 static const struct universe Universes[] = {
-	{ "32v",     "v7",     "UNIX/32V (V7-lineage VAX ABI)" },
-	{ "3bsd",    "3",      "3BSD" },
-	{ "bsd40",   "4.1",    "4.0BSD" },
-	{ "bsd41",   "4.1",    "4.1BSD" },
-	{ "bsd41c",  "4.1",    "4.1cBSD" },
-	{ "bsd42",   "4.2",    "4.2BSD" },
-	{ "bsd43",   "4.3",    "4.3BSD" },
-	{ "sys3",    "sys3",   "UNIX System III" },
-	{ "svr2",    "svr2",   "UNIX System V Release 2" },
-	{ "ultrix",  "ultrix", "Ultrix-32" },
-	{ "net2",    "net2",   "4.3BSD-Reno / Net/2" },
-	{ "bsd44",   "4.4",    "4.4BSD" },
-	{ "netbsd",  "netbsd", "NetBSD/vax" },
-	{ NULL, NULL, NULL }
+#define X(n, id, k, f, r, d) { n, d },
+	UNIVERSE_TABLE(X)
+#undef X
+	{ NULL, NULL }
+};
+static const struct { const char *alias, *canon; } Aliases[] = {
+#define X(a, c) { a, c },
+	UNIVERSE_ALIASES(X)
+#undef X
+	{ NULL, NULL }
 };
 
 static const char *Prog = "vax11-universe";
@@ -85,37 +85,17 @@ static const struct universe *
 lookup(const char *name)
 {
 	const struct universe *u;
+	const char *canon = name;
+	int i;
 
+	for (i = 0; Aliases[i].alias; i++)
+		if (same(name, Aliases[i].alias)) {
+			canon = Aliases[i].canon;
+			break;
+		}
 	for (u = Universes; u->name; u++)
-		if (same(name, u->name))
+		if (same(canon, u->name))
 			return u;
-
-	if (same(name, "v7"))
-		return &Universes[0];
-	if (same(name, "bsd3"))
-		return &Universes[1];
-	if (same(name, "4.0") || same(name, "4bsd"))
-		return &Universes[2];
-	if (same(name, "4.1"))
-		return &Universes[3];
-	if (same(name, "4.1c"))
-		return &Universes[4];
-	if (same(name, "4.2"))
-		return &Universes[5];
-	if (same(name, "4.3") || same(name, "ucb"))
-		return &Universes[6];
-	if (same(name, "system3") || same(name, "iii"))
-		return &Universes[7];
-	if (same(name, "sysv") || same(name, "s5") || same(name, "att"))
-		return &Universes[8];
-	if (same(name, "ult"))
-		return &Universes[9];
-	if (same(name, "reno"))
-		return &Universes[10];
-	if (same(name, "4.4"))
-		return &Universes[11];
-	if (same(name, "nbsd"))
-		return &Universes[12];
 	return NULL;
 }
 
@@ -199,11 +179,9 @@ emit(FILE *f, const struct universe *u, const char *self)
 	      "fi\n", f);
 	fputs("VAX11_UNIVERSE=", f);
 	shellquote(f, u->name);
-	fputs("\nAPSIM_KERNEL=", f);
-	shellquote(f, u->apsim);
 	fputs("\nVAX11_UNIVERSE_COMMAND=", f);
 	shellquote(f, self);
-	fputs("\nexport VAX11_UNIVERSE APSIM_KERNEL VAX11_UNIVERSE_COMMAND\n"
+	fputs("\nexport VAX11_UNIVERSE VAX11_UNIVERSE_COMMAND\n"
 	      "PS1=\"[vax11:${VAX11_UNIVERSE}] ${VAX11_UNIVERSE_BASE_PS1}\"\n",
 	      f);
 	emit_aliases(f);
@@ -232,7 +210,6 @@ run_command(const struct universe *u, char **av)
 	}
 	if (pid == 0) {
 		setenv("VAX11_UNIVERSE", u->name, 1);
-		setenv("APSIM_KERNEL", u->apsim, 1);
 		execvp(av[0], av);
 		fprintf(stderr, "%s: %s: %s\n", Prog, av[0], strerror(errno));
 		_exit(127);
@@ -291,7 +268,6 @@ subshell(const struct universe *u, const char *self)
 	}
 	if (pid == 0) {
 		setenv("VAX11_UNIVERSE", u->name, 1);
-		setenv("APSIM_KERNEL", u->apsim, 1);
 		setenv("VAX11_UNIVERSE_COMMAND", self, 1);
 		if (bash) {
 			av[0] = (char *)shell;

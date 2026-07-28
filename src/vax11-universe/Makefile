@@ -1,12 +1,12 @@
 # vax11-universe -- coordinated tool and simulator personality environment
 include ../common/config.mk
 
-CFLAGS = $(OPT) $(COMPAT)
+CFLAGS = $(OPT) $(COMPAT) -I$(COMMON)
 TARGET = $(BIN)/vax11-universe
 
 all: $(TARGET)
 
-$(TARGET): universe.c
+$(TARGET): universe.c $(COMMON)/universe.h
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -o $@ universe.c
 
