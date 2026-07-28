@@ -28,13 +28,24 @@ PPF    = $(INC) -Dvax
 OBJ    = build
 LIB    = $(OBJ)/libc.a
 CRT0   = $(OBJ)/crt0.o
+STUBS  = $(OBJ)/stubs
+
+# every universe apsim can host and the library must serve.  The pure syscall
+# stubs are GENERATED for this set from the numbers table; a call whose number
+# moved across it becomes one stub that dispatches on __univ.  Add a universe
+# here and its numbers (and any mover's dispatch) fall out of the table.
+UNIVERSES = 32v 3bsd
+TABLE     = ../vax11-apsim/docs/syscalls/numbers.tsv
+GENNAMES := $(shell python3 tools/mkstubs.py --list $(TABLE) $(UNIVERSES))
+GENOBJS  := $(addprefix $(OBJ)/,$(addsuffix .o,$(GENNAMES)))
 
 VPATH  = common/gen common/stdio common/sys common/csu
 
 CSRC   = $(wildcard common/gen/*.c) $(wildcard common/stdio/*.c)
 SSRC   = $(wildcard common/gen/*.s) $(wildcard common/stdio/*.s) \
 	 $(wildcard common/sys/*.s)
-OBJS   = $(addprefix $(OBJ)/,$(notdir $(CSRC:.c=.o)) $(notdir $(SSRC:.s=.o)))
+OBJS   = $(addprefix $(OBJ)/,$(notdir $(CSRC:.c=.o)) $(notdir $(SSRC:.s=.o))) \
+	 $(GENOBJS)
 
 all: $(LIB) $(CRT0)
 
@@ -49,6 +60,16 @@ $(OBJ)/%.o: %.c | $(OBJ)
 $(OBJ)/%.o: %.s | $(OBJ)
 	@$(AS) -o $@ $< 2>/dev/null \
 	  || $(CPP) $(PPF) $< 2>/dev/null | $(AS) -o $@
+
+# the generated syscall stubs: mkstubs writes them all in one pass (a stamp
+# stands in for the set), then each assembles like any other .s
+$(STUBS)/stamp: tools/mkstubs.py $(TABLE) | $(OBJ)
+	@mkdir -p $(STUBS)
+	python3 tools/mkstubs.py $(TABLE) $(STUBS) $(UNIVERSES)
+	@touch $@
+$(addprefix $(STUBS)/,$(addsuffix .s,$(GENNAMES))): $(STUBS)/stamp
+$(OBJ)/%.o: $(STUBS)/%.s $(STUBS)/stamp | $(OBJ)
+	$(AS) -o $@ $<
 
 $(LIB): $(OBJS)
 	@rm -f $(LIB)

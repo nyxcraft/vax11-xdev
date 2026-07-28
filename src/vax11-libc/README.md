@@ -15,12 +15,14 @@ every personality; the source is split only where the kernel boundary is:
 common/          The whole library -- one build serves every era.
   gen/           ABI-independent C: string, ctype, malloc, qsort.
   stdio/         the stdio core.
-  sys/           the kernel boundary: the syscall-number stubs, cerror, sbrk,
-                 and the handful of routines whose ABI moved (setjmp/longjmp,
-                 fork) written as one function that dispatches on __univ.
+  sys/           the kernel boundary: the hand-written stubs (cerror, sbrk, the
+                 dup/dup2 and getuid/geteuid pairs) and the routines whose ABI
+                 moved (setjmp/longjmp, fork) as one function dispatching on
+                 __univ.  The ~27 pure `chmk' stubs are NOT here -- they are
+                 generated from the numbers table (see below).
   csu/           crt0/mcrt0 -- copy the __univ flag ld stamps into a C cell.
 include/         the matched header set (a libc and its headers are one unit)
-build/           products: libc.a + crt0.o (git-ignored)
+build/           products: libc.a, crt0.o, and stubs/ (generated; git-ignored)
 ```
 
 ## Universes
@@ -58,6 +60,19 @@ at run time; it does not pick one and "fix" the others.  The worked example is
 it returned garbage, and 3BSD moved the read earlier.  `common/sys/setjmp.s`
 carries both, and under `--universe=32v` `longjmp` is still broken -- faithfully
 (the suite asserts it: 32V delivers garbage, 3BSD delivers the value).
+
+## Generated stubs
+
+A pure syscall stub is nothing but `chmk` and an error check; the only thing
+that varies between releases is the number.  So they are not kept as files --
+`tools/mkstubs.py` generates them from
+[`numbers.tsv`](../vax11-apsim/docs/syscalls/numbers.tsv) for the `UNIVERSES`
+the library serves, into `build/stubs`.  A call whose number is the same across
+that set becomes a plain stub; one whose number *moved* (`stat` 18→38 at 4.2,
+`fstat` 28→62, `wait` in its hand-written form) becomes a single stub that
+dispatches on `__univ`.  Each generated stub was checked to disassemble
+identically to the hand-written one it replaced.  **Adding a universe is adding
+its column to the table** -- the numbers, and any mover's dispatch, fall out.
 
 ## Build notes
 
