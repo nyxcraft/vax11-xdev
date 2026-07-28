@@ -30,7 +30,7 @@ run() {
 	if ! "$CPP" $INC -Dvax "$tmp/t.c" 2>/dev/null | "$PCC" 2>"$tmp/e" > "$tmp/t.s"; then
 		bad "$name" "pcc: $(head -1 "$tmp/e")"; return; fi
 	"$AS" -o "$tmp/t.o" "$tmp/t.s" 2>/dev/null || { bad "$name" "as failed"; return; }
-	"$LD" -o "$tmp/t" "$CRT0" "$tmp/t.o" "$LIB" 2>"$tmp/e" \
+	"$LD" --universe=$univ -o "$tmp/t" "$CRT0" "$tmp/t.o" "$LIB" 2>"$tmp/e" \
 		|| { bad "$name" "ld: $(head -1 "$tmp/e")"; return; }
 	( cd "$tmp" && APSIM_KERNEL=$KERN "$SIM" "$tmp/t" >/dev/null 2>&1 ); got=$?
 	[ "$got" = "$want" ] && ok "$name" "runs under apsim $KERN -> $want" \
@@ -92,5 +92,17 @@ main() {
 	fflush(stdout);
 	exit(42);
 }'
+
+# __univ: ld stamps the era id, crt0 copies it into the cell, the program reads
+# it.  The value is apsim's kernel id for this universe.
+case $univ in
+32v)	uid=7  ;;
+3bsd)	uid=30 ;;
+4.2bsd)	uid=42 ;;
+4.3bsd)	uid=43 ;;
+*)	uid=0  ;;
+esac
+run univ $uid 'extern int __univ;
+main() { exit(__univ); }'
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

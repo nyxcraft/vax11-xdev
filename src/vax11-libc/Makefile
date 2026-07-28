@@ -52,7 +52,8 @@ $(LIB): $(OBJS)
 	$(AR) r -f bsd-portable $(LIB) $(OBJS)
 	$(RANLIB) $(LIB)
 
-$(CRT0): abi/$(UNIV)/csu/crt0.s | $(OBJ)
+# one crt0 for every universe; it reads the __univ flag ld stamps in
+$(CRT0): common/csu/crt0.s | $(OBJ)
 	$(AS) -o $@ $<
 
 check: all
