@@ -18,6 +18,52 @@
  */
 
 #include "apsim.h"
+#include "universe.h"
+
+/* The shared universe table (src/common/universes.tsv), projected to what apsim
+ * needs: a canonical universe name -> its Kern era and personality flag. */
+static const struct { const char *name; int kern; enum univ_flag flag; } UnivTab[] = {
+#define X(n, id, k, f, r, d) { n, k, f },
+	UNIVERSE_TABLE(X)
+#undef X
+};
+static const struct { const char *alias, *canon; } UnivAlias[] = {
+#define X(a, c) { a, c },
+	UNIVERSE_ALIASES(X)
+#undef X
+};
+
+/* Resolve VAX11_UNIVERSE by canonical name or a period/historical alias and set
+ * Kern + the personality flag from the table.  Returns 1 on a match; 0 lets the
+ * caller fall back to lenient substring matching (for version-suffixed spellings
+ * like netbsd-10 that the table does not enumerate). */
+static int
+univ_apply(const char *name)
+{
+	const char *canon = name;
+	size_t i;
+
+	for (i = 0; i < sizeof UnivAlias / sizeof *UnivAlias; i++)
+		if (!strcmp(name, UnivAlias[i].alias)) {
+			canon = UnivAlias[i].canon;
+			break;
+		}
+	for (i = 0; i < sizeof UnivTab / sizeof *UnivTab; i++)
+		if (!strcmp(canon, UnivTab[i].name)) {
+			Kern = UnivTab[i].kern;
+			switch (UnivTab[i].flag) {
+			case UF_SYS3:	Ksys3 = 1; break;
+			case UF_SVR2:	Ksys3 = Ksvr2 = 1; break;
+			case UF_K44:	K44 = 1; break;
+			case UF_ULTRIX:	Kultrix = 1; break;
+			case UF_NET2:	Knet2 = 1; break;
+			case UF_NETBSD:	Knetbsd = ForceNetbsd = 1; break;
+			case UF_NONE:	break;
+			}
+			return 1;
+		}
+	return 0;
+}
 
 int
 main(int argc, char **argv)
@@ -77,10 +123,12 @@ main(int argc, char **argv)
 	if (g)
 		Ggid = atoi(g);
 
-	char *k = getenv("APSIM_KERNEL"); /* emulated-kernel era -> ABI defaults */
+	char *k = getenv("VAX11_UNIVERSE"); /* the universe -> emulated-kernel ABI */
 
 	if (!k || strstr(k, "auto"))
 		KernAuto = 1; /* default: auto-detect per image */
+	else if (univ_apply(k))
+		; /* a canonical/alias name: Kern and the flag came from the table */
 	else if (strstr(k, "netbsd") || strstr(k, "nbsd")) {
 		Knetbsd = 1;
 		ForceNetbsd = 1;
@@ -100,20 +148,19 @@ main(int argc, char **argv)
 		Kern = 43;
 	} /* Net/2, and 4.3-Reno with it: Net/2 IS Reno's table less execv(11)
 	   * and quota(149), with 82 respelled setpgid -- and both are already
-	   * canonical here, so one personality serves both.  The two releases
-	   * agree on every shape as well: dev_t short, off_t long, st_flags and
-	   * st_gen in 4.2's spares, u_short d_namlen.
+	   * canonical here, so one universe serves both.  The two releases agree
+	   * on every shape as well: dev_t short, off_t long, st_flags and st_gen
+	   * in 4.2's spares, u_short d_namlen.
 	   *
-	   * Net/1 is deliberately NOT a personality.  It is the networking
-	   * release: the socket layer (uipc_*.c), the resolver and the network
-	   * programs, with no sys/syscall.h, no sysent[] and no syscall stubs
-	   * of its own.  It runs on a 4.3BSD kernel, so its numbering is 4.3's
-	   * and APSIM_KERNEL=4.3 is the right answer for a Net/1 binary.
+	   * Net/1 is deliberately NOT a universe.  It is the networking release:
+	   * the socket layer (uipc_*.c), the resolver and the network programs,
+	   * with no sys/syscall.h, no sysent[] and no syscall stubs of its own.
+	   * It runs on a 4.3BSD kernel, so its numbering is 4.3's and
+	   * VAX11_UNIVERSE=bsd43 is the right answer for a Net/1 binary.
 	   */
 	else if (strstr(k, "4.4") || strstr(k, "44") || strstr(k, "lite")) {
 		K44 = 1;
 		Kern = 44;
-		K44lite2 = (strstr(k, "lite2") || strstr(k, "4.4.2")) != 0;
 	} /* 4.4BSD (== Lite1; Lite2 differs only in shmsys/undelete) */
 	else if (strstr(k, "4.3") || strstr(k, "43"))
 		Kern = 43;
@@ -125,6 +172,10 @@ main(int argc, char **argv)
 		Kern = 30; /* 3bsd */
 	else if (strstr(k, "v7") || strstr(k, "V7"))
 		Kern = 7;
+
+	/* Lite2 (4.4BSD-Lite2) refines the 4.4 selection from either path. */
+	if (K44 && k)
+		K44lite2 = (strstr(k, "lite2") || strstr(k, "4.4.2")) != 0;
 
 	char *df = getenv("APSIM_DIRFMT"); /* explicit directory format overrides the era */
 

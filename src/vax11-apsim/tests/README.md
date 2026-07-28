@@ -109,7 +109,7 @@ Rules that matter:
   pass even when the emulator is wrong. Prefer exact hand-computed results,
   algebraic invariants (round-trips, commutativity, identities), and
   cross-width/cross-type consistency.
-- **Run with `APSIM_KERNEL=netbsd`** so `chmk $4`/`chmk $1` (write/exit) use
+- **Run with `VAX11_UNIVERSE=netbsd`** so `chmk $4`/`chmk $1` (write/exit) use
   the expected ABI.
 - The CISC string/decimal ops clobber `R0`-`R5`; keep saved state in
   `R6`-`R11`.

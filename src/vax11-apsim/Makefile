@@ -69,7 +69,7 @@ TARGET = $(BIN)/vax11-apsim
 # tables; the rest are the kernel-side subsystems.
 OBJS = apsim.o apsim_core.o apsim_signal.o apsim_lwp.o apsim_io.o \
        apsim_syscall.o apsim_call.o apsim_load.o apsim_loadparse.o
-HDRS = apsim.h apsim_loadparse.h $(COMMON)/vaxisa.h $(COMMON)/vaxfp.h \
+HDRS = apsim.h apsim_loadparse.h $(COMMON)/universe.h $(COMMON)/vaxisa.h $(COMMON)/vaxfp.h \
        $(COMMON)/instrs $(COMMON)/instrs.esc
 
 all: $(TARGET)

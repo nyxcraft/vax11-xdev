@@ -20,7 +20,7 @@
  *        by lseek(199) SEEK_END
  *
  * r11 holds the running test id; on failure it becomes the exit code.  Prints
- * exactly "ok".  Requires APSIM_KERNEL=netbsd; the ENOSYS check logs a
+ * exactly "ok".  Requires VAX11_UNIVERSE=netbsd; the ENOSYS check logs a
  * diagnostic, so run with stderr discarded.
  */
 	.text

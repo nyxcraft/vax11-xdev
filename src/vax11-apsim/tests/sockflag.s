@@ -22,7 +22,7 @@
  * O_NONBLOCK=4.
  *
  * r11 holds the running test id; on failure it becomes the exit code.  Prints
- * exactly "ok".  Requires APSIM_KERNEL=netbsd and APSIM_NET=1.
+ * exactly "ok".  Requires VAX11_UNIVERSE=netbsd and APSIM_NET=1.
  */
 	.text
 	.globl	_main

@@ -19,7 +19,7 @@
  *
  * apsim reports an unhandled fatal guest signal s as exit 128+s, so the expected
  * outcome of the whole program is 139 (SIGSEGV).  Reaching either exit means the
- * check was suppressed.  Run with APSIM_KERNEL=netbsd.
+ * check was suppressed.  Run with VAX11_UNIVERSE=netbsd.
  *
  * ucontext (vax,104B): flags@0, gregs@36 (pc@96, sp@92); _UC_CPU=0x04.
  * pipe2=453, read=3, _lwp_create=309.

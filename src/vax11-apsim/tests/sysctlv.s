@@ -22,7 +22,7 @@
  *
  * __sysctl(name, namelen, oldp, oldlenp, newp, newlen).  r11 holds the check
  * id; on failure it becomes the exit code.  Prints exactly "ok".
- * Requires APSIM_KERNEL=netbsd.
+ * Requires VAX11_UNIVERSE=netbsd.
  */
 	.text
 	.globl	_main

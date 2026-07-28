@@ -21,7 +21,7 @@
  *
  * CTLTYPE_NODE=1, CTLTYPE_STRING=3, SYSCTL_VERSION=0x01000000,
  * CTLFLAG_PERMANENT=0x200; NetBSD ENOMEM=12.  r11 holds the check id; on
- * failure it becomes the exit code.  Prints exactly "ok".  APSIM_KERNEL=netbsd.
+ * failure it becomes the exit code.  Prints exactly "ok".  VAX11_UNIVERSE=netbsd.
  */
 	.text
 	.globl	_main

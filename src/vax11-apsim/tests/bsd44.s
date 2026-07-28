@@ -1,4 +1,4 @@
-/* 4.4BSD personality probe (APSIM_KERNEL=4.4).
+/* 4.4BSD personality probe (VAX11_UNIVERSE=4.4).
  *
  * 4.4 renumbered the syscall table harder than any release since V7, and the
  * dangerous part is not the calls it added -- those just fail -- but the ones

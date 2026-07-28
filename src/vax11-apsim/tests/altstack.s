@@ -37,7 +37,7 @@
  * SA_ONSTACK is sa_flags bit 0 in apsim's encoding (Gsig_onstack).
  *
  * r11 holds the check id; on failure it becomes the exit code.  Prints exactly
- * "ok".  Requires APSIM_KERNEL=netbsd.
+ * "ok".  Requires VAX11_UNIVERSE=netbsd.
  */
 	.text
 	.globl	_main

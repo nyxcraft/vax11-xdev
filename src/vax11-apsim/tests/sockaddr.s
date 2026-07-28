@@ -20,7 +20,7 @@
  * AF_LOCAL=1, AF_INET=2.  The socket is bound at "sockad.tmp" in the CWD (the
  * suite's *.tmp are gitignored); it is unlinked on every exit path.  r11 holds
  * the check id; on failure it becomes the exit code.  Prints exactly "ok".
- * Requires APSIM_KERNEL=netbsd and APSIM_NET=1.
+ * Requires VAX11_UNIVERSE=netbsd and APSIM_NET=1.
  */
 	.text
 	.globl	_main

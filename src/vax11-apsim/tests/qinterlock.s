@@ -39,7 +39,7 @@
  * moves with the text size and cannot be relied on.
  *
  * r11 holds the case id; on failure it becomes the exit code (offset by 20 for
- * a fault case that did not fault).  Prints exactly "ok".  APSIM_KERNEL=netbsd.
+ * a fault case that did not fault).  Prints exactly "ok".  VAX11_UNIVERSE=netbsd.
  */
 	.text
 	.globl	_main

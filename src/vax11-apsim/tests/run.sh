@@ -74,7 +74,7 @@ fi
 # arrive via the host SysV segment the guest page table points into
 "$AS" -o "$here/svr2shm.out" "$here/svr2shm.s"
 printf '%-8s ' shm
-if out=$(APSIM_KERNEL=svr2 timeout 15 "$APSIM" "$here/svr2shm.out" 2>&1) && [ "$out" = "ok" ]; then
+if out=$(VAX11_UNIVERSE=svr2 timeout 15 "$APSIM" "$here/svr2shm.out" 2>&1) && [ "$out" = "ok" ]; then
 	echo "ok    cross-process shmat (host SysV pages in the guest table)"
 else
 	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
@@ -89,14 +89,14 @@ fi
 printf '%-8s ' bsd44
 b44=ok
 for k in 4.4 lite1 lite2; do
-	out=$(APSIM_KERNEL=$k timeout 15 "$APSIM" "$here/bsd44.out" 2>&1)
-	[ "$out" = "ok" ] || { b44="FAIL under APSIM_KERNEL=$k: $out"; break; }
+	out=$(VAX11_UNIVERSE=$k timeout 15 "$APSIM" "$here/bsd44.out" 2>&1)
+	[ "$out" = "ok" ] || { b44="FAIL under VAX11_UNIVERSE=$k: $out"; break; }
 done
 if [ "$b44" = ok ]; then
 	for k in 4.3 netbsd svr2 ultrix; do
-		out=$(APSIM_KERNEL=$k timeout 15 "$APSIM" "$here/bsd44.out" 2>&1 || true)
+		out=$(VAX11_UNIVERSE=$k timeout 15 "$APSIM" "$here/bsd44.out" 2>&1 || true)
 		case $out in
-		*ok*) b44="FAIL: 4.4 numbering honoured under APSIM_KERNEL=$k"; break;;
+		*ok*) b44="FAIL: 4.4 numbering honoured under VAX11_UNIVERSE=$k"; break;;
 		esac
 	done
 fi
@@ -113,7 +113,7 @@ fi
 # print "bad".
 "$AS" -o "$here/bsd44dir.out" "$here/bsd44dir.s"
 printf '%-8s ' bsd44dir
-if out=$(APSIM_KERNEL=4.4 timeout 15 "$APSIM" "$here/bsd44dir.out" 2>&1) && [ "$out" = "ok" ]; then
+if out=$(VAX11_UNIVERSE=4.4 timeout 15 "$APSIM" "$here/bsd44dir.out" 2>&1) && [ "$out" = "ok" ]; then
 	echo "ok    getdirentries d_type/d_namlen split, quad lseek + ftruncate"
 else
 	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
@@ -129,14 +129,14 @@ fi
 printf '%-8s ' net2
 n2=ok
 for k in net2 reno; do
-	out=$(APSIM_KERNEL=$k timeout 15 "$APSIM" "$here/net2.out" 2>&1)
-	[ "$out" = "ok" ] || { n2="FAIL under APSIM_KERNEL=$k: $out"; break; }
+	out=$(VAX11_UNIVERSE=$k timeout 15 "$APSIM" "$here/net2.out" 2>&1)
+	[ "$out" = "ok" ] || { n2="FAIL under VAX11_UNIVERSE=$k: $out"; break; }
 done
 if [ "$n2" = ok ]; then
 	for k in 4.3 4.4 netbsd ultrix; do
-		out=$(APSIM_KERNEL=$k timeout 15 "$APSIM" "$here/net2.out" 2>&1 || true)
+		out=$(VAX11_UNIVERSE=$k timeout 15 "$APSIM" "$here/net2.out" 2>&1 || true)
 		case $out in
-		*ok*) n2="FAIL: Net/2 numbering honoured under APSIM_KERNEL=$k"; break;;
+		*ok*) n2="FAIL: Net/2 numbering honoured under VAX11_UNIVERSE=$k"; break;;
 		esac
 	done
 fi
@@ -151,7 +151,7 @@ fi
 # bare malloc + 268M-iteration guest-read fill loop the unfixed path took.
 "$AS" -o "$here/allocbig.out" "$here/allocbig.s"
 printf '%-8s ' allocbig
-if out=$(APSIM_KERNEL=svr2 timeout 15 "$APSIM" "$here/allocbig.out" 2>&1) && [ "$out" = "ok" ]; then
+if out=$(VAX11_UNIVERSE=svr2 timeout 15 "$APSIM" "$here/allocbig.out" 2>&1) && [ "$out" = "ok" ]; then
 	echo "ok    oversized guest semop nsops -> EINVAL, not a giant malloc/crash"
 else
 	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
@@ -182,7 +182,7 @@ for t in "lwp:create+exit+wait (shared memory across LWPs)" \
 	nm=${t%%:*}; desc=${t#*:}
 	"$AS" -o "$here/$nm.out" "$here/$nm.s"
 	printf '%-8s ' "$nm"
-	if out=$(APSIM_KERNEL=netbsd timeout 40 "$APSIM" "$here/$nm.out" 2>&1) && [ "$out" = "ok" ]; then
+	if out=$(VAX11_UNIVERSE=netbsd timeout 40 "$APSIM" "$here/$nm.out" 2>&1) && [ "$out" = "ok" ]; then
 		echo "ok    $desc"
 	else echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1; fi
 done
@@ -191,7 +191,7 @@ done
 # a faithful VAX sets V and keeps running.  Guards against that host crash.
 "$AS" -o "$here/divovf.out" "$here/divovf.s"
 printf '%-8s ' divovf
-if out=$(APSIM_KERNEL=netbsd timeout 10 "$APSIM" "$here/divovf.out" 2>&1) && [ "$out" = "ok" ]; then
+if out=$(VAX11_UNIVERSE=netbsd timeout 10 "$APSIM" "$here/divovf.out" 2>&1) && [ "$out" = "ok" ]; then
 	echo "ok    divl2/ediv INT_MIN/-1 set V instead of trapping (no host SIGFPE)"
 else echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1; fi
 
@@ -225,7 +225,7 @@ for t in "arithovf:signed overflow wraps and sets V (the -fwrapv contract)" \
 	nm=${t%%:*}; desc=${t#*:}
 	"$AS" -o "$here/$nm.out" "$here/$nm.s"
 	printf '%-8s ' "$nm"
-	if out=$(APSIM_KERNEL=netbsd timeout 10 "$APSIM" "$here/$nm.out" 2>&1) && [ "$out" = "ok" ]; then
+	if out=$(VAX11_UNIVERSE=netbsd timeout 10 "$APSIM" "$here/$nm.out" 2>&1) && [ "$out" = "ok" ]; then
 		echo "ok    $desc"
 	else echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1; fi
 done
@@ -234,7 +234,7 @@ done
 # killed by SIGKILL, promptly).  A timeout (124) would mean the read never woke.
 "$AS" -o "$here/lwpwake.out" "$here/lwpwake.s"
 printf '%-8s ' lwpwake
-rc=0; APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/lwpwake.out" >/dev/null 2>&1 || rc=$?
+rc=0; VAX11_UNIVERSE=netbsd timeout 15 "$APSIM" "$here/lwpwake.out" >/dev/null 2>&1 || rc=$?
 if [ "$rc" = 137 ]; then
 	echo "ok    _lwp_kill(SIGKILL) interrupts a target blocked in a host read"
 else echo "FAIL  (rc=$rc; 124=timeout means the blocked read was not interrupted)"; fail=1; fi
@@ -245,7 +245,7 @@ else echo "FAIL  (rc=$rc; 124=timeout means the blocked read was not interrupted
 # is terminated by SIG_DFL before printing.
 "$AS" -o "$here/forkpend.out" "$here/forkpend.s"
 printf '%-8s ' forkpend
-if out=$(APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/forkpend.out" 2>&1) && [ "$out" = "ok" ]; then
+if out=$(VAX11_UNIVERSE=netbsd timeout 15 "$APSIM" "$here/forkpend.out" 2>&1) && [ "$out" = "ok" ]; then
 	echo "ok    fork child starts with an empty pending-signal set"
 else
 	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
@@ -260,7 +260,7 @@ fi
 printf '%-8s ' nbabi
 # stderr is discarded (the ENOSYS probe logs an expected diagnostic there), but
 # the exit status IS required: a probe that prints "ok" then crashes must fail.
-rc=0; out=$(APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/nbabi.out" 2>/dev/null) || rc=$?
+rc=0; out=$(VAX11_UNIVERSE=netbsd timeout 15 "$APSIM" "$here/nbabi.out" 2>/dev/null) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    NetBSD getppid(39) and unimplemented-syscall ENOSYS"
 else
@@ -274,7 +274,7 @@ fi
 # getsockname/getpeername/recvfrom exercise the rest.  Needs sockets (APSIM_NET).
 "$AS" -o "$here/nbsock.out" "$here/nbsock.s"
 printf '%-8s ' nbsock
-rc=0; out=$(APSIM_NET=1 APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/nbsock.out" 2>/dev/null) || rc=$?
+rc=0; out=$(APSIM_NET=1 VAX11_UNIVERSE=netbsd timeout 15 "$APSIM" "$here/nbsock.out" 2>/dev/null) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    NetBSD sockets 27-32 (recvmsg/sendmsg SCM_RIGHTS, recvfrom, get{sock,peer}name)"
 else
@@ -287,7 +287,7 @@ fi
 # survived exec.  Both now share one personality-aware translator.
 "$AS" -o "$here/openflag.out" "$here/openflag.s"
 printf '%-8s ' openflag
-rc=0; out=$(cd "$here" && APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/openflag.out" 2>&1) || rc=$?
+rc=0; out=$(cd "$here" && VAX11_UNIVERSE=netbsd timeout 15 "$APSIM" "$here/openflag.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    open/openat agree on O_CLOEXEC, O_DIRECTORY, O_NOFOLLOW"
 else
@@ -299,7 +299,7 @@ fi
 # SysV O_CREAT outright and creating a file through open(2) failed with ENOENT.
 "$AS" -o "$here/openflagv.out" "$here/openflagv.s"
 printf '%-8s ' openflgv
-rc=0; out=$(cd "$here" && APSIM_KERNEL=svr2 timeout 15 "$APSIM" "$here/openflagv.out" 2>&1) || rc=$?
+rc=0; out=$(cd "$here" && VAX11_UNIVERSE=svr2 timeout 15 "$APSIM" "$here/openflagv.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    System V open flag values (O_CREAT/O_TRUNC/O_EXCL at 0400/01000/02000)"
 else
@@ -313,7 +313,7 @@ fi
 # addrlen contract on a short buffer.
 "$AS" -o "$here/sockaddr.out" "$here/sockaddr.s"
 printf '%-8s ' sockaddr
-rc=0; out=$(cd "$here" && APSIM_NET=1 APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/sockaddr.out" 2>&1) || rc=$?
+rc=0; out=$(cd "$here" && APSIM_NET=1 VAX11_UNIVERSE=netbsd timeout 15 "$APSIM" "$here/sockaddr.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    AF_UNIX getsockname path + in/out addrlen; AF_INET unchanged"
 else
@@ -326,7 +326,7 @@ fi
 # through raw too, mapping NetBSD's AF_INET6(24) onto Linux's AF_PPPOX.
 "$AS" -o "$here/sockflag.out" "$here/sockflag.s"
 printf '%-8s ' sockflag
-rc=0; out=$(APSIM_NET=1 APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/sockflag.out" 2>&1) || rc=$?
+rc=0; out=$(APSIM_NET=1 VAX11_UNIVERSE=netbsd timeout 15 "$APSIM" "$here/sockflag.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    socket/socketpair SOCK_CLOEXEC|SOCK_NONBLOCK; unknown family refused"
 else
@@ -340,7 +340,7 @@ fi
 # the ENOSYS check logs a diagnostic.
 "$AS" -o "$here/nbsysc.out" "$here/nbsysc.s"
 printf '%-8s ' nbsysc
-rc=0; out=$(cd "$here" && APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/nbsysc.out" 2>/dev/null) || rc=$?
+rc=0; out=$(cd "$here" && VAX11_UNIVERSE=netbsd timeout 15 "$APSIM" "$here/nbsysc.out" 2>/dev/null) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    NetBSD get/setlogin, compat->ENOSYS, __syscall, getrandom, trunc64"
 else
@@ -366,7 +366,7 @@ fi
 # Each runs in a forked child that must die from the fault.
 "$AS" -o "$here/resmode.out" "$here/resmode.s"
 printf '%-8s ' resmode
-rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/resmode.out" 2>/dev/null) || rc=$?
+rc=0; out=$(VAX11_UNIVERSE=netbsd timeout 20 "$APSIM" "$here/resmode.out" 2>/dev/null) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    reserved addressing modes/operands fault; INDEX range traps (7 cases)"
 else
@@ -379,7 +379,7 @@ fi
 # too-small-buffer path a caller uses to size its allocation.
 "$AS" -o "$here/sysctlq.out" "$here/sysctlq.s"
 printf '%-8s ' sysctlq
-rc=0; out=$(APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/sysctlq.out" 2>/dev/null) || rc=$?
+rc=0; out=$(VAX11_UNIVERSE=netbsd timeout 15 "$APSIM" "$here/sysctlq.out" 2>/dev/null) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    sysctl CTL_QUERY enumeration (sysctlbyname / sysctl -a)"
 else
@@ -392,7 +392,7 @@ fi
 # fscale in VM_LOADAVG.  Pin the values so a regression fails here.
 "$AS" -o "$here/sysctlv.out" "$here/sysctlv.s"
 printf '%-8s ' sysctlv
-rc=0; out=$(APSIM_KERNEL=netbsd timeout 15 "$APSIM" "$here/sysctlv.out" 2>/dev/null) || rc=$?
+rc=0; out=$(VAX11_UNIVERSE=netbsd timeout 15 "$APSIM" "$here/sysctlv.out" 2>/dev/null) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    sysctl divisors non-zero (FSCALE/CCPU/CLOCKRATE/LOADAVG/UVMEXP2)"
 else
@@ -405,7 +405,7 @@ fi
 # whose number differs; a fourth pins that a SHARED number is not remapped.
 "$AS" -o "$here/errno.out" "$here/errno.s"
 printf '%-8s ' errno
-rc=0; out=$(cd "$here" && APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/errno.out" 2>&1) || rc=$?
+rc=0; out=$(cd "$here" && VAX11_UNIVERSE=netbsd timeout 20 "$APSIM" "$here/errno.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    errno translated to NetBSD numbering (EAGAIN/ENOTEMPTY/ELOOP)"
 else
@@ -419,7 +419,7 @@ fi
 # accept.  Needs host IPv6 loopback.
 "$AS" -o "$here/sock6.out" "$here/sock6.s"
 printf '%-8s ' sock6
-rc=0; out=$(cd "$here" && APSIM_NET=1 APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/sock6.out" 2>&1) || rc=$?
+rc=0; out=$(cd "$here" && APSIM_NET=1 VAX11_UNIVERSE=netbsd timeout 20 "$APSIM" "$here/sock6.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    AF_INET6 sockets and sockaddr_in6; paccept(2)"
 else
@@ -432,7 +432,7 @@ fi
 # take SIGSEGV for a wild pointer (exit 128+11 = 139).
 "$AS" -o "$here/lwpfault.out" "$here/lwpfault.s"
 printf '%-8s ' lwpfault
-rc=0; APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/lwpfault.out" >/dev/null 2>&1 || rc=$?
+rc=0; VAX11_UNIVERSE=netbsd timeout 20 "$APSIM" "$here/lwpfault.out" >/dev/null 2>&1 || rc=$?
 if [ "$rc" = 139 ]; then
 	echo "ok    a sibling parked in a syscall does not disable memory checking"
 else
@@ -446,7 +446,7 @@ fi
 # memory and only base+index*size is real, so a spurious base read is a SIGSEGV.
 "$AS" -o "$here/addrmode.out" "$here/addrmode.s"
 printf '%-8s ' addrmode
-rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/addrmode.out" 2>&1) || rc=$?
+rc=0; out=$(VAX11_UNIVERSE=netbsd timeout 20 "$APSIM" "$here/addrmode.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    addressing modes: index scaling, side effects, no spurious base read"
 else
@@ -460,7 +460,7 @@ fi
 # architecture, not from apsim's output.
 "$AS" -o "$here/intwb.out" "$here/intwb.s"
 printf '%-8s ' intwb
-rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/intwb.out" 2>&1) || rc=$?
+rc=0; out=$(VAX11_UNIVERSE=netbsd timeout 20 "$APSIM" "$here/intwb.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    word/byte ALU codes, callg, octaword moves, G/H converts"
 else
@@ -474,7 +474,7 @@ fi
 # demand-zero memory (bss, deep stack) still does NOT fault.
 "$AS" -o "$here/memfault.out" "$here/memfault.s"
 printf '%-8s ' memfault
-rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/memfault.out" 2>/dev/null) || rc=$?
+rc=0; out=$(VAX11_UNIVERSE=netbsd timeout 20 "$APSIM" "$here/memfault.out" 2>/dev/null) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    wild guest address -> SIGSEGV; bss and stack still demand-zero"
 else
@@ -488,7 +488,7 @@ fi
 # the link displacement.
 "$AS" -o "$here/qinterlock.out" "$here/qinterlock.s"
 printf '%-8s ' qintlk
-rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/qinterlock.out" 2>/dev/null) || rc=$?
+rc=0; out=$(VAX11_UNIVERSE=netbsd timeout 20 "$APSIM" "$here/qinterlock.out" 2>/dev/null) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    interlocked queues: alignment/alias faults, busy interlock -> C"
 else
@@ -501,7 +501,7 @@ fi
 # ignore respectively, the last being silently wrong arithmetic.
 "$AS" -o "$here/fpexc.out" "$here/fpexc.s"
 printf '%-8s ' fpexc
-rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/fpexc.out" 2>/dev/null) || rc=$?
+rc=0; out=$(VAX11_UNIVERSE=netbsd timeout 20 "$APSIM" "$here/fpexc.out" 2>/dev/null) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    FP reserved-operand/overflow/div0 fault; EMOD multiplier extension"
 else
@@ -527,7 +527,7 @@ fi
 # procedure entry mask, which is how a compiler turns overflow checking on.
 "$AS" -o "$here/pswtrap.out" "$here/pswtrap.s"
 printf '%-8s ' pswtrap
-rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/pswtrap.out" 2>&1) || rc=$?
+rc=0; out=$(VAX11_UNIVERSE=netbsd timeout 20 "$APSIM" "$here/pswtrap.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    IV/DV/FU/T: entry-mask enables, arithmetic traps, trace fault"
 else
@@ -541,7 +541,7 @@ fi
 # emulator abort out from under it.  Also runs rei, which apsim does implement.
 "$AS" -o "$here/privop.out" "$here/privop.s"
 printf '%-8s ' privop
-rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/privop.out" 2>&1) || rc=$?
+rc=0; out=$(VAX11_UNIVERSE=netbsd timeout 20 "$APSIM" "$here/privop.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    halt/ldpctx/svpctx/prober/probew/chm[esu]/mtpr/mfpr/xfc/bug[wl] fault; rei runs"
 else
@@ -555,7 +555,7 @@ fi
 # Audits all twelve members against a dirfd that is not the cwd.
 "$AS" -o "$here/atfam.out" "$here/atfam.s"
 printf '%-8s ' atfam
-rc=0; out=$(cd "$here" && APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/atfam.out" 2>&1) || rc=$?
+rc=0; out=$(cd "$here" && VAX11_UNIVERSE=netbsd timeout 20 "$APSIM" "$here/atfam.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    *at dirfd resolution and AT_* flag translation (12 members)"
 else
@@ -568,7 +568,7 @@ fi
 # it never reported SS_ONSTACK, which is the one question the call answers.
 "$AS" -o "$here/altstack.out" "$here/altstack.s"
 printf '%-8s ' altstack
-rc=0; out=$(APSIM_KERNEL=netbsd timeout 20 "$APSIM" "$here/altstack.out" 2>&1) || rc=$?
+rc=0; out=$(VAX11_UNIVERSE=netbsd timeout 20 "$APSIM" "$here/altstack.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    sigaltstack query/restore, SS_ONSTACK, EPERM while on it"
 else
@@ -589,7 +589,7 @@ printf '%-8s ' ttoumask
 # under `make SAN=1' ("Running thread was not suspended"), and that is a note
 # about the run, not output from the guest.  Checking rc AND stdout keeps the
 # assertion exact without letting the note fail it.
-rc=0; out=$(APSIM_KERNEL=netbsd timeout 40 "$APSIM" "$here/ttoumask.out" 2>/dev/null) || rc=$?
+rc=0; out=$(VAX11_UNIVERSE=netbsd timeout 40 "$APSIM" "$here/ttoumask.out" 2>/dev/null) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    blocked tty stop signals stay pending, and stay per-LWP"
 else
@@ -605,7 +605,7 @@ fi
 # does not fail, it hangs, so the timeout is the assertion.
 "$AS" -o "$here/fifolwp.out" "$here/fifolwp.s"
 printf '%-8s ' fifolwp
-rc=0; out=$(cd "$here" && APSIM_KERNEL=netbsd timeout 25 "$APSIM" "$here/fifolwp.out" 2>/dev/null) || rc=$?
+rc=0; out=$(cd "$here" && VAX11_UNIVERSE=netbsd timeout 25 "$APSIM" "$here/fifolwp.out" 2>/dev/null) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    open() releases the GIL; two LWPs open opposite ends of a FIFO"
 else
@@ -622,7 +622,7 @@ fi
 "$AS" -o "$here/ultrix.out" "$here/ultrix.s"
 "$AS" -o "$here/nbmisc.out" "$here/nbmisc.s"
 printf '%-8s ' nbmisc
-rc=0; out=$(cd "$here" && APSIM_KERNEL=netbsd \
+rc=0; out=$(cd "$here" && VAX11_UNIVERSE=netbsd \
             timeout 20 "$APSIM" "$here/nbmisc.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    sbrk, mincore, uuidgen, preadv/pwritev, dup3, fallocate, mkfifo"
@@ -632,7 +632,7 @@ fi
 
 "$AS" -o "$here/ultrixgate.out" "$here/ultrixgate.s"
 printf '%-8s ' ultrixgt
-rc=0; out=$(cd "$here" && APSIM_KERNEL=4.3 \
+rc=0; out=$(cd "$here" && VAX11_UNIVERSE=4.3 \
             timeout 20 "$APSIM" "$here/ultrixgate.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    the Ultrix-only numbers stay ENOSYS under another personality"
@@ -641,7 +641,7 @@ else
 fi
 
 printf '%-8s ' ultrix
-rc=0; out=$(cd "$here" && APSIM_KERNEL=ultrix APSIM_DOMAIN=apsim.test \
+rc=0; out=$(cd "$here" && VAX11_UNIVERSE=ultrix APSIM_DOMAIN=apsim.test \
             timeout 20 "$APSIM" "$here/ultrix.out" 2>&1) || rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then
 	echo "ok    Ultrix syscalls: uname, getdirentries, getmnt, System V IPC, sigpending, lockf, ustat -- gated to the personality"
@@ -660,7 +660,7 @@ for t in intalu intcvt fpfd fpgh fpghx cistr cidec cibit ctrl vec vecfp vecexc v
 	# the status instead of aborting the whole harness before the diagnostic; a
 	# pass now requires BOTH exit 0 AND "ok" (a probe that prints ok then crashes
 	# must fail).
-	rc=0; out=$(APSIM_KERNEL=netbsd timeout 30 "$APSIM" "$here/$t.out" 2>&1) || rc=$?
+	rc=0; out=$(VAX11_UNIVERSE=netbsd timeout 30 "$APSIM" "$here/$t.out" 2>&1) || rc=$?
 	printf '%-8s ' "$t"
 	if [ "$rc" -eq 0 ] && [ "$out" = ok ]; then echo "ok"
 	else echo "FAIL (exit $rc)"; echo "$out" | sed 's/^/    /'; fail=1; fi

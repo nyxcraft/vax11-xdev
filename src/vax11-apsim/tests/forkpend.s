@@ -8,7 +8,7 @@
  * exits 0.  The parent just reaps and exits; only the surviving child writes.
  *
  * NetBSD signal numbering: SIGUSR1 = 30, so the sigset_t bit is 1<<29 in word 0.
- * Requires APSIM_KERNEL=netbsd.
+ * Requires VAX11_UNIVERSE=netbsd.
  */
 	.text
 	.globl	_main

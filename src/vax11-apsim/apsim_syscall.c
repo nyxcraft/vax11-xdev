@@ -2003,7 +2003,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
-		/* ---- System V IPC (APSIM_KERNEL=svr2): all reserved/nosys in BSD ---- */
+		/* ---- System V IPC (VAX11_UNIVERSE=svr2): all reserved/nosys in BSD ---- */
 
 		case 160: /* Ultrix plock(op) -- same call, its own number */
 		case 45:  /* lock/plock(flag) -- lock process in memory (needs privilege) */

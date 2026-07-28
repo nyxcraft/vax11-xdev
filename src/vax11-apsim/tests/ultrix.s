@@ -81,7 +81,7 @@
  * ENOTDIR 20, EINVAL 22.  4.2 numbering: exit=1 write=4 open=5 close=6 creat=8
  * unlink=10 mkdir=136 rmdir=137.  r11 holds the check id; on failure it becomes
  * the exit code.  Prints exactly "ok".
- * Requires APSIM_KERNEL=ultrix and APSIM_DOMAIN=apsim.test.
+ * Requires VAX11_UNIVERSE=ultrix and APSIM_DOMAIN=apsim.test.
  */
 	.text
 	.globl	_main

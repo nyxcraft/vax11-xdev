@@ -19,7 +19,7 @@
  * NetBSD errnos: ENOTDIR 20, ELOOP 62.
  *
  * r11 holds the running test id; on failure it becomes the exit code.  Prints
- * exactly "ok".  Requires APSIM_KERNEL=netbsd.
+ * exactly "ok".  Requires VAX11_UNIVERSE=netbsd.
  */
 	.text
 	.globl	_main

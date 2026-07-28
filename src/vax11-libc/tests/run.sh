@@ -33,7 +33,7 @@ run() {
 	"$AS" -o "$tmp/t.o" "$tmp/t.s" 2>/dev/null || { bad "$name" "as failed"; return; }
 	"$LD" --universe=$univ -o "$tmp/t" "$CRT0" "$tmp/t.o" "$LIB" 2>"$tmp/e" \
 		|| { bad "$name" "ld: $(head -1 "$tmp/e")"; return; }
-	( cd "$tmp" && APSIM_KERNEL=$KERN "$SIM" "$tmp/t" >/dev/null 2>&1 ); got=$?
+	( cd "$tmp" && VAX11_UNIVERSE=$KERN "$SIM" "$tmp/t" >/dev/null 2>&1 ); got=$?
 	[ "$got" = "$want" ] && ok "$name" "runs under apsim $KERN -> $want" \
 			     || bad "$name" "got $got, wanted $want"
 }

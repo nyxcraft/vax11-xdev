@@ -53,7 +53,7 @@
  *
  * The probe builds its own scratch tree under the cwd and removes it as it
  * goes.  r11 holds the check id; on failure it becomes the exit code.  Prints
- * exactly "ok".  Requires APSIM_KERNEL=netbsd.
+ * exactly "ok".  Requires VAX11_UNIVERSE=netbsd.
  */
 	.text
 	.globl	_main

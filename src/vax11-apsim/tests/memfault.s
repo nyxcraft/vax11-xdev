@@ -34,7 +34,7 @@
  * apsim reports an unhandled fatal guest signal s as exit 128+s, so SIGSEGV(11)
  * is 139.  r11 holds the case id; on failure it becomes the exit code (offset by
  * 20 for a fault case that did not fault).  Prints exactly "ok".
- * Run with APSIM_KERNEL=netbsd.
+ * Run with VAX11_UNIVERSE=netbsd.
  */
 	.text
 	.globl	_main

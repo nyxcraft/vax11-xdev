@@ -19,7 +19,7 @@
  *
  * semsys(53) dispatch (SVR2 sem.c): calls[] index -> {semctl=0, semget=1,
  * semop=2}; the guard fires regardless of whether the semid is valid, because
- * it precedes the real semop().  Requires APSIM_KERNEL=svr2.
+ * it precedes the real semop().  Requires VAX11_UNIVERSE=svr2.
  */
 	.text
 	.globl	_main

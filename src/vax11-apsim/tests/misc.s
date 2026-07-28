@@ -16,7 +16,7 @@
  * R6-R11.  All long branches to `fail` use the jump (j*) forms.  Prints "ok".
  *
  * as:  ../../bin/vax11-as -o /tmp/misc.out tests/misc.s
- * run: APSIM_KERNEL=netbsd ../../bin/vax11-apsim /tmp/misc.out
+ * run: VAX11_UNIVERSE=netbsd ../../bin/vax11-apsim /tmp/misc.out
  */
 	.text
 	.globl	_main

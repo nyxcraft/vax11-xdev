@@ -41,7 +41,7 @@
  * SIGFPE(8) as 136; exptbl holds the expected code per case.  r11 holds the case
  * index; on failure it becomes the exit code (offset by 20 to tell a failed case
  * apart from a plain fork/wait error).  Prints exactly "ok".
- * Run with APSIM_KERNEL=netbsd.
+ * Run with VAX11_UNIVERSE=netbsd.
  */
 	.text
 	.globl	_main

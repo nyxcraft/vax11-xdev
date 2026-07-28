@@ -66,7 +66,7 @@
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <sys/prctl.h> /* PR_SET_NAME: guest program name -> /proc comm (ps) */
-#include <sys/ipc.h>   /* SysV IPC (APSIM_KERNEL=svr2): msgsys/semsys/shmsys */
+#include <sys/ipc.h>   /* SysV IPC (VAX11_UNIVERSE=svr2): msgsys/semsys/shmsys */
 #include <sys/msg.h>
 #include <sys/sem.h>
 #include <sys/shm.h>
@@ -303,12 +303,12 @@ extern int Gsig_onstack[32];
 extern int Gsig_reliable[32];
 extern int Guid, Ggid;
 extern int Kern, KernAuto, DirfmtExplicit;
-extern int K44;	     /* APSIM_KERNEL=4.4: the 4.4BSD renumbering (see apsim_syscall.c) */
+extern int K44;	     /* VAX11_UNIVERSE=4.4: the 4.4BSD renumbering (see apsim_syscall.c) */
 extern int K44lite2; /* ...specifically Lite2, which respells shmsys and adds undelete */
-extern int Knet2;    /* APSIM_KERNEL=net2: 4.4's numbering before the 188-204 move */
+extern int Knet2;    /* VAX11_UNIVERSE=net2: 4.4's numbering before the 188-204 move */
 extern int Knetbsd;
 extern int Ksvr2;
-extern int Kultrix; /* APSIM_KERNEL=ultrix: 4.2BSD + DEC's own additions */
+extern int Kultrix; /* VAX11_UNIVERSE=ultrix: 4.2BSD + DEC's own additions */
 extern const char *Urelease; /* APSIM_ULTRIX: the release uname(2) reports */
 extern int Ksys3;
 extern int LidNext;

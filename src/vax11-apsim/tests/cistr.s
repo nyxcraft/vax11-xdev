@@ -14,7 +14,7 @@
  * then the destination bytes.  Prints "ok".
  *
  * as:    ../../bin/vax11-as -o /tmp/cistr.out tests/cistr.s
- * run:   APSIM_KERNEL=netbsd ../../bin/vax11-apsim /tmp/cistr.out
+ * run:   VAX11_UNIVERSE=netbsd ../../bin/vax11-apsim /tmp/cistr.out
  */
 	.text
 	.globl	_main

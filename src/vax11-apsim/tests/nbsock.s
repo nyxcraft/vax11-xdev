@@ -18,7 +18,7 @@
  *     successful accept that yields fd 0.  Pushing data through it is what
  *     tells the two apart.
  *
- * Requires APSIM_KERNEL=netbsd and APSIM_NET=1.  Prints "ok".
+ * Requires VAX11_UNIVERSE=netbsd and APSIM_NET=1.  Prints "ok".
  */
 	.text
 	.globl	_main

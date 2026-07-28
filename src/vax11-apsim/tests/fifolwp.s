@@ -23,7 +23,7 @@
  * mkfifo=132 (mknod with S_IFIFO), open=5, close=6, read=3, write=4,
  * unlink=10, _lwp_create=309, _lwp_exit=310, _lwp_wait=312.
  * S_IFIFO=0010000.  r11 holds the check id; on failure it becomes the exit
- * code.  Prints exactly "ok".  Requires APSIM_KERNEL=netbsd.
+ * code.  Prints exactly "ok".  Requires VAX11_UNIVERSE=netbsd.
  */
 	.text
 	.globl	_main

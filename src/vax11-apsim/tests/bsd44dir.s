@@ -1,4 +1,4 @@
-/* 4.4BSD directory format and quad file offsets (APSIM_KERNEL=4.4).
+/* 4.4BSD directory format and quad file offsets (VAX11_UNIVERSE=4.4).
  *
  * Two pieces of marshalling that 4.4 changed and that fail SILENTLY rather
  * than loudly if apsim gets them wrong -- which is why they get their own

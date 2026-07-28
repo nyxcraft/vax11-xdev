@@ -39,7 +39,7 @@
  *
  * __sigaction_sigtramp=340; NetBSD SIGFPE=8, SIGTRAP=5; struct sigaction is
  * handler@0, mask@4 (16 bytes), flags@20.  r11 holds the check id; on failure
- * it becomes the exit code.  Prints exactly "ok".  Requires APSIM_KERNEL=netbsd.
+ * it becomes the exit code.  Prints exactly "ok".  Requires VAX11_UNIVERSE=netbsd.
  */
 	.text
 	.globl	_main

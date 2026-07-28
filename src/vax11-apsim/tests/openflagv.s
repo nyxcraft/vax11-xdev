@@ -2,7 +2,7 @@
  *
  * SysV puts O_CREAT/O_TRUNC/O_EXCL at 0400/01000/02000 -- one bit BELOW their
  * 4.xBSD namesakes (FCREAT 01000 / FTRUNC 02000 / FEXCL 04000).  apsim used one
- * BSD-valued table for every non-NetBSD guest, so under APSIM_KERNEL=svr2 a
+ * BSD-valued table for every non-NetBSD guest, so under VAX11_UNIVERSE=svr2 a
  * SysV O_CREAT (0400) matched nothing and was dropped: creating a file through
  * open(2) failed with ENOENT, and a SysV O_TRUNC (01000) was misread as O_CREAT.
  *
@@ -11,7 +11,7 @@
  *   3  O_CREAT|O_EXCL (0400|02000) on the existing file fails with EEXIST(17)
  *
  * r11 holds the running test id; on failure it becomes the exit code.  Prints
- * exactly "ok".  Requires APSIM_KERNEL=svr2.
+ * exactly "ok".  Requires VAX11_UNIVERSE=svr2.
  */
 	.text
 	.globl	_main

@@ -56,7 +56,7 @@ uint32_t NbTramp[32];		    /* NetBSD per-signal trampoline (__sigaction_sigtramp
 				     * vers 3): nonzero = deliver via the NATIVE frame
 				     */
 
-int ForceNetbsd;		    /* APSIM_KERNEL=netbsd: keep NetBSD ABI for an a.out */
+int ForceNetbsd;		    /* VAX11_UNIVERSE=netbsd: keep NetBSD ABI for an a.out */
 _Thread_local uint32_t Gsigmask;	    /* current LWP blocked-signal mask (per-thread) */
 _Thread_local int Gonstack;		    /* nonzero while running on the signal stack */
 _Thread_local uint32_t AltSp;	    /* signal stack pointer (sigstack ss_sp), 0 = none */

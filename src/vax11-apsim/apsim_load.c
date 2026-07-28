@@ -235,7 +235,7 @@ load_image(const char *path)
 		entry = load_elf(path);
 	else {
 		if (!ForceNetbsd)
-			Knetbsd = 0; /* a.out is BSD unless APSIM_KERNEL=netbsd forced it */
+			Knetbsd = 0; /* a.out is BSD unless VAX11_UNIVERSE=netbsd forced it */
 
 		entry = load_aout(path) + 2;
 	}

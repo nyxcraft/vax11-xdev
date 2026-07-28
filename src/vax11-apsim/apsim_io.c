@@ -159,7 +159,7 @@ gstr(uint32_t gva)
 int Dir42; /* 0 = V7/4.1 16-byte, 1 = 4.2 struct direct */
 int Dir44; /* 4.2 record shape, but d_namlen split into d_type + d_namlen */
 
-/* Emulated-kernel era (APSIM_KERNEL): selects the few ABI defaults that aren't
+/* Emulated-kernel era (VAX11_UNIVERSE): selects the few ABI defaults that aren't
  * already disambiguated by syscall number -- currently the directory format.
  * v7/3bsd/4.1 share one ABI (indistinguishable in a static binary); the real
  * split is <=4.1 vs >=4.2.  "auto" scans the text for 4.2-only syscalls.
@@ -1738,7 +1738,7 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 	return 0;
 }
 
-/* ---- System V IPC (APSIM_KERNEL=svr2): msgsys 49, semsys 53, shmsys 52 --- *
+/* ---- System V IPC (VAX11_UNIVERSE=svr2): msgsys 49, semsys 53, shmsys 52 --- *
  * The SVR2-VAX multiplexed IPC calls translate to host SysV IPC.  The IPC
  * flag/mode bits (IPC_CREAT/EXCL/NOWAIT, IPC_RMID/SET/STAT) are identical to
  * the host's; only the sem-specific semctl commands differ, and long/time_t

@@ -8,7 +8,7 @@
  *  - An unimplemented syscall number must return ENOSYS(78), not EINVAL(22), so
  *    a program can feature-detect and fall back.  Syscall 511 is unassigned.
  *
- * The child prints "ok" only if both hold.  Run with APSIM_KERNEL=netbsd; the
+ * The child prints "ok" only if both hold.  Run with VAX11_UNIVERSE=netbsd; the
  * ENOSYS check writes a diagnostic to stderr, so invoke with stderr discarded.
  */
 	.text

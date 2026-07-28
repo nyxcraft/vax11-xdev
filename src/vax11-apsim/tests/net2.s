@@ -1,4 +1,4 @@
-/* BSD Net/2 personality probe (APSIM_KERNEL=net2).
+/* BSD Net/2 personality probe (VAX11_UNIVERSE=net2).
  *
  * Net/2 sits between 4.3 and 4.4 and is not either one.  It already has 4.4's
  * LOW numbering -- sockets at 27-32, sigaction 46, sigprocmask 48, sigpending

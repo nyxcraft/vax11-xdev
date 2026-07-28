@@ -21,7 +21,7 @@
  * The C-preserve checks seed a known carry with "cmpl $3,$5" (3 <u 5 -> C=1)
  * or "cmpl $5,$3" (C=0); the C-clear checks confirm a seeded C=1 is gone.
  * r11 holds the running test id; on failure it becomes the exit code.  Prints
- * exactly "ok".  Run under any personality (APSIM_KERNEL unset is fine).
+ * exactly "ok".  Run under any personality (VAX11_UNIVERSE unset is fine).
  */
 	.text
 	.globl	_main

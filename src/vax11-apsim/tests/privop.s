@@ -36,7 +36,7 @@
  * __sigaction_sigtramp=340 with vers != 3, so delivery is the synthetic 4.2
  * form: handler(signo, code, scp).  NetBSD SIGILL=4.  r11 holds the check id;
  * on failure it becomes the exit code.  Prints exactly "ok".
- * Requires APSIM_KERNEL=netbsd.
+ * Requires VAX11_UNIVERSE=netbsd.
  */
 	.text
 	.globl	_main

@@ -22,7 +22,7 @@
  *      are simply not for an unprivileged guest
  *   9  __sigpending14(292) fills NetBSD's four-word sigset_t
  *
- * Requires APSIM_KERNEL=netbsd.  r11 holds the check id; on failure it becomes
+ * Requires VAX11_UNIVERSE=netbsd.  r11 holds the check id; on failure it becomes
  * the exit code.  Prints exactly "ok".
  */
 	.text

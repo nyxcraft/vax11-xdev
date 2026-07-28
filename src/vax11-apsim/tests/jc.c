@@ -60,7 +60,7 @@ int main(int argc, char **argv){
 	pid_t pid; int master, st;
 	if(argc<4){ fprintf(stderr,"usage: %s run|stopcont apsim probe [kernel]\n",argv[0]); return 2; }
 	mode=argv[1]; apsim=argv[2]; probe=argv[3]; kernel=argc>4?argv[4]:"auto";
-	snprintf(kenv,sizeof kenv,"APSIM_KERNEL=%s",kernel);
+	snprintf(kenv,sizeof kenv,"VAX11_UNIVERSE=%s",kernel);
 	cenv[0]=kenv; cenv[1]="APSIM_ROOT=/"; cenv[2]=0;
 	cargv[0]=apsim; cargv[1]=probe; cargv[2]=0;
 

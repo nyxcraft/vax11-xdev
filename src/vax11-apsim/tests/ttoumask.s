@@ -43,7 +43,7 @@
  * sigset_t is four words, of which apsim uses the first.
  * __sigaction_sigtramp=340, __sigprocmask14=293, kill=37, getpid=20,
  * getppid=39, fork=2, wait4=449, _lwp_create=309.  r11 holds the check id; on failure it becomes the exit
- * code.  Prints exactly "ok".  Requires APSIM_KERNEL=netbsd.
+ * code.  Prints exactly "ok".  Requires VAX11_UNIVERSE=netbsd.
  */
 	.text
 	.globl	_main

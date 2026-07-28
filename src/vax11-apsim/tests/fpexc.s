@@ -28,7 +28,7 @@
  * child killed by SIGILL(4) is seen as 132 and by SIGFPE(8) as 136; exptbl
  * holds the expected code per case.  r11 holds the case id; on failure it
  * becomes the exit code (offset by 20 for a fault case that did not fault).
- * Prints exactly "ok".  Run with APSIM_KERNEL=netbsd.
+ * Prints exactly "ok".  Run with VAX11_UNIVERSE=netbsd.
  */
 	.text
 	.globl	_main

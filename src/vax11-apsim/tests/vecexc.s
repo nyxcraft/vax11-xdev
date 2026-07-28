@@ -45,7 +45,7 @@
  * what apsim gives a sigaction with no vers-3 trampoline.  NetBSD SIGFPE=8;
  * FPE_INTOVF=2, FPE_FLTDIV=3, FPE_FLTOVF=4, FPE_FLTUND=5, FPE_FLTINV=7.
  * r11 holds the check id; on failure it becomes the exit code.  Prints exactly
- * "ok".  Requires APSIM_KERNEL=netbsd.
+ * "ok".  Requires VAX11_UNIVERSE=netbsd.
  */
 	.text
 	.globl	_main

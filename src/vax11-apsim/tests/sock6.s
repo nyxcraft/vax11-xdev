@@ -22,7 +22,7 @@
  * NetBSD sockaddr_in6: len(1) family(1) port(2) flowinfo(4) addr(16) scope(4).
  * AF_INET6=24, AF_LOCAL=1; EAGAIN=35.  r11 holds the check id; on failure it
  * becomes the exit code.  Prints exactly "ok".
- * Requires APSIM_KERNEL=netbsd and APSIM_NET=1.
+ * Requires VAX11_UNIVERSE=netbsd and APSIM_NET=1.
  */
 	.text
 	.globl	_main

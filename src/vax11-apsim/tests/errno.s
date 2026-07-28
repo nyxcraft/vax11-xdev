@@ -15,7 +15,7 @@
  *
  * pipe2=453, read=3, mkdir=136, rmdir=137, open=5, symlink=57, unlink=10.
  * r11 holds the check id; on failure it becomes the exit code.  Prints "ok".
- * Requires APSIM_KERNEL=netbsd.
+ * Requires VAX11_UNIVERSE=netbsd.
  */
 	.text
 	.globl	_main
