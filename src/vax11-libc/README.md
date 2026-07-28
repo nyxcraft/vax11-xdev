@@ -21,22 +21,31 @@ include/         the matched header set (a libc and its headers are one unit)
 build/<univ>/    products: libc.a + crt0.o (git-ignored)
 ```
 
-## The 32V universe
+## Universes
 
-The first universe is **32V** -- the VAX port of V7 -- vendored from 32V's own
-`libc` because it is exactly this pcc's native K&R dialect: all 91 C files
-compile and all the assembly assembles, unmodified.  Its apsim personality is
-`v7` (same kernel interface).
+Each universe is one `abi/<name>` plus the shared `common/`, selected with
+`UNIV=`:
 
 ```sh
-make                 # builds build/32v/{libc.a,crt0.o}
-make check           # links hosted-C programs and runs them under apsim v7
+make            UNIV=32v      # -> build/32v/{libc.a,crt0.o}
+make check      UNIV=32v      # link hosted-C programs, run under apsim v7
+make check      UNIV=3bsd     # same programs, apsim 3bsd, abi/3bsd
+make check-all                # every universe in the UNIVERSES list
 ```
 
-`make check` proves the library HOSTS C: stdio (`printf` through 32V's
-`doprnt`), `malloc`, the syscall ABI (`open`/`read`/`write`/…), and
-`setjmp`/`longjmp` all work on real programs.  32V's own `cpp` has also been
-built against this libc and run under apsim.
+- **32v** -- the VAX port of V7 -- vendored from 32V's own `libc`; apsim
+  personality `v7`.  It is exactly this pcc's native K&R dialect: all 91 C files
+  compile and the assembly assembles unmodified.
+- **3bsd** -- the same `common/`, only `abi/3bsd` swapped in (72 stubs incl.
+  `vfork`, `mpxcall`); apsim personality `3bsd`.  3BSD kept 32V's kernel
+  interface, so the shared C library carries over untouched -- which is the
+  whole point of the split.
+
+`make check` proves each library HOSTS C: stdio (`printf` through `doprnt`),
+`malloc`, the syscall ABI (`open`/`read`/`write`/…), `setjmp`/`longjmp`, and a
+`SIGFPE` handler all work on real programs, under that universe's personality.
+32V's own `cpp` and native compiler have also been built against the 32v libc
+and run under apsim.
 
 ## Vendored, so it can be modified
 

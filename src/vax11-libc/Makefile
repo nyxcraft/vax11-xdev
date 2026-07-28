@@ -58,7 +58,16 @@ $(CRT0): abi/$(UNIV)/csu/crt0.s | $(OBJ)
 check: all
 	@sh tests/run.sh $(UNIV)
 
+# every universe that has an abi/<name>; build and test each
+UNIVERSES = 32v 3bsd
+
+check-all:
+	@for u in $(UNIVERSES); do \
+		echo "== $$u =="; \
+		$(MAKE) --no-print-directory check UNIV=$$u || exit 1; \
+	done
+
 clean:
 	rm -rf build
 
-.PHONY: all check clean
+.PHONY: all check check-all clean
