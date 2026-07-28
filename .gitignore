@@ -42,3 +42,6 @@ src/vax11-apsim/tests/lwppipe.out
 gh-pages/public/
 # Python bytecode, anywhere (the docs and site tooling are scripts)
 __pycache__/
+
+# vax11-libc build products (per-universe libc.a, crt0.o, objects)
+src/vax11-libc/build/

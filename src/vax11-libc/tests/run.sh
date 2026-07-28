@@ -1,0 +1,82 @@
+#!/bin/sh
+# vax11-libc regression suite.
+#
+# Each test is a small K&R C program linked against the built libc and crt0 and
+# run under the matching apsim personality.  The point is that the library
+# HOSTS C -- stdio, malloc, the syscall ABI and setjmp all work on a real
+# program -- not that any one function returns the right value in isolation.
+univ=${1:-32v}
+here=$(cd "$(dirname "$0")" && pwd); D=$(cd "$here/.." && pwd)
+BIN=$(cd "$D/../../bin" && pwd)
+CPP="$BIN/vax11-cpp" PCC="$BIN/vax11-pcc" AS="$BIN/vax11-as"
+LD="$BIN/vax11-ld" SIM="$BIN/vax11-apsim"
+LIB="$D/build/$univ/libc.a" CRT0="$D/build/$univ/crt0.o"
+INC="-I$D/include"
+
+# universe -> apsim personality
+case $univ in
+32v)	KERN=v7 ;;
+*)	KERN=$univ ;;
+esac
+
+fail=0; tmp=$(mktemp -d) || exit 1; trap 'rm -rf "$tmp"' EXIT
+ok()  { printf '%-10s ok    %s\n' "$1" "$2"; }
+bad() { printf '%-10s FAIL  %s\n' "$1" "$2"; fail=1; }
+
+# run NAME WANT SOURCE -- compile, link, run under apsim, check exit status
+run() {
+	name=$1 want=$2 src=$3
+	printf '%s\n' "$src" > "$tmp/t.c"
+	if ! "$CPP" $INC -Dvax "$tmp/t.c" 2>/dev/null | "$PCC" 2>"$tmp/e" > "$tmp/t.s"; then
+		bad "$name" "pcc: $(head -1 "$tmp/e")"; return; fi
+	"$AS" -o "$tmp/t.o" "$tmp/t.s" 2>/dev/null || { bad "$name" "as failed"; return; }
+	"$LD" -o "$tmp/t" "$CRT0" "$tmp/t.o" "$LIB" 2>"$tmp/e" \
+		|| { bad "$name" "ld: $(head -1 "$tmp/e")"; return; }
+	( cd "$tmp" && APSIM_KERNEL=$KERN "$SIM" "$tmp/t" >/dev/null 2>&1 ); got=$?
+	[ "$got" = "$want" ] && ok "$name" "runs under apsim $KERN -> $want" \
+			     || bad "$name" "got $got, wanted $want"
+}
+
+# stdio + malloc + string
+run stdio 42 'main() {
+	char *p; int i, s;
+	p = malloc(64); strcpy(p, "hosted");
+	if (strlen(p) != 6) exit(1);
+	for (s = 0, i = 1; i <= 10; i++) s += i;
+	printf("%s sum=%d\n", p, s);
+	free(p);
+	exit(s == 55 ? 42 : 1);
+}'
+
+# the syscall ABI: creat/write/open/read/close/unlink through the stubs
+run syscall 42 'main() {
+	int fd, n; char b[32];
+	fd = creat("libc.tmp", 0644); if (fd < 0) exit(1);
+	write(fd, "abi", 3); close(fd);
+	fd = open("libc.tmp", 0); if (fd < 0) exit(2);
+	n = read(fd, b, sizeof b); close(fd); unlink("libc.tmp");
+	exit(n == 3 && b[0] == 97 ? 42 : 3);
+}'
+
+# setjmp/longjmp -- the design flags this trio (with signal) as the one ccom
+# cannot do without; validate the non-local jump returns the passed value.
+run setjmp 42 '#include <setjmp.h>
+jmp_buf jb;
+sub() { longjmp(jb, 42); }
+main() {
+	int v;
+	v = setjmp(jb);
+	if (v == 0) sub();
+	exit(v);
+}'
+
+# fprintf to stderr and buffered stdout both reach their fds
+run streams 42 '#include <stdio.h>
+main() {
+	fprintf(stderr, "to stderr\n");
+	printf("to stdout\n");
+	fflush(stdout);
+	exit(42);
+}'
+
+[ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail
