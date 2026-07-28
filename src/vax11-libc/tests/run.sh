@@ -70,6 +70,20 @@ main() {
 	exit(v);
 }'
 
+# signal + setjmp + longjmp -- the trio the design flags as the one ccom cannot
+# do without: it folds floating constants with the HOST arithmetic and recovers
+# from an overflow trap by longjmp-ing out of a SIGFPE handler.  Deliver the
+# signal with kill() so the test does not depend on how a trap is raised.
+run signal 42 '#include <signal.h>
+#include <setjmp.h>
+jmp_buf jb;
+handler() { longjmp(jb, 42); }
+main() {
+	signal(SIGFPE, handler);
+	if (setjmp(jb) == 0) { kill(getpid(), SIGFPE); exit(1); }
+	exit(42);
+}'
+
 # fprintf to stderr and buffered stdout both reach their fds
 run streams 42 '#include <stdio.h>
 main() {
