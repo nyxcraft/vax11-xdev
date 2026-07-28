@@ -10,13 +10,15 @@ not probed at run time.**  One source tree serves several UNIX personalities by
 splitting the code where the kernel boundary is:
 
 ```
-common/          ABI-independent C -- string, ctype, malloc, qsort, the
-  gen/           stdio core.  Shared by every universe.
-  stdio/
+common/          Universal library -- one build serves every era.
+  gen/           ABI-independent C: string, ctype, malloc, qsort.
+  stdio/         the stdio core.
+  sys/           calls whose ABI MOVED between eras, kept as one routine that
+                 dispatches on __univ at run time (setjmp/longjmp so far).
+  csu/           crt0 -- copies the __univ flag ld stamps into a C-readable cell.
 abi/
-  32v/           the kernel boundary for one universe: syscall stubs, cerror,
-    sys/         sbrk, setjmp.  This is the part that changes per personality
-    csu/         and the part universe work modifies.
+  32v/           the still-per-universe kernel edge: the syscall-number stubs
+    sys/         and cerror.  Being collapsed into table-generated stubs.
 include/         the matched header set (a libc and its headers are one unit)
 build/<univ>/    products: libc.a + crt0.o (git-ignored)
 ```
@@ -50,10 +52,14 @@ and run under apsim.
 ## Vendored, so it can be modified
 
 The sources are vendored rather than built in place because universe support
-means changing the ABI edge -- syscall numbers, `open` flags, `stat` layout,
-the `signal`/`sigvec`/`sigaction` split.  One fix is already in: 32V's shipped
-`longjmp` read its value argument after restoring `ap`, so it returned garbage;
-`abi/32v/sys/setjmp.s` carries 3BSD's correction.
+means owning the ABI edge -- syscall numbers, `open` flags, `stat` layout, the
+`signal`/`sigvec`/`sigaction` split.  Where a call's behavior moved between
+releases the library keeps EVERY era's actual code and dispatches on `__univ`
+at run time; it does not pick one and "fix" the others.  The worked example is
+`longjmp`: 32V/V7 shipped it reading the value argument after restoring `ap`, so
+it returned garbage, and 3BSD moved the read earlier.  `common/sys/setjmp.s`
+carries both, and under `--universe=32v` `longjmp` is still broken -- faithfully
+(the suite asserts it: 32V delivers garbage, 3BSD delivers the value).
 
 ## Build notes
 

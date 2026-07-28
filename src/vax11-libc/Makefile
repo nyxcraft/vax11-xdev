@@ -26,11 +26,11 @@ OBJ    = build/$(UNIV)
 LIB    = $(OBJ)/libc.a
 CRT0   = $(OBJ)/crt0.o
 
-VPATH  = common/gen common/stdio abi/$(UNIV)/sys abi/$(UNIV)/csu
+VPATH  = common/gen common/stdio common/sys abi/$(UNIV)/sys abi/$(UNIV)/csu
 
 CSRC   = $(wildcard common/gen/*.c) $(wildcard common/stdio/*.c)
 SSRC   = $(wildcard common/gen/*.s) $(wildcard common/stdio/*.s) \
-	 $(wildcard abi/$(UNIV)/sys/*.s)
+	 $(wildcard common/sys/*.s) $(wildcard abi/$(UNIV)/sys/*.s)
 OBJS   = $(addprefix $(OBJ)/,$(notdir $(CSRC:.c=.o)) $(notdir $(SSRC:.s=.o)))
 
 all: $(LIB) $(CRT0)

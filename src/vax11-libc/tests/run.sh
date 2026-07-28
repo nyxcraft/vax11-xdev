@@ -58,16 +58,21 @@ run syscall 42 'main() {
 	exit(n == 3 && b[0] == 97 ? 42 : 3);
 }'
 
-# setjmp/longjmp -- the design flags this trio (with signal) as the one ccom
-# cannot do without; validate the non-local jump returns the passed value.
+# setjmp/longjmp -- fidelity, as a test.  32V/V7 shipped longjmp broken (it
+# returns garbage, not the passed value); 3BSD fixed it.  The one universal
+# libc keeps both, dispatched on __univ, so the test asserts each era's ACTUAL
+# behavior: 3bsd+ delivers 42, v7 does NOT.  Either way the run exits 42 when
+# the library is faithful to its universe.
 run setjmp 42 '#include <setjmp.h>
+extern int __univ;
 jmp_buf jb;
 sub() { longjmp(jb, 42); }
 main() {
 	int v;
 	v = setjmp(jb);
 	if (v == 0) sub();
-	exit(v);
+	if (__univ >= 30) exit(v == 42 ? 42 : 1);	/* fixed: value delivered */
+	else exit(v != 42 ? 42 : 1);			/* v7: authentically broken */
 }'
 
 # signal + setjmp + longjmp -- the trio the design flags as the one ccom cannot
