@@ -253,6 +253,29 @@ scan_syms(struct obj *o)
 				continue;
 			}
 
+			if (shndx == (int)VO_SHN_COMMON) {
+				/* An ELF common carries its SIZE in st_size
+				 * and its alignment in st_value.  This case
+				 * was missing, so a common fell through to
+				 * the defined path below -- "defined" at
+				 * st_value, which is the alignment, 4.  Every
+				 * common in the link therefore landed at
+				 * bss+4, all overlapping, and a store to any
+				 * of them scribbled on all of them.  A test
+				 * that wrote one variable and read it back
+				 * passed; a test that wrote a SECOND variable
+				 * in between did not.  A definition
+				 * elsewhere beats a common, per the usual
+				 * rules. */
+				if (!Gsym[g].defined
+				    && s.size > Gsym[g].size) {
+					Gsym[g].common = 1;
+					Gsym[g].size = s.size;
+				}
+
+				continue;
+			}
+
 			if (Gsym[g].defined) {
 				fprintf(stderr, "%s: %s: multiply defined\n",
 					Prog, s.name);
@@ -261,7 +284,7 @@ scan_syms(struct obj *o)
 			}
 
 			Gsym[g].defined = 1;
-			Gsym[g].common = 0;
+			Gsym[g].common = 0; /* a definition beats a common */
 			continue;
 		}
 
@@ -972,7 +995,13 @@ elf_symaddr(struct obj *o, int oi, long si, int *ok)
 	if (shndx == VO_SHN_ABS)
 		return val;
 
-	if (shndx == VO_SHN_UNDEF) {
+	if (shndx == VO_SHN_UNDEF || shndx == (int)VO_SHN_COMMON) {
+		/* A common resolves exactly like an undefined reference: to
+		 * the address the LINK assigned, in the storage grown after
+		 * bss.  Falling through to the section arithmetic below
+		 * instead computed st_value -- the alignment -- plus a
+		 * nonsense section base, which is the address every common
+		 * reference once pointed at. */
 		struct vo_sym sy;
 		int g;
 
@@ -1564,6 +1593,20 @@ elf_link(void)
 		}
 	}
 
+	/* Common blocks get storage after bss, in the order first seen --
+	 * the same rule as the a.out path, which had this loop while this
+	 * path did not.  Without it every ELF common was "defined" at its
+	 * st_value, which is the ALIGNMENT: all of them at bss+4, all
+	 * overlapping.  The failure was invisible to a test that stored one
+	 * variable and read it back -- the same address served both -- and
+	 * appeared the moment a second store landed in between. */
+	for (i = 0; i < Ngsym; i++)
+		if (!Gsym[i].defined && Gsym[i].common) {
+			Gsym[i].value = addr + bsssz;
+			bsssz += (Gsym[i].size + 3) & ~3u;
+			Gsym[i].defined = 1;
+		}
+
 	/* every global's final address */
 	for (i = 0; i < Nobj; i++) {
 		struct obj *o = &Obj[i];
@@ -1576,6 +1619,8 @@ elf_link(void)
 			int shndx = (int)vo_le16(p + 14), g, ok;
 
 			if (shndx == VO_SHN_UNDEF
+			    || shndx == (int)VO_SHN_COMMON /* allocated later,
+							    * not defined here */
 			    || !vo_sym_at(o->d, o->n, &o->e, k, &sy)
 			    || !sy.name[0])
 				continue;

@@ -97,6 +97,10 @@ struct vo_exec {
 struct vo_sym {
 	char	 name[256];
 	uint32_t value;
+	uint32_t size;	/* ELF st_size; 0 for a.out.  A COMMON carries its
+			 * SIZE here and its alignment in value -- reading
+			 * value as the size is how every ELF common in a link
+			 * once landed at bss+4, all of them overlapping. */
 	int	 type;	/* raw n_type */
 	int	 other;
 	int	 desc;
@@ -343,6 +347,7 @@ vo_sym_at(const unsigned char *d, long n, const struct vo_exec *e, long i,
 
 		memset(s, 0, sizeof *s);
 		s->value = vo_le32(d + off + 4);
+		s->size = vo_le32(d + off + 8);
 		s->type = (int)d[off + 12];  /* st_info: binding<<4 | type */
 		s->other = (int)d[off + 13];
 		s->desc = (int)vo_le16(d + off + 14); /* st_shndx */

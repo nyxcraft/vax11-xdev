@@ -939,4 +939,43 @@ done
 [ "$rc" = 42 ] \
 	&& ok dataorg4 "and 4.x, which pads nothing, is unchanged" \
 	|| bad dataorg4 "exit=$rc, wanted 42"
+# ---- 46: ELF commons occupy DISTINCT storage ----------------------------
+# The ELF converter puts a common's size in st_size and its ALIGNMENT in
+# st_value.  ld had no SHN_COMMON case, so every common fell through to the
+# defined path "at st_value" -- the alignment, 4 -- and every common in the
+# link overlapped at bss+4.  A program that stored one variable and read it
+# back passed, because the same address served both; the failure needed a
+# store to a SECOND common in between, which is exactly what this does: set
+# the quad's high half, store to the neighbouring common, and require the
+# whole quad to have survived.  BOTH halves are checked: under the bug every
+# common shares one base address, so the neighbour store lands on the LOW
+# half -- a first version of this test checked only the high half and passed
+# against the very bug it was written for.
+cat > "$tmp/comdis.s" <<'XEOF'
+	.comm	_q,8
+	.comm	_n,4
+	.globl	start
+start:	.word	0
+	clrl	_q
+	clrl	_q+4
+	mnegl	$5,_n
+	tstl	_q
+	jneq	1f
+	tstl	_q+4
+	jneq	1f
+	pushl	$42
+	jbr	2f
+1:	pushl	$1
+2:	pushl	$1
+	movl	sp,ap
+	chmk	$1
+	halt
+XEOF
+(cd "$tmp" && "$AS" -melf -o comdis.o comdis.s) 2>/dev/null
+"$LD" -o "$tmp/comdis" -e start "$tmp/comdis.o" 2>/dev/null
+"$SIM" "$tmp/comdis" >/dev/null 2>&1; rc=$?
+[ "$rc" = 42 ] \
+	&& ok comdistinct "a store to one ELF common leaves its neighbour intact" \
+	|| bad comdistinct "exit=$rc, wanted 42 -- commons overlap"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail
