@@ -59,6 +59,14 @@ run syscall 42 'main() {
 	exit(n == 3 && b[0] == 97 ? 42 : 3);
 }'
 
+# stat -- exercises the generated __univ-dispatched NUMBER (18 before 4.2, 38
+# from 4.2 on).  We check the call reaches a working syscall on each kernel, not
+# the struct layout (which also moved -- a separate concern from the number).
+run stat 42 'main() {
+	char buf[144];		/* wider than any era struct stat */
+	exit(stat(".", buf) == 0 ? 42 : 1);
+}'
+
 # fork + wait -- exercises the __univ-dispatched fork (32V tests r1 before the
 # carry, 3BSD checks carry then jlbc): child _exit(7), parent reads it back.
 run fork 42 'main() {

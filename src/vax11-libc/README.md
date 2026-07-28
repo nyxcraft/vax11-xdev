@@ -38,16 +38,26 @@ make check-all               # the SAME libc.a under every universe in UNIVERSES
 
 - **32v** -- the VAX port of V7 -- the sources are 32V's own `libc`, this pcc's
   native K&R dialect; apsim personality `v7`.
-- **3bsd** -- 3BSD kept 32V's kernel interface, so between these two universes
-  no syscall NUMBER differs; only `fork`'s child/parent test was rewritten (and
-  3BSD adds `vfork`/`mpxcall`/`vread`/`vwrite`).  Both are in the one library,
-  `fork` dispatched on `__univ`.
+- **3bsd** -- 3BSD kept 32V's kernel interface, so no syscall NUMBER differs from
+  32V; only `fork`'s child/parent test was rewritten (and 3BSD adds
+  `vfork`/`mpxcall`/`vread`/`vwrite`).  `fork` dispatches on `__univ`.
+- **4.2bsd / 4.3bsd** -- the big renumbering.  Four calls move: `stat` 18→38 and
+  `fstat` 28→62 (pure stubs, so their dispatch is *generated* from the table),
+  and `wait` 7→84 (hand-written, its status logic unchanged, so only the number
+  dispatches).  `sbrk` does **not** move -- the library has always reached the
+  break through syscall 17, and 4.3's own `sbrk.s` still does.
 
-`make check` proves the library HOSTS C: stdio (`printf` through `doprnt`),
-`malloc`, the syscall ABI (`open`/`read`/`write`/…), `fork`/`wait`,
-`setjmp`/`longjmp`, and a `SIGFPE` handler all work on real programs, under each
-universe's personality -- from a single `libc.a`.  32V's own `cpp` and native
-compiler have also been built against this libc and run under apsim.
+`make check-all` proves the ONE `libc.a` HOSTS C on all four: stdio (`printf`
+through `doprnt`), `malloc`, the syscall ABI (`open`/`read`/`write`/…),
+`stat`, `fork`/`wait`, `setjmp`/`longjmp`, and a `SIGFPE` handler all work on
+real programs under each personality.  32V's own `cpp` and native compiler have
+also been built against this libc and run under apsim.
+
+Two 4.2 fidelity gaps are deliberately deferred: **`signal`** is generated with
+V7's number (48), which apsim accepts, but a faithful 4.2 would wrap `sigvec`
+(108); and the **`stat` struct layout** moved with the number -- the tests check
+the dispatched call reaches a working syscall, not that the header's `struct
+stat` matches every era.  Both are header/wrapper work, not number work.
 
 ## Vendored, so it can be modified
 

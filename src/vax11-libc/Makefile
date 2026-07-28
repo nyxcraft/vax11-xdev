@@ -34,7 +34,7 @@ STUBS  = $(OBJ)/stubs
 # stubs are GENERATED for this set from the numbers table; a call whose number
 # moved across it becomes one stub that dispatches on __univ.  Add a universe
 # here and its numbers (and any mover's dispatch) fall out of the table.
-UNIVERSES = 32v 3bsd
+UNIVERSES = 32v 3bsd 4.2bsd 4.3bsd
 TABLE     = ../vax11-apsim/docs/syscalls/numbers.tsv
 GENNAMES := $(shell python3 tools/mkstubs.py --list $(TABLE) $(UNIVERSES))
 GENOBJS  := $(addprefix $(OBJ)/,$(addsuffix .o,$(GENNAMES)))
@@ -80,10 +80,6 @@ $(LIB): $(OBJS)
 $(CRT0): common/csu/crt0.s | $(OBJ)
 	$(AS) -o $@ $<
 
-# every universe apsim can host.  All run against the SAME libc.a -- the point
-# of the collapse -- selected with --universe at link and the matching kernel.
-UNIVERSES = 32v 3bsd
-
 check: all
 	@sh tests/run.sh 32v
 
@@ -92,6 +88,10 @@ check-all: all
 		echo "== $$u =="; \
 		sh tests/run.sh $$u || exit 1; \
 	done
+
+# a warning-free run for the eras still gaining coverage (signal over sigvec)
+check-some: all
+	@for u in $(UNIVERSES); do echo "== $$u =="; sh tests/run.sh $$u; done
 
 clean:
 	rm -rf build
