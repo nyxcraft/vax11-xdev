@@ -5,7 +5,7 @@
 # PROPERTY the pairs are supposed to have -- every referenced object sorts
 # after the object that references it -- rather than the exact text.
 here=$(cd "$(dirname "$0")" && pwd); BIN=$(cd "$here/../../../bin" && pwd)
-LO="$BIN/vax11-lorder" AS="$BIN/vax11-as"
+LO="$BIN/vax11-lorder" AS="$BIN/vax11-as" AR="$BIN/vax11-ar"
 fail=0; tmp=$(mktemp -d) || exit 1; trap 'rm -rf "$tmp"' EXIT
 ok()  { printf '%-11s ok    %s\n' "$1" "$2"; }
 bad() { printf '%-11s FAIL  %s\n' "$1" "$2"; fail=1; }
@@ -59,13 +59,33 @@ n=$( (cd "$tmp" && "$LO" e.o f.o) | awk '$1 != $2' | wc -l)
 	&& ok common "a common symbol does not create a dependency" \
 	|| bad common "$n spurious edges from .comm"
 
-# ---- nm is found as a sibling, not through PATH -------------------------
-# Same rule as vax11-cc: the tool family is located relative to our own name,
-# so this has to work with nothing relevant on PATH at all.
-got=$(cd "$tmp" && env -i PATH=/usr/bin:/bin "$LO" a.o b.o 2>&1 | head -1)
+# ---- System III's inline-name symbols are read directly -----------------
+# This is lorder's reason for being in this toolchain: System III's period ld
+# makes one archive pass, so its objects must be ordered before libc.a is made.
+"$AS" --std=sys3 -o "$tmp/s3a.o" "$tmp/a.s" 2>/dev/null
+"$AS" --std=sys3 -o "$tmp/s3b.o" "$tmp/b.s" 2>/dev/null
+if (cd "$tmp" && "$LO" s3a.o s3b.o) | grep -q '^s3a\.o s3b\.o$'; then
+	ok sys3 "16-byte inline-name symbols produce the dependency edge"
+else
+	bad sys3 "the System III a.out dependency was not found"
+fi
+
+# ---- archive members remain distinct graph nodes ------------------------
+"$AR" r -f bsd-portable "$tmp/libab.a" "$tmp/a.o" "$tmp/b.o" >/dev/null
+if (cd "$tmp" && "$LO" libab.a) | grep -q \
+    '^libab\.a(a\.o) libab\.a(b\.o)$'; then
+	ok archive "archive members are named and related independently"
+else
+	bad archive "the archive-member dependency was not found"
+fi
+
+# ---- no helper tools are needed to read the object ----------------------
+# lorder used to run vax11-nm, sed, sort and join.  The C implementation reads
+# the VAX symbols itself, so hiding every helper from PATH changes nothing.
+got=$(cd "$tmp" && env -i PATH=/nonexistent "$LO" a.o b.o 2>&1 | head -1)
 case $got in
-a.o*) ok sibling "vax11-nm is found beside us with an empty PATH";;
-*) bad sibling "[$got]";;
+a.o*) ok standalone "objects are read directly without nm/sed/sort/join";;
+*) bad standalone "[$got]";;
 esac
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

@@ -1,19 +1,20 @@
-# vax11-lorder -- object dependency pairs for tsort(1), 4.4BSD lorder.sh
+# vax11-lorder -- object dependency pairs for tsort(1)
 include ../common/config.mk
 
-all: $(BIN)/vax11-lorder
+CFLAGS = $(OPT) $(COMPAT) -I$(COMMON)
+TARGET = $(BIN)/vax11-lorder
+DEPS = lorder.c $(COMMON)/vaxobj.h $(COMMON)/vaxar.h
 
-# A shell script there and a shell script here: the only VAX-specific part is
-# reading the symbol tables, and vax11-nm does that.
-$(BIN)/vax11-lorder: lorder.sh
+all: $(TARGET)
+
+$(TARGET): $(DEPS)
 	@mkdir -p $(BIN)
-	cp lorder.sh $@
-	chmod +x $@
+	$(CC) $(CFLAGS) -o $@ lorder.c
 
-check: $(BIN)/vax11-lorder
+check: $(TARGET)
 	@sh tests/run.sh
 
 clean:
-	rm -f $(BIN)/vax11-lorder
+	rm -f $(TARGET)
 
 .PHONY: all check clean

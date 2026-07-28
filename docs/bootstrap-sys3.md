@@ -145,10 +145,12 @@ undefined, which is what happened first.
 `lorder` and not an `ar` option, because that is the decomposition the original
 has and the reason for it still holds: the pairs are equally useful for
 ordering a plain object list, and putting a topological sort inside `ar` would
-give the archiver a job that is nothing to do with archiving.  It is a shell
-script over `vax11-nm` exactly as 4.4BSD's is over `nm`.  `tsort` is not
-provided -- it is pure text processing with nothing target-specific in it, and
-every POSIX system has one.  `vax11-ranlib` is not involved either: the old
+give the archiver a job that is nothing to do with archiving.  The historical
+shell pipeline over `nm`, `sed`, `sort` and `join` is implemented directly in C
+here, using the same VAX object reader as `vax11-nm`; only the dependency-pair
+interface remains.  `tsort` is not provided -- it is pure text processing with
+nothing target-specific about it, and every POSIX system has one.
+`vax11-ranlib` is not involved either: the old
 16-bit format has nowhere to put an index, and running ranlib on such an
 archive correctly leaves it alone.
 
