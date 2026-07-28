@@ -181,6 +181,7 @@ struct gsym {
 	char	 name[256];
 	uint32_t value;
 	int	 defined;
+	int	 seg;	  /* VO_N_TEXT/DATA/BSS of the definition; kept for -r output */
 	int	 common;  /* N_UNDF with a value: size wanted, not an address */
 	int	 dataref; /* an import whose ADDRESS is taken, not just called */
 	int	 copyrel; /* a library's data object, copied into this image */
@@ -2118,6 +2119,12 @@ main(int argc, char **argv)
 			Sflag = 1;
 		else if (!strcmp(a, "-r"))
 			Rflag = 1;
+		else if (!strcmp(a, "-x") || !strcmp(a, "-X")) {
+			/* discard local symbols.  vax11-ld's output symbol table
+			 * is already globals-only (it emits Gsym[] and nothing
+			 * else), so -x is the standing behaviour; accept it so
+			 * 32V's `ld -x -r' per-object libc step runs verbatim. */
+		}
 		else if (!strcmp(a, "-shared"))
 			Shared = 1;
 		else if (!strcmp(a, "-soname") && i + 1 < argc)
@@ -2273,17 +2280,23 @@ main(int argc, char **argv)
 				continue;
 
 			Gsym[g].value = s.value + seg_delta(&Obj[i], (uint32_t)ty);
+			Gsym[g].seg = ty;	/* remember which segment, for -r */
 			Gsym[g].defined = 1;
 		}
 	}
 
-	/* Common blocks get storage after bss, in the order first seen. */
-	for (j = 0; j < Ngsym; j++)
-		if (!Gsym[j].defined && Gsym[j].common) {
-			Gsym[j].value = Dstart + Dsize + Bsize;
-			Bsize += (Gsym[j].size + 3) & ~3u;
-			Gsym[j].defined = 1;
-		}
+	/* Common blocks get storage after bss, in the order first seen.  A
+	 * relocatable (-r) link must leave them common -- N_UNDF with the size
+	 * in n_value -- so the final executable link places and merges them;
+	 * allocating here would bake a bss address into every object. */
+	if (!Rflag)
+		for (j = 0; j < Ngsym; j++)
+			if (!Gsym[j].defined && Gsym[j].common) {
+				Gsym[j].value = Dstart + Dsize + Bsize;
+				Bsize += (Gsym[j].size + 3) & ~3u;
+				Gsym[j].seg = VO_N_BSS;
+				Gsym[j].defined = 1;
+			}
 
 	/* The three symbols the LINKER defines rather than any object: _etext
 	 * at the end of text, _edata at the end of data, _end at the end of
@@ -2302,8 +2315,15 @@ main(int argc, char **argv)
 	 * _end computed first points into the middle of it.  sbrk starts the
 	 * heap at _end, so malloc then hands out memory that is already some
 	 * program variable -- which is how yacc came to overwrite its own
-	 * toklev[] and die. */
-	{
+	 * toklev[] and die.
+	 *
+	 * Only for a FINAL link.  A relocatable (-r) output must leave these
+	 * undefined for the eventual executable link: 32V's libc build runs
+	 * `ld -x -r' on every member to strip locals, and sbrk.o references
+	 * _end -- so defining it here bakes each object's own end-of-text in as
+	 * _end, and that stale value then beats the real end-of-bss at the
+	 * program link, dropping the heap on top of the image. */
+	if (!Rflag) {
 		static const struct { const char *nm; int seg; } linkdef[] = {
 			{ "_etext", 0 }, { "_edata", 1 }, { "_end", 2 },
 		};
@@ -2318,6 +2338,9 @@ main(int argc, char **argv)
 			Gsym[g].value = linkdef[li].seg == 0 ? Tbase + Tsize
 					: linkdef[li].seg == 1 ? Dstart + Dsize
 					: Dstart + Dsize + Bsize;
+			Gsym[g].seg = linkdef[li].seg == 0 ? VO_N_TEXT
+				    : linkdef[li].seg == 1 ? VO_N_DATA
+							   : VO_N_BSS;
 			Gsym[g].defined = 1;
 		}
 	}
@@ -2454,6 +2477,8 @@ main(int argc, char **argv)
 
 			for (k = 0; k < Ngsym; k++) {
 				size_t l = strlen(Gsym[k].name) + 1;
+				unsigned char ty;
+				uint32_t val;
 
 				/* Under -r EVERY global goes out, defined or
 				 * not, and in gsym order -- because that order
@@ -2463,13 +2488,29 @@ main(int argc, char **argv)
 				if (!Rflag && !Gsym[k].defined)
 					continue;
 
+				/* Emit the symbol's REAL segment, not always
+				 * TEXT.  A data or bss global written as N_TEXT
+				 * relinks to a text address -- which is how a
+				 * relocatable libc's _iob ended up pointing into
+				 * the text segment, so stdout's buffer pointer
+				 * was garbage.  A common stays N_UNDF with its
+				 * size in n_value, for the final link to place. */
+				if (Gsym[k].defined) {
+					ty = (unsigned char)(Gsym[k].seg | VO_N_EXT);
+					val = Gsym[k].value;
+				} else if (Gsym[k].common) {
+					ty = VO_N_EXT;		/* N_UNDF|N_EXT */
+					val = Gsym[k].size;
+				} else {
+					ty = VO_N_EXT;
+					val = 0;
+				}
+
 				ple32(syms + symn, (uint32_t)strn);
-				syms[symn + 4] = (unsigned char)
-					(Gsym[k].defined ? (VO_N_TEXT | VO_N_EXT)
-							 : VO_N_EXT);
+				syms[symn + 4] = ty;
 				syms[symn + 5] = 0;
 				syms[symn + 6] = syms[symn + 7] = 0;
-				ple32(syms + symn + 8, Gsym[k].value);
+				ple32(syms + symn + 8, val);
 				memcpy(strs + strn, Gsym[k].name, l);
 				strn += (long)l;
 				symn += VO_NL_BSD;

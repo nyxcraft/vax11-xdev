@@ -893,6 +893,145 @@ cmd_create(const char *arch, enum ar_fmt fmt, int argc, char **argv)
 	fclose(out);
 }
 
+/* ar m[abi]: reorder members in place.  A member is a contiguous byte range --
+ * [its header .. the next header) -- so a move is purely a re-ordering of those
+ * raw ranges: every header field, the data and the even-padding survive byte
+ * for byte, which is exactly what a move should do.  It matters because a
+ * one-pass loader scans an un-ranlib'd libc.a front to back, so 32V's own libc
+ * build ends with two `ar ma' calls to seat exit/cleanup right after flsbuf. */
+static void
+cmd_move(const char *arch, char mod, const char *posname, int argc, char **argv)
+{
+	FILE *f = fopen(arch, "rb"), *out;
+	enum ar_fmt fmt;
+	unsigned char *buf;
+	long fsz, prefix, pos, stlen;
+	char *st;
+	struct ar_member m;
+	struct mslice { long start, end; int hk; char name[256]; } *sl;
+	int *order, *moved, n = 0, no = 0, nmoved = 0, posidx = -1, i, k;
+
+	if (!f)
+		die("%s: %s", arch, strerror(errno));
+
+	fmt = detect(f);
+
+	if (fmt == AR_UNKNOWN)
+		die("%s: not an archive", arch);
+
+	fseek(f, 0, SEEK_END);
+	fsz = ftell(f);
+	rewind(f);
+	buf = malloc((size_t)fsz);
+
+	if (!buf || fread(buf, 1, (size_t)fsz, f) != (size_t)fsz)
+		die("%s: read", arch);
+
+	pos = ar_first(f, &fmt);
+	prefix = pos;			/* the magic, ahead of any member */
+	st = load_strtab(f, fmt, pos, &stlen);
+	sl = malloc(sizeof *sl * 1024);
+	order = malloc(sizeof *order * 1024);
+	moved = malloc(sizeof *moved * 1024);
+
+	if (!sl || !order || !moved)
+		die("out of memory");
+
+	while (read_member(f, fmt, pos, &m, st, stlen)) {
+		if (n >= 1024)
+			die("%s: too many members", arch);
+
+		sl[n].start = pos;
+		sl[n].end = m.next;
+		sl[n].hk = m.is_symtab || m.is_strtab;
+		snprintf(sl[n].name, sizeof sl[n].name, "%s", m.name);
+		n++;
+		pos = m.next;
+	}
+
+	fclose(f);
+
+	for (k = 0; k < argc; k++) {		/* the members to move */
+		int found = 0;
+
+		for (i = 0; i < n; i++)
+			if (!sl[i].hk && !strcmp(sl[i].name, argv[k])) {
+				moved[nmoved++] = i;
+				found = 1;
+				break;
+			}
+
+		if (!found)
+			die("%s: not in %s", argv[k], arch);
+	}
+
+	if (posname) {
+		for (i = 0; i < n; i++)
+			if (!sl[i].hk && !strcmp(sl[i].name, posname)) {
+				posidx = i;
+				break;
+			}
+
+		if (posidx < 0)
+			die("%s: not in %s", posname, arch);
+	}
+
+	for (i = 0; i < n; i++)			/* housekeeping stays in front */
+		if (sl[i].hk)
+			order[no++] = i;
+
+	for (i = 0; i < n; i++) {		/* real members, moved set spliced */
+		int ism = 0;
+
+		if (sl[i].hk)
+			continue;
+
+		for (k = 0; k < nmoved; k++)
+			if (moved[k] == i)
+				ism = 1;
+
+		if (ism)
+			continue;
+
+		if (i == posidx && (mod == 'b' || mod == 'i'))
+			for (k = 0; k < nmoved; k++)
+				order[no++] = moved[k];
+
+		order[no++] = i;
+
+		if (i == posidx && mod == 'a')
+			for (k = 0; k < nmoved; k++)
+				order[no++] = moved[k];
+	}
+
+	if (!posname)				/* bare `m': move to the end */
+		for (k = 0; k < nmoved; k++)
+			order[no++] = moved[k];
+
+	out = fopen(arch, "wb");
+
+	if (!out)
+		die("%s: %s", arch, strerror(errno));
+
+	fwrite(buf, 1, (size_t)prefix, out);
+
+	for (i = 0; i < no; i++)
+		fwrite(buf + sl[order[i]].start, 1,
+		       (size_t)(sl[order[i]].end - sl[order[i]].start), out);
+
+	fclose(out);
+
+	if (Verbose)
+		for (k = 0; k < nmoved; k++)
+			printf("m - %s\n", argv[k]);
+
+	free(buf);
+	free(st);
+	free(sl);
+	free(order);
+	free(moved);
+}
+
 static void
 usage(void)
 {
@@ -910,7 +1049,7 @@ main(int argc, char **argv)
 {
 	enum ar_fmt fmt, wfmt = AR_PORTABLE;
 	const char *arch;
-	char op = 0;
+	char op = 0, posmod = 0;
 	FILE *f;
 	int i = 1;
 
@@ -941,9 +1080,16 @@ main(int argc, char **argv)
 
 		for (; *k; k++)
 			switch (*k) {
-			case 't': case 'p': case 'x': case 'r':
+			case 't': case 'p': case 'x': case 'r': case 'm':
 				op = *k;
 				break;
+
+			case 'a': case 'b': case 'i':
+				posmod = *k; /* move/insert relative to posname */
+				break;
+
+			case 'c':
+				break; /* silent-create modifier; r already creates */
 
 			case 'v':
 				Verbose = 1;
@@ -979,6 +1125,24 @@ main(int argc, char **argv)
 			    "sysv-portable or sysv1");
 
 		i++;
+	}
+
+	if (op == 'm') {
+		const char *posname = NULL;
+
+		if (posmod) {		/* `ar ma posname archive member ...' */
+			if (i >= argc)
+				usage();
+
+			posname = argv[i++];
+		}
+
+		if (i >= argc)
+			usage();
+
+		arch = argv[i++];
+		cmd_move(arch, posmod, posname, argc - i, argv + i);
+		return 0;
 	}
 
 	if (i >= argc)
