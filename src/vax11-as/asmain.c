@@ -316,7 +316,7 @@ void
 printversion(FILE *f)
 {
 	fprintf(f, "vax-bsd41-as: VAX-11 assembler (4.1BSD base, cross-toolchain)\n");
-	fprintf(f, "  extensions: --std=32v|bsd3|bsd40|bsd41|bsd41c|bsd42|bsd43|bsd43tahoe|bsd43reno|net1|net2|bsd44|bsd44lite1|bsd44lite2, G/H_floating, vector, -a, -v\n");
+	fprintf(f, "  extensions: --std=32v|sys3|svr2|bsd3|bsd40|bsd41|bsd41c|bsd42|bsd43|bsd43tahoe|bsd43reno|net1|net2|bsd44|bsd44lite1|bsd44lite2, G/H_floating, vector, -a, -v\n");
 }
 
 /*
@@ -599,10 +599,12 @@ setstdformat(char *s)
 	 * (32v, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43); the older
 	 * spellings (3bsd/32V/4bsd/4.0/4.1) are kept as aliases.
 	 */
-	if (strcmp(lc, "32v") == 0 || strcmp(lc, "sys3") == 0 || strcmp(lc, "sysiii") == 0) {
-		/* UNIX/32V.  System III's VAX as is the same Bell yacc codebase
-		 * (byte-identical instrs, same a.out/nlist/reloc), so sys3/sysiii
-		 * are aliases of 32v for all non-debug output. */
+	if (strcmp(lc, "32v") == 0 || strcmp(lc, "sys3") == 0 || strcmp(lc, "sysiii") == 0
+	    || strcmp(lc, "svr2") == 0 || strcmp(lc, "sysv") == 0 || strcmp(lc, "s5") == 0) {
+		/* UNIX/32V.  System III's and System V R2's VAX as are the same
+		 * Bell yacc codebase (byte-identical instrs, same a.out/nlist/
+		 * reloc), so sys3/sysiii/svr2/sysv/s5 are aliases of 32v for all
+		 * non-debug output. */
 		feat_nmagic = 1;
 		feat_symtab_inline = 1;
 		feat_datbase_mask = STD32V_PAGRND; /* 512-byte data page, not 1024 */
@@ -661,7 +663,7 @@ setstdformat(char *s)
 		feat_new_float_directives = 1;
 	}
 	else {
-		yyerror("Unknown --std=%s (use 32v, sys3, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43, bsd43tahoe, bsd43reno, net1, net2, bsd44, bsd44lite1, bsd44lite2, or 4bsd)", s);
+		yyerror("Unknown --std=%s (use 32v, sys3, svr2, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43, bsd43tahoe, bsd43reno, net1, net2, bsd44, bsd44lite1, bsd44lite2, or 4bsd)", s);
 		exit(1);
 	}
 }
