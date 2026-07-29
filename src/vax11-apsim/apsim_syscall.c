@@ -645,6 +645,24 @@ do_syscall(uint32_t code, uint32_t argbase)
 			* behalf; a bad pointer there is the kernel's problem to
 			* report as EFAULT, not a signal */
 
+	if (Kv8) {
+		/* Research UNIX 8th Edition uses Bell's own syscall numbering.  Its
+		 * V7/32V base (stat 18, fstat 28, sig 48, ioctl 54, symlink 57,
+		 * readlink 58, chroot 61, ...) already lands on apsim's matching
+		 * cases, but V8 placed several features at numbers that collide with
+		 * apsim's 4.2/4.3 canonical meanings.  Route those to the canonical
+		 * handlers.  (select is V8's own 4-arg form -- the case adapts below.)
+		 * Bell-only calls apsim cannot emulate (gmount 49, sysphys 52,
+		 * syslock 53, nap, settod, vadvise 72, vlimit 77) fall through to
+		 * their apsim case or ENOSYS -- normal programs do not use them.
+		 */
+		switch (code) {
+			case 38: code = 93;  break; /* select (apsim 38 = stat)        */
+			case 65: code = 136; break; /* mkdir  (apsim 65 = msync)       */
+			case 64: code = 137; break; /* rmdir  (apsim 64 = getpagesize) */
+		}
+	}
+
 	if (Knetbsd) {
 		/* NetBSD reassigned several low syscall numbers that the BSD lineage
 		 * uses for unrelated calls; route them to apsim's canonical socket
@@ -1068,6 +1086,19 @@ do_syscall(uint32_t code, uint32_t argbase)
 			uint32_t nw;
 			int i, b, fd;
 
+			/* V8's original select(nfd, rfds, wfds, milli): only read/write
+			 * masks, and the 4th arg is an integer millisecond timeout, not a
+			 * struct timeval * -- and there is no exceptfds.  (V8 introduced
+			 * select; the 5-arg timeval form is a later 4.2BSD refinement.) */
+			if (Kv8) {
+				uint32_t ms = ep; /* arg 3 = milliseconds */
+
+				ep = 0;
+				tv.tv_sec = ms / 1000;
+				tv.tv_usec = (ms % 1000) * 1000;
+				tvp = &tv;
+			}
+
 			if (code == 417 && !Knetbsd) {
 				e = EINVAL;
 				break;
@@ -1107,7 +1138,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 				epp = &eset;
 			}
 
-			if (tp) {
+			if (tp && !Kv8) { /* Kv8 set tvp from the ms arg above */
 				tv.tv_sec = (int32_t)r32(tp + 0);
 				tv.tv_usec = (int32_t)r32(tp + (code == 417 ? 8 : 4));
 				tvp = &tv;

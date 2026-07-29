@@ -311,6 +311,8 @@ extern int Ksvr2;
 extern int Kultrix; /* VAX11_UNIVERSE=ultrix: 4.2BSD + DEC's own additions */
 extern const char *Urelease; /* APSIM_ULTRIX: the release uname(2) reports */
 extern int Ksys3;
+extern int Kv8; /* VAX11_UNIVERSE=v8: Research UNIX 8th Ed -- Bell's V7/32V-lineage
+		 * syscall numbering (select 38, mkdir 65, rmdir 64) over a 4.1 base */
 extern int LidNext;
 extern int LwpDbg;
 extern int Nlwp;

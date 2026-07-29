@@ -54,6 +54,7 @@ univ_apply(const char *name)
 			switch (UnivTab[i].flag) {
 			case UF_SYS3:	Ksys3 = 1; break;
 			case UF_SVR2:	Ksys3 = Ksvr2 = 1; break;
+			case UF_V8:	Kv8 = 1; break;
 			case UF_K44:	K44 = 1; break;
 			case UF_ULTRIX:	Kultrix = 1; break;
 			case UF_NET2:	Knet2 = 1; break;

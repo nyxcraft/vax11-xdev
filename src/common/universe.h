@@ -11,6 +11,7 @@ enum univ_flag {
 	UF_ULTRIX,
 	UF_NET2,
 	UF_NETBSD,
+	UF_V8,
 };
 
 /* __univ era ids: the value ld stamps and libc dispatches on. */
@@ -43,7 +44,7 @@ enum univ_flag {
 	X("bsd40", 41, 41, UF_NONE, 0, "4.0BSD") \
 	X("bsd41", 41, 41, UF_NONE, 0, "4.1BSD") \
 	X("bsd41c", 41, 41, UF_NONE, 0, "4.1cBSD") \
-	X("v8", 41, 41, UF_NONE, 0, "Research UNIX 8th Edition (VAX, Bell Labs; 4.1-lineage ABI)") \
+	X("v8", 41, 41, UF_V8, 0, "Research UNIX 8th Edition (VAX, Bell Labs; 4.1-lineage ABI)") \
 	X("bsd42", 42, 42, UF_NONE, 0, "4.2BSD") \
 	X("bsd43", 43, 43, UF_NONE, 0, "4.3BSD") \
 	X("bsd43tahoe", 43, 43, UF_NONE, 0, "4.3BSD-Tahoe") \

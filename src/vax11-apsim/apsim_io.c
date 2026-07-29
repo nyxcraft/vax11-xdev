@@ -177,6 +177,10 @@ int K44lite2; /* Lite2 respells shmsys 171 as shmat/shmctl/shmdt/shmget
 int Ksys3; /* System III (AT&T/USG) personality: 57=utssys,
 	    * 62=fcntl, 63=ulimit instead of the BSD meanings
 	    */
+int Kv8;   /* Research UNIX 8th Edition: Bell's own syscall numbering (V7/32V base
+	    * -- stat 18, fstat 28, sig 48 -- plus Bell features at Bell numbers:
+	    * select 38, mkdir 65, rmdir 64) remapped onto apsim's 4.x canonical.
+	    */
 /* What uname(2) reports as the Ultrix release.  The VAX syscall numbers are the
  * same across the line, so the release is the only thing a guest can use to tell
  * 2.0 from 4.5 -- and it is exactly the sort of thing a configure script or an
