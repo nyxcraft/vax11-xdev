@@ -12,6 +12,7 @@ enum univ_flag {
 	UF_NET2,
 	UF_NETBSD,
 	UF_V8,
+	UF_V9,
 };
 
 /* __univ era ids: the value ld stamps and libc dispatches on. */
@@ -23,6 +24,7 @@ enum univ_flag {
 #define UNIV_BSD41    41
 #define UNIV_BSD41C   41
 #define UNIV_V8       41
+#define UNIV_V9       41
 #define UNIV_BSD42    42
 #define UNIV_BSD43    43
 #define UNIV_BSD43TAHOE 43
@@ -45,6 +47,7 @@ enum univ_flag {
 	X("bsd41", 41, 41, UF_NONE, 0, "4.1BSD") \
 	X("bsd41c", 41, 41, UF_NONE, 0, "4.1cBSD") \
 	X("v8", 41, 41, UF_V8, 0, "Research UNIX 8th Edition (VAX, Bell Labs; 4.1-lineage ABI)") \
+	X("v9", 41, 41, UF_V9, 0, "Research UNIX 9th Edition (Sun-port source; VAX via V8/Kv8 ABI)") \
 	X("bsd42", 42, 42, UF_NONE, 0, "4.2BSD") \
 	X("bsd43", 43, 43, UF_NONE, 0, "4.3BSD") \
 	X("bsd43tahoe", 43, 43, UF_NONE, 0, "4.3BSD-Tahoe") \
@@ -78,6 +81,9 @@ enum univ_flag {
 	X("8e", "v8") \
 	X("eighth", "v8") \
 	X("8thedition", "v8") \
+	X("9e", "v9") \
+	X("ninth", "v9") \
+	X("9thedition", "v9") \
 	X("4.2", "bsd42") \
 	X("4.2bsd", "bsd42") \
 	X("4.3", "bsd43") \
@@ -98,6 +104,6 @@ enum univ_flag {
 	X("net/2", "net2") \
 	X("nbsd", "netbsd") \
 
-#define UNIVERSE_COUNT 19
+#define UNIVERSE_COUNT 20
 
 #endif /* VAX11_UNIVERSE_H */

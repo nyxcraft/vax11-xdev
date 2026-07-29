@@ -25,6 +25,7 @@ bsd40	41	41	none	0	4.0,4.0bsd,4bsd	4.0BSD
 bsd41	41	41	none	0	4.1,4.1bsd	4.1BSD
 bsd41c	41	41	none	0	4.1c,4.1cbsd	4.1cBSD
 v8	41	41	v8	0	8e,eighth,8thedition	Research UNIX 8th Edition (VAX, Bell Labs; 4.1-lineage ABI)
+v9	41	41	v9	0	9e,ninth,9thedition	Research UNIX 9th Edition (Sun-port source; VAX via V8/Kv8 ABI)
 bsd42	42	42	none	0	4.2,4.2bsd	4.2BSD
 bsd43	43	43	none	0	4.3,4.3bsd,ucb	4.3BSD
 bsd43tahoe	43	43	none	0	4.3tahoe,tahoe	4.3BSD-Tahoe
