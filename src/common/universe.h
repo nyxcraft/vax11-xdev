@@ -28,6 +28,7 @@ enum univ_flag {
 #define UNIV_BSD43RENO 43
 #define UNIV_BSD44    44
 #define UNIV_BSD44LITE1 44
+#define UNIV_BSD44LITE2 44
 #define UNIV_ULTRIX   42
 #define UNIV_NET2     43
 #define UNIV_NETBSD   200
@@ -48,6 +49,7 @@ enum univ_flag {
 	X("bsd43reno", 43, 43, UF_NET2, 0, "4.3BSD-Reno") \
 	X("bsd44", 44, 44, UF_K44, 0, "4.4BSD") \
 	X("bsd44lite1", 44, 44, UF_K44, 0, "4.4BSD-Lite1 (de-encumbered; same k44 ABI)") \
+	X("bsd44lite2", 44, 44, UF_K44, 0, "4.4BSD-Lite2 (adds SysV shm + undelete; apsim K44lite2)") \
 	X("ultrix", 42, 42, UF_ULTRIX, 0, "Ultrix-32") \
 	X("net2", 43, 43, UF_NET2, 0, "4.3BSD-Net/2") \
 	X("netbsd", 200, 0, UF_NETBSD, 0, "NetBSD/vax") \
@@ -84,10 +86,12 @@ enum univ_flag {
 	X("lite", "bsd44") \
 	X("4.4lite1", "bsd44lite1") \
 	X("lite1", "bsd44lite1") \
+	X("4.4lite2", "bsd44lite2") \
+	X("lite2", "bsd44lite2") \
 	X("ult", "ultrix") \
 	X("net/2", "net2") \
 	X("nbsd", "netbsd") \
 
-#define UNIVERSE_COUNT 17
+#define UNIVERSE_COUNT 18
 
 #endif /* VAX11_UNIVERSE_H */
