@@ -4702,7 +4702,25 @@ fp_dispatch(int op, struct opnd *ops, int type)
 			mulr = vfp_extend(mulr, ops[1].val, 8, isd ? 8 : 40);
 			prod = vfp_mul(mulr, muld, 63);
 			ip = vfp_to_long_ovf(prod, 0, &iovf);
-			fp = vfp_sub(prod, vfp_from_long(ip), fb);
+			if (iovf) {
+				/* The integer part does not fit a longword, so `ip' is
+				 * only its low 32 bits -- prod - ip would be a bogus
+				 * fraction.  The TRUE fraction is still well defined:
+				 * clear the fractional bits of the significand to get
+				 * the exact integer part, and subtract that.  modf(3)'s
+				 * overflow path (integer = number - fraction) depends on
+				 * this to recover the full >2^31 integer. */
+				int sh = -prod.exp; /* value = sig * 2^(-sh) */
+				if (sh <= 0) {
+					fp = vfp_zero(); /* already integral */
+				} else {
+					Vfp ipart = prod; /* sh < 64 here (|value| >= 2^31) */
+					ipart.sig = prod.sig & ~(((uint64_t)1 << sh) - 1);
+					fp = vfp_sub(prod, ipart, fb);
+				}
+			} else {
+				fp = vfp_sub(prod, vfp_from_long(ip), fb);
+			}
 
 			store_opnd(&ops[3], TYPL, (uint32_t)ip);
 			vfp_store(&ops[4], fp, isd);
