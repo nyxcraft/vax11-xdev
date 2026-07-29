@@ -79,8 +79,6 @@ combine(int op, register struct exp *exp1, register struct exp *exp2)
 	register int e1_type, e2_type;
 	register int back_type;
 
-	lastnam = 0; /* kludge for jxxx instructions */
-
 	e1_type = exp1->e_xtype & XTYPE;
 	e2_type = exp2->e_xtype & XTYPE;
 
@@ -110,6 +108,20 @@ combine(int op, register struct exp *exp1, register struct exp *exp2)
 
 	if (e2_type > (XTXRN >> 1))
 		e2_type = XTXRN >> 1;
+
+	/*
+	 *	jxxx destination tracking (this replaces an unconditional
+	 *	`lastnam = 0' formerly done on entry).  A jump target must name
+	 *	exactly one symbol -- `label' or `label +/- const'.  When this
+	 *	expression still reduces to a single relocatable symbol plus a
+	 *	constant, leave lastnam pointing at that symbol (the scanner's
+	 *	last NAME) so ijxout() can resolve `jbr start+2' just like
+	 *	`jbr start'.  Clear it when the expression names zero or two or
+	 *	more symbols, which is not a valid single-label branch target.
+	 *	(Only ijxout reads lastnam, so this affects nothing else.)
+	 */
+	if (((e1_type != (XABS >> 1)) + (e2_type != (XABS >> 1))) != 1)
+		lastnam = 0;
 
 	switch (op) {
 	case PLUS:

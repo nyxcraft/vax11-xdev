@@ -83,9 +83,43 @@ ijxout(int op, struct arg *ap, int nact)
 		else
 			jumpfrom->s_jxfear = jxxxfsize;
 
-		if (lastnam == 0)
-			yyerror("jxxx destination not a label");
-		jumpfrom->s_dest = lastnam;
+		/*
+		 *	Resolve the jxxx destination.  It may be a bare label or
+		 *	a label +/- a constant (e.g. `jbr start+2') -- either way
+		 *	it names exactly one symbol.  Recover that symbol (s_dest)
+		 *	and the constant addend so the span resolves like a plain
+		 *	label and pass 2 emits a branch to label+addend:
+		 *
+		 *	  - forward/external ref: the symbol rides in e_xname and
+		 *	    the addend in e_xvalue (the symbol's own value is not
+		 *	    folded in -- relocation supplies it later).
+		 *	  - backward ref: the symbol was already resolved to its
+		 *	    value so e_xname is null; recover the label from lastnam
+		 *	    (combine() keeps it for a single-symbol expression) and
+		 *	    back the symbol's value out of e_xvalue to get the addend.
+		 */
+		{
+			register struct exp *dxp = ap[nact - 1].a_xp;
+			register struct symtab *dest = 0;
+			long addend = 0;
+
+			if (dxp != 0) {
+				if (dxp->e_xname != 0) {
+					dest = dxp->e_xname;
+					addend = dxp->e_xvalue;
+				} else if (lastnam != 0 &&
+					   (dxp->e_xtype & XTYPE) != XABS) {
+					dest = lastnam;
+					addend = dxp->e_xvalue -
+						 (long)(int32_t)lastnam->s_value;
+				}
+			}
+
+			if (dest == 0)
+				yyerror("jxxx destination not a label");
+			jumpfrom->s_dest = dest;
+			jumpfrom->s_jxaddend = addend;
+		}
 		jumpfrom->s_type = dotp->e_xtype; /*only TEXT or DATA*/
 		jumpfrom->s_index = dotp - usedot;
 		/*
@@ -289,7 +323,7 @@ jxxxfix(void)
 					continue;
 				}
 
-				displ = dest->s_value - jumpfrom->s_value;
+				displ = dest->s_value + jumpfrom->s_jxaddend - jumpfrom->s_value;
 
 				if (displ < MINBYTE || displ > MAXBYTE) {
 					/*
@@ -306,7 +340,7 @@ jxxxfix(void)
 					 *
 					 *	No tunnels if doing jumps...
 					 */
-					if ((!jxxxJUMP) && (jumpfrom->s_jxfear > jbrfsize) && (tunnel) && (tunnel->s_dest == jumpfrom->s_dest) && (tunnel->s_index == jumpfrom->s_index) && (tunnel->s_value - jumpfrom->s_value >= MINBYTE + jxxxfsize)) {
+					if ((!jxxxJUMP) && (jumpfrom->s_jxfear > jbrfsize) && (tunnel) && (tunnel->s_dest == jumpfrom->s_dest) && (tunnel->s_jxaddend == jumpfrom->s_jxaddend) && (tunnel->s_index == jumpfrom->s_index) && (tunnel->s_value - jumpfrom->s_value >= MINBYTE + jxxxfsize)) {
 						/*
 						 *	tunnelling is OK
 						 */
@@ -345,7 +379,7 @@ jxxxfix(void)
 					SEGITERATE(segno, cojumpfrom + 1, 0, cointdest,
 						   intdest, ubintdest, ++)
 					{
-						if (intdest->s_value > dest->s_value)
+						if (intdest->s_value > dest->s_value + jumpfrom->s_jxaddend)
 							break; /* beyond destination */
 						if (intdest->s_tag <= JXQUESTIONABLE)
 							continue; /*frozen solid*/
@@ -380,7 +414,7 @@ jxxxfix(void)
 					SEGITERATE(segno, cojumpfrom - 1, 1, cointdest,
 						   intdest, ubintdest, --)
 					{
-						if (intdest->s_value <= dest->s_value)
+						if (intdest->s_value <= dest->s_value + jumpfrom->s_jxaddend)
 							break; /* beyond destination */
 						if (intdest->s_tag <= JXQUESTIONABLE)
 							continue; /*frozen solid*/

@@ -237,6 +237,7 @@ struct symtab {
 	u_char s_jxoveralign;  /* if a JXXX, jumped over align */
 	short s_index;	       /* which segment */
 	struct symtab *s_dest; /* if JXXX, where going to */
+	long s_jxaddend;       /* if JXXX, constant +/-offset from s_dest */
 #ifdef DJXXX
 	short s_jxline; /* source line of the jump from */
 #endif
