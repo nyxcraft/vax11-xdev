@@ -25,7 +25,7 @@ def cname(name):  # canonical name -> id-macro suffix: 32v -> 32V, bsd41c -> BSD
 
 def main(tsv):
     us = list(rows(tsv))
-    flags = ["none", "sys3", "svr2", "k44", "ultrix", "net2", "netbsd", "v8", "v9"]
+    flags = ["none", "sys3", "svr2", "k44", "ultrix", "net2", "netbsd", "v8", "v9", "v10"]
 
     o = []
     o.append("/* GENERATED from universes.tsv by mkuniverse.py -- do not edit. */")
