@@ -21,6 +21,7 @@ enum univ_flag {
 #define UNIV_BSD40    41
 #define UNIV_BSD41    41
 #define UNIV_BSD41C   41
+#define UNIV_V8       41
 #define UNIV_BSD42    42
 #define UNIV_BSD43    43
 #define UNIV_BSD43TAHOE 43
@@ -42,6 +43,7 @@ enum univ_flag {
 	X("bsd40", 41, 41, UF_NONE, 0, "4.0BSD") \
 	X("bsd41", 41, 41, UF_NONE, 0, "4.1BSD") \
 	X("bsd41c", 41, 41, UF_NONE, 0, "4.1cBSD") \
+	X("v8", 41, 41, UF_NONE, 0, "Research UNIX 8th Edition (VAX, Bell Labs; 4.1-lineage ABI)") \
 	X("bsd42", 42, 42, UF_NONE, 0, "4.2BSD") \
 	X("bsd43", 43, 43, UF_NONE, 0, "4.3BSD") \
 	X("bsd43tahoe", 43, 43, UF_NONE, 0, "4.3BSD-Tahoe") \
@@ -72,6 +74,9 @@ enum univ_flag {
 	X("4.1bsd", "bsd41") \
 	X("4.1c", "bsd41c") \
 	X("4.1cbsd", "bsd41c") \
+	X("8e", "v8") \
+	X("eighth", "v8") \
+	X("8thedition", "v8") \
 	X("4.2", "bsd42") \
 	X("4.2bsd", "bsd42") \
 	X("4.3", "bsd43") \
@@ -92,6 +97,6 @@ enum univ_flag {
 	X("net/2", "net2") \
 	X("nbsd", "netbsd") \
 
-#define UNIVERSE_COUNT 18
+#define UNIVERSE_COUNT 19
 
 #endif /* VAX11_UNIVERSE_H */

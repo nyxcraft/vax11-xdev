@@ -316,7 +316,7 @@ void
 printversion(FILE *f)
 {
 	fprintf(f, "vax-bsd41-as: VAX-11 assembler (4.1BSD base, cross-toolchain)\n");
-	fprintf(f, "  extensions: --std=32v|sys3|svr2|bsd3|bsd40|bsd41|bsd41c|bsd42|bsd43|bsd43tahoe|bsd43reno|net1|net2|bsd44|bsd44lite1|bsd44lite2, G/H_floating, vector, -a, -v\n");
+	fprintf(f, "  extensions: --std=32v|sys3|svr2|v8|bsd3|bsd40|bsd41|bsd41c|bsd42|bsd43|bsd43tahoe|bsd43reno|net1|net2|bsd44|bsd44lite1|bsd44lite2, G/H_floating, vector, -a, -v\n");
 }
 
 /*
@@ -627,8 +627,12 @@ setstdformat(char *s)
 		feat_fwdref_float_slot = 1;
 		feat_float_imm_garbage = 1; /* 3BSD-only float-immediate bug */
 	}
-	else if (strcmp(lc, "bsd40") == 0 || strcmp(lc, "bsd41") == 0 || strcmp(lc, "4.0") == 0 || strcmp(lc, "4.1") == 0 || strcmp(lc, "4bsd") == 0) {
-		/* native default -- every gate already at its 4.0/4.1 value */
+	else if (strcmp(lc, "bsd40") == 0 || strcmp(lc, "bsd41") == 0 || strcmp(lc, "4.0") == 0 || strcmp(lc, "4.1") == 0 || strcmp(lc, "4bsd") == 0
+	      || strcmp(lc, "v8") == 0) {
+		/* native default -- every gate already at its 4.0/4.1 value.
+		 * Research UNIX 8th Edition is Bell's 4.1BSD-lineage VAX system:
+		 * flexnames (n_strx string table) + atof.s float engine, same as
+		 * 4.1, so it shares the native gates. */
 	}
 	else if (strcmp(lc, "bsd41c") == 0) {
 		/* 4.1c: base codegen is byte-identical to 4.1 (proven); the
@@ -663,7 +667,7 @@ setstdformat(char *s)
 		feat_new_float_directives = 1;
 	}
 	else {
-		yyerror("Unknown --std=%s (use 32v, sys3, svr2, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43, bsd43tahoe, bsd43reno, net1, net2, bsd44, bsd44lite1, bsd44lite2, or 4bsd)", s);
+		yyerror("Unknown --std=%s (use 32v, sys3, svr2, v8, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43, bsd43tahoe, bsd43reno, net1, net2, bsd44, bsd44lite1, bsd44lite2, or 4bsd)", s);
 		exit(1);
 	}
 }
