@@ -648,7 +648,7 @@ setstdformat(char *s)
 		feat_new_float_directives = 1;
 	}
 	else if (strcmp(lc, "bsd43") == 0 || strcmp(lc, "bsd43tahoe") == 0
-	      || strcmp(lc, "bsd43reno") == 0 || strcmp(lc, "net1") == 0) {
+	      || strcmp(lc, "bsd43reno") == 0 || strcmp(lc, "net1") == 0 || strcmp(lc, "net2") == 0) {
 		/* 4.3: as 4.2, plus the .fill location-counter fix in BOTH
 		 * passes (4.2 advanced only pass 1).  4.3-Tahoe and 4.3-Reno's
 		 * VAX assembler are byte-compatible with 4.3 for every gate we
@@ -658,7 +658,7 @@ setstdformat(char *s)
 		feat_new_float_directives = 1;
 	}
 	else {
-		yyerror("Unknown --std=%s (use 32v, sys3, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43, bsd43tahoe, bsd43reno, net1, or 4bsd)", s);
+		yyerror("Unknown --std=%s (use 32v, sys3, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43, bsd43tahoe, bsd43reno, net1, net2, or 4bsd)", s);
 		exit(1);
 	}
 }
