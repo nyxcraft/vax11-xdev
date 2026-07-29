@@ -3707,7 +3707,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 			uint32_t top, sub, want, i;
 			static uint32_t sctl_seed = 0x2545f491u;
 
-			if (!Knetbsd) {
+			/* 4.4BSD (K44) also uses __sysctl for getpagesize()/gethostname()
+			 * etc. via direct MIBs (CTL_HW.HW_PAGESIZE, ...) -- the same nodes
+			 * this handler answers.  Without this, 4.4's phkmalloc spins on a
+			 * failed getpagesize().  (K44 issues plain MIBs, never NetBSD's
+			 * CTL_QUERY sysctlnode walk, so that path stays NetBSD-only.) */
+			if (!Knetbsd && !K44) {
 				e = EINVAL;
 				break;
 			}
