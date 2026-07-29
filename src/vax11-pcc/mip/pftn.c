@@ -87,26 +87,40 @@ defid(register NODE *q, register int class)
 
 	if (stp == FTN && p->sclass == SNULL)
 		goto enter;
-	if (blevel == 1 && stp != FARG)
-		switch (class) {
-		default:
+	/* name encountered as function, not yet defined */
+	if (stp == UNDEF || stp == FARG) {
+		/*
+		 * The "declared argument ... is missing" check only applies to a
+		 * fresh (UNDEF) name at parameter-declaration level -- i.e. a K&R
+		 * parameter type-declaration that names nothing in the arg list.
+		 * A declaration that names an EXISTING file-scope symbol (a global
+		 * redeclared, benignly, inside the param-decl section -- e.g. ld.c's
+		 * `long creloc, offset;' where offset is the file-scope off_t) has a
+		 * non-UNDEF stp and must fall through to normal redeclaration
+		 * type-checking, exactly as historical pcc did.  Keeping this guarded
+		 * matches every 4.xBSD pcc; hoisting it out (as we used to) rejected
+		 * valid K&R code the original compilers accepted.
+		 */
+		if (blevel == 1 && stp != FARG)
+			switch (class) {
+			default:
 #ifndef FLEXNAMES
-			if (!(class & FIELD))
-				uerror("declared argument %.8s is missing", p->sname);
+				if (!(class & FIELD))
+					uerror("declared argument %.8s is missing", p->sname);
 #else
-			if (!(class & FIELD))
-				uerror("declared argument %s is missing", p->sname);
+				if (!(class & FIELD))
+					uerror("declared argument %s is missing", p->sname);
 #endif
-		case MOS:
-		case STNAME:
-		case MOU:
-		case UNAME:
-		case MOE:
-		case ENAME:
-		case TYPEDEF:;
-		}
-	if (stp == UNDEF || stp == FARG)
+			case MOS:
+			case STNAME:
+			case MOU:
+			case UNAME:
+			case MOE:
+			case ENAME:
+			case TYPEDEF:;
+			}
 		goto enter;
+	}
 
 	if (type != stp)
 		goto mismatch;

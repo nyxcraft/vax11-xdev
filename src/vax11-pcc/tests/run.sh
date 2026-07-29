@@ -120,6 +120,27 @@ printf 'f(){ long a; unsigned long b; short c; unsigned d; return a+b+c+d; }\n' 
 	&& ok longok "long, short and unsigned are unaffected" \
 	|| bad longok "the ordinary types now warn"
 
+# ---- K&R parameter-decl naming a file-scope symbol -----------------------
+# Every 4.xBSD ld.c has `load2td(creloc, position, b1, b2) long creloc, offset;'
+# -- the param is `position' (undeclared -> int, K&R), and `offset' is a stray
+# type-declaration that names the file-scope `off_t offset', not an argument.
+# Historical pcc accepts it: a param-decl for an EXISTING symbol is a benign
+# redeclaration, and only a FRESH (UNDEF) name at that level is a "missing
+# argument".  We once hoisted that check out of its `stp==UNDEF' guard and
+# rejected valid ld.c across 4.0-4.3; this keeps the guard.
+printf 'long offset;\nf(creloc, position) long creloc, offset; { return position+creloc; }\n' > "$tmp/krp.c"
+[ -z "$("$CC" < "$tmp/krp.c" 2>&1 >/dev/null)" ] \
+	&& ok krparam "a param-decl redeclaring a file-scope name is accepted (ld.c)" \
+	|| bad krparam "rejected valid K&R: [$("$CC" < "$tmp/krp.c" 2>&1 >/dev/null)]"
+
+# But a param-decl naming a genuinely-absent argument is STILL an error.
+printf 'f(creloc, position) long creloc, zzz; { return position+creloc; }\n' > "$tmp/krz.c"
+got=$("$CC" < "$tmp/krz.c" 2>&1 >/dev/null)
+case $got in
+*"declared argument zzz is missing"*) ok krparam-miss "a truly-missing argument still diagnoses";;
+*) bad krparam-miss "[$got]";;
+esac
+
 # ---- real 4.3BSD libc, when the tree is on hand -------------------------
 # Separate script because it needs an external tree and skips without it.
 "$here/libc.sh" || fail=1
