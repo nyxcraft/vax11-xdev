@@ -275,11 +275,20 @@ load_aout(const char *path)
 	}
 
 	/* text at VA 0; data follows.  OMAGIC packs data right after text; NMAGIC/
-	 * ZMAGIC round the data VA up to NBPG=512 (4.1BSD, not the host page size). */
+	 * ZMAGIC round the data VA up to the era's logical page.  Most eras use
+	 * NBPG=512, but 3BSD's PAGSIZ is NBPG*CLSIZE=1024 and its ld rounds data
+	 * to 1024 (PAGRND=0x3FF) -- so the loader must round the same, or for any
+	 * binary whose text sits in the 512-but-not-1024 zone the data/bss land
+	 * 512 low and the .comm symbols ld places just past bss fault on first
+	 * touch (e.g. cerror's `movl r0,_errno').  32V (PAGRND=0777) stays 512. */
 	for (i = 0; i < im.text; i++)
 		wb(i, b[im.toff + i]);
 
-	datava = (im.magic == OMAGIC) ? im.text : ((im.text + 511) & ~511u);
+	{
+		uint32_t pgrnd = (Kern == 30) ? 1023u : 511u; /* 3BSD -> 1024 */
+		datava = (im.magic == OMAGIC) ? im.text
+					      : ((im.text + pgrnd) & ~pgrnd);
+	}
 
 	for (i = 0; i < im.data; i++)
 		wb(datava + i, b[im.toff + im.text + i]);
