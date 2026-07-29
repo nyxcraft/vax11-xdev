@@ -30,6 +30,7 @@ bsd43tahoe	43	43	none	0	4.3tahoe,tahoe	4.3BSD-Tahoe
 net1	43	43	none	0	net/1	4.3BSD-Net/1 (networking release 1)
 bsd43reno	43	43	net2	0	reno	4.3BSD-Reno
 bsd44	44	44	k44	0	4.4,4.4bsd,lite	4.4BSD
+bsd44lite1	44	44	k44	0	4.4lite1,lite1	4.4BSD-Lite1 (de-encumbered; same k44 ABI)
 ultrix	42	42	ultrix	0	ult	Ultrix-32
 net2	43	43	net2	0	net/2	4.3BSD-Net/2
 netbsd	200	0	netbsd	0	nbsd	NetBSD/vax
