@@ -24,6 +24,7 @@ enum univ_flag {
 #define UNIV_BSD42    42
 #define UNIV_BSD43    43
 #define UNIV_BSD43TAHOE 43
+#define UNIV_BSD43RENO 43
 #define UNIV_BSD44    44
 #define UNIV_ULTRIX   42
 #define UNIV_NET2     43
@@ -41,9 +42,10 @@ enum univ_flag {
 	X("bsd42", 42, 42, UF_NONE, 0, "4.2BSD") \
 	X("bsd43", 43, 43, UF_NONE, 0, "4.3BSD") \
 	X("bsd43tahoe", 43, 43, UF_NONE, 0, "4.3BSD-Tahoe") \
+	X("bsd43reno", 43, 43, UF_NET2, 0, "4.3BSD-Reno") \
 	X("bsd44", 44, 44, UF_K44, 0, "4.4BSD") \
 	X("ultrix", 42, 42, UF_ULTRIX, 0, "Ultrix-32") \
-	X("net2", 43, 43, UF_NET2, 0, "4.3BSD-Reno / Net2") \
+	X("net2", 43, 43, UF_NET2, 0, "4.3BSD-Net/2") \
 	X("netbsd", 200, 0, UF_NETBSD, 0, "NetBSD/vax") \
 
 /* X(alias, canonical) -- period/historical input spellings */
@@ -71,14 +73,14 @@ enum univ_flag {
 	X("ucb", "bsd43") \
 	X("4.3tahoe", "bsd43tahoe") \
 	X("tahoe", "bsd43tahoe") \
+	X("reno", "bsd43reno") \
 	X("4.4", "bsd44") \
 	X("4.4bsd", "bsd44") \
 	X("lite", "bsd44") \
 	X("ult", "ultrix") \
-	X("reno", "net2") \
 	X("net/2", "net2") \
 	X("nbsd", "netbsd") \
 
-#define UNIVERSE_COUNT 14
+#define UNIVERSE_COUNT 15
 
 #endif /* VAX11_UNIVERSE_H */
