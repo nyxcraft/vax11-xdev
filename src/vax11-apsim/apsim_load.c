@@ -285,7 +285,7 @@ load_aout(const char *path)
 		wb(i, b[im.toff + i]);
 
 	{
-		uint32_t pgrnd = (Kern == 30) ? 1023u : 511u; /* 3BSD -> 1024 */
+		uint32_t pgrnd = (Kern == 30 || Kern == 41) ? 1023u : 511u; /* 3BSD, 4.0/4.1 -> 1024 */
 		datava = (im.magic == OMAGIC) ? im.text
 					      : ((im.text + pgrnd) & ~pgrnd);
 	}
