@@ -316,7 +316,7 @@ void
 printversion(FILE *f)
 {
 	fprintf(f, "vax-bsd41-as: VAX-11 assembler (4.1BSD base, cross-toolchain)\n");
-	fprintf(f, "  extensions: --std=32v|bsd3|bsd40|bsd41|bsd41c|bsd42|bsd43|bsd43tahoe|bsd43reno, G/H_floating, vector, -a, -v\n");
+	fprintf(f, "  extensions: --std=32v|bsd3|bsd40|bsd41|bsd41c|bsd42|bsd43|bsd43tahoe|bsd43reno|net1|net2|bsd44, G/H_floating, vector, -a, -v\n");
 }
 
 /*
@@ -648,17 +648,19 @@ setstdformat(char *s)
 		feat_new_float_directives = 1;
 	}
 	else if (strcmp(lc, "bsd43") == 0 || strcmp(lc, "bsd43tahoe") == 0
-	      || strcmp(lc, "bsd43reno") == 0 || strcmp(lc, "net1") == 0 || strcmp(lc, "net2") == 0) {
+	      || strcmp(lc, "bsd43reno") == 0 || strcmp(lc, "net1") == 0 || strcmp(lc, "net2") == 0
+	      || strcmp(lc, "bsd44") == 0) {
 		/* 4.3: as 4.2, plus the .fill location-counter fix in BOTH
-		 * passes (4.2 advanced only pass 1).  4.3-Tahoe and 4.3-Reno's
-		 * VAX assembler are byte-compatible with 4.3 for every gate we
-		 * model (their changes were targets/pcc/kernel, not the VAX as). */
+		 * passes (4.2 advanced only pass 1).  4.3-Tahoe, 4.3-Reno, Net/2
+		 * and 4.4BSD's VAX assembler are byte-compatible with 4.3 for
+		 * every gate we model (their changes were targets/pcc/kernel/gas,
+		 * not the 4.3-lineage VAX as -- 4.4 kept it in old/as). */
 		feat_quad_integer = 1;
 		feat_fill_dotp = 2;
 		feat_new_float_directives = 1;
 	}
 	else {
-		yyerror("Unknown --std=%s (use 32v, sys3, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43, bsd43tahoe, bsd43reno, net1, net2, or 4bsd)", s);
+		yyerror("Unknown --std=%s (use 32v, sys3, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43, bsd43tahoe, bsd43reno, net1, net2, bsd44, or 4bsd)", s);
 		exit(1);
 	}
 }
