@@ -316,7 +316,7 @@ void
 printversion(FILE *f)
 {
 	fprintf(f, "vax-bsd41-as: VAX-11 assembler (4.1BSD base, cross-toolchain)\n");
-	fprintf(f, "  extensions: --std=32v|bsd3|bsd40|bsd41|bsd41c|bsd42|bsd43, G/H_floating, vector, -a, -v\n");
+	fprintf(f, "  extensions: --std=32v|bsd3|bsd40|bsd41|bsd41c|bsd42|bsd43|bsd43tahoe, G/H_floating, vector, -a, -v\n");
 }
 
 /*
@@ -647,15 +647,17 @@ setstdformat(char *s)
 		feat_fill_dotp = 1;
 		feat_new_float_directives = 1;
 	}
-	else if (strcmp(lc, "bsd43") == 0) {
+	else if (strcmp(lc, "bsd43") == 0 || strcmp(lc, "bsd43tahoe") == 0) {
 		/* 4.3: as 4.2, plus the .fill location-counter fix in BOTH
-		 * passes (4.2 advanced only pass 1). */
+		 * passes (4.2 advanced only pass 1).  4.3-Tahoe's VAX assembler
+		 * is byte-compatible with 4.3 for every gate we model (Tahoe's
+		 * changes were the CCI/Tahoe target and pcc, not the VAX as). */
 		feat_quad_integer = 1;
 		feat_fill_dotp = 2;
 		feat_new_float_directives = 1;
 	}
 	else {
-		yyerror("Unknown --std=%s (use 32v, sys3, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43, or 4bsd)", s);
+		yyerror("Unknown --std=%s (use 32v, sys3, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43, bsd43tahoe, or 4bsd)", s);
 		exit(1);
 	}
 }

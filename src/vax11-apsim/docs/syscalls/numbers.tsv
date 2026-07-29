@@ -664,7 +664,7 @@ universe	number	name
 4.3tahoe	61	chroot
 4.3tahoe	62	fstat
 4.3tahoe	64	getpagesize
-4.3tahoe	65	mremap
+4.3tahoe	65	msync
 4.3tahoe	69	sbrk
 4.3tahoe	70	sstk
 4.3tahoe	71	mmap
