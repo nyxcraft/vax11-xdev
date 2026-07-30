@@ -195,9 +195,12 @@ main(int argc, char **argv)
 		Dir42 = (strstr(df, "4.2") || strstr(df, "4.3") || strchr(df, 'n'));
 	}
 	else
-		Dir42 = (Kern >= 42);
+		Dir42 = (Kern >= 42) || Kopenbsd; /* OpenBSD (Kern 0, flag-governed) uses the
+					  * 4.2+ variable-length dirent, not the V7 16-byte one */
 
-	Dir44 = K44; /* same record shape as 4.2, but d_type splits d_namlen */
+	Dir44 = K44 || Kopenbsd; /* the 4.4 dirent record: d_type splits d_namlen.
+				  * OpenBSD uses it too (u32 d_fileno, d_reclen, d_type,
+				  * d_namlen); without this its names read as empty. */
 
 	/* era default; "auto" refines it at load */
 

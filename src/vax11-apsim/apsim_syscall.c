@@ -634,6 +634,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 	int K44stat = 0; /* this call must marshal 4.4's 96-byte struct stat */
 	int K44quad = 0; /* ...and this one takes a quad length, not a long */
 
+	/* The universes that carry the 4.4-era VM/memory + sysctl/quad-lseek suite
+	 * (mmap/munmap/mprotect/madvise/__sysctl/lseek).  The pre-4.4 eras (32V/
+	 * 3BSD/4.2/4.3/V-editions) never had these, so those calls fault there.
+	 * ONE predicate, used by every such handler -- so adding a modern universe
+	 * enables the whole suite in a single place, instead of each handler
+	 * carrying its own (historically inconsistent) personality guard. */
+	int Kvm = K44 || Knet2 || Knetbsd || Kopenbsd;
+
 	uint32_t ocode; /* the number the guest issued, for diagnostics */
 
 	if (code == 0) {
@@ -714,6 +722,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 		case 263: code = OBSD(263); break; /* pipe -- fds written to *fdp      */
 		case 329: code = OBSD(329); break; /* __set_tcb                        */
 		case 330: code = OBSD(330); break; /* __get_tcb                        */
+		/* two 4.4-shared calls OpenBSD moved to a DIFFERENT number than the K44
+		 * block below expects, so remap them here before that block runs */
+		case 312: code = 164;      break; /* getdirentries (K44 uses 196; obsd 5.4 = 312) */
+		case 288: code = B44(53);  break; /* sigaltstack   (K44 uses 53;  obsd 5.4 = 288) */
 		}
 	}
 
@@ -800,7 +812,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 	 * through to the canonical switch unchanged -- 92 of the 137 entries.
 	 */
 
-	if (K44 || Knet2) {
+	if (K44 || Knet2 || Kopenbsd) { /* OpenBSD is 4.4-derived and shares most of
+			 * 4.4's numbering (fchdir 13, chflags 34/35, sockets 27-32,
+			 * geteuid 25, getrlimit 194, truncate 200, sig* 46/48/52/111,
+			 * ...).  Kopenbsd's own block above already pre-remapped every
+			 * call OpenBSD numbers DIFFERENTLY (7/8/38/53/67/71/99/291..,
+			 * plus 312/288), so those are protected; this block supplies the
+			 * shared remaps.  Numbers OpenBSD leaves unused (156-160/188-190/
+			 * 196) are never issued, so they cannot misfire. */
 		switch (code) {
 			/* sockets: 4.4 put these where V7 kept alarm/fstat/pause/
 			 * utime/stty/gtty.  Same destinations NetBSD uses, because
@@ -3642,10 +3661,9 @@ do_syscall(uint32_t code, uint32_t argbase)
 									* chunk alignment -- ignoring this corrupts the heap.
 									*/
 
-			if (!Knetbsd && !K44 && !Knet2 && !Kopenbsd) { /* 4.4, Net/2,
-						 * NetBSD and OpenBSD all pass the same first five
-						 * arguments (addr,len,prot,flags,fd) + a padded quad
-						 * offset; MAP_ANON is 0x1000 and MAP_FIXED 0x10 in all */
+			if (!Kvm) { /* addr,len,prot,flags,fd + padded quad offset; the
+				     * pre-4.4 eras have no mmap.  MAP_ANON 0x1000, MAP_FIXED
+				     * 0x10 across 4.4/Net2/NetBSD/OpenBSD. */
 				e = EINVAL;
 				break;
 			}
@@ -3772,7 +3790,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 		case 73: { /* munmap(addr, len) -- release the private pages in the range */
 			uint32_t addr = sysarg(argbase, 0), len = sysarg(argbase, 1);
 
-			if (!Knetbsd && !K44 && !Kopenbsd) {
+			if (!Kvm) {
 				e = EINVAL;
 				break;
 			}
@@ -3783,7 +3801,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 		}
 
 		case 74: /* mprotect -- accept (no per-page protection emulated) */
-			if (!Knetbsd) {
+			if (!Kvm) {
 				e = EINVAL;
 				break;
 			}
@@ -3792,7 +3810,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 
 		case 75: /* madvise -- accept */
-			if (!Knetbsd) {
+			if (!Kvm) {
 				e = EINVAL;
 				break;
 			}
@@ -3820,7 +3838,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			 * this handler answers.  Without this, 4.4's phkmalloc spins on a
 			 * failed getpagesize().  (K44 issues plain MIBs, never NetBSD's
 			 * CTL_QUERY sysctlnode walk, so that path stays NetBSD-only.) */
-			if (!Knetbsd && !K44 && !Kopenbsd) {
+			if (!Kvm) {
 				e = EINVAL;
 				break;
 			}
@@ -5427,7 +5445,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			struct dirsnap *ds;
 			long avail;
 
-			if (!Kultrix && !K44 && !Knet2) { /* 4.4 arrives from 196, Net/2 from 156 */
+			if (!Kvm && !Kultrix) {
 				e = ENOSYS;
 				break;
 			}
@@ -7640,7 +7658,7 @@ lockf_done:
 			int64_t off;
 			off_t r;
 
-			if (!Knetbsd && !K44 && !Kopenbsd) {
+			if (!Kvm) {
 				e = EINVAL;
 				break;
 			}
