@@ -5,7 +5,8 @@
  *
  * Output is pairs for tsort(1).  Every input object is first paired with
  * itself so an isolated object survives the sort; "a.o b.o" says that a.o
- * references a text or data symbol defined by b.o.
+ * references a symbol b.o defines (text or data, and for ELF read-only data
+ * too -- the letters BSD's and NetBSD's lorder match, respectively).
  *
  * The historical lorder is a shell pipeline over nm, sed, sort and join.
  * Reading the objects here removes that dependency chain and avoids making
@@ -138,10 +139,18 @@ do_object(const unsigned char *d, long n, const char *label)
 		t = (e.fmt == VO_ELF32)
 			    ? vo_typechar_elf_sec(d, n, &e, &sy)
 			    : vo_typechar(&sy);
-		if (t == 'T' || t == 'D')
-			addname(&getsymbol(sy.name)->defs, label);
-		else if (t == 'U')
+
+		/* A global definition satisfies a reference and so orders one
+		 * object before another.  For a.out that is text or data (the
+		 * BSD/System III lorder matched exactly T and D); ELF adds a
+		 * global in read-only data (R) or small data (G), which is what
+		 * NetBSD's lorder matches.  A common symbol (C) is tentative
+		 * storage, not a definition, and is deliberately not counted. */
+		if (t == 'U')
 			addname(&getsymbol(sy.name)->refs, label);
+		else if (t == 'T' || t == 'D'
+			 || (e.fmt == VO_ELF32 && (t == 'R' || t == 'G')))
+			addname(&getsymbol(sy.name)->defs, label);
 	}
 }
 

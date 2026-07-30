@@ -47,10 +47,11 @@ got=$( (cd "$tmp" && "$LO" a.o) )
 	&& ok single "a single file is named twice" \
 	|| bad single "[$got]"
 
-# ---- only T and D count as definitions ----------------------------------
-# BSD's lorder matches " T " and " D " and nothing else.  A common symbol (C)
-# is storage the linker can merge, not a definition that makes one object
-# depend on another, and counting it invents edges that are not there.
+# ---- a common symbol is not a definition --------------------------------
+# A common symbol (C) is tentative storage the linker merges, not a definition
+# that makes one object depend on another; counting it would invent edges that
+# are not there.  Both objects declare `_shared' common and neither defines it,
+# so there must be no edge between them.
 printf '\t.comm\t_shared,4\n\t.globl\t_e\n_e:\t.word 0\n\tret\n' > "$tmp/e.s"
 printf '\t.comm\t_shared,4\n\t.globl\t_f\n_f:\t.word 0\n\tret\n' > "$tmp/f.s"
 "$AS" -o "$tmp/e.o" "$tmp/e.s" 2>/dev/null; "$AS" -o "$tmp/f.o" "$tmp/f.s" 2>/dev/null
@@ -58,6 +59,20 @@ n=$( (cd "$tmp" && "$LO" e.o f.o) | awk '$1 != $2' | wc -l)
 [ "$n" = 0 ] \
 	&& ok common "a common symbol does not create a dependency" \
 	|| bad common "$n spurious edges from .comm"
+
+# ---- for ELF, a read-only-data definition counts too --------------------
+# The a.out lorder matches T and D; NetBSD's adds a global in .rodata (R) and
+# small data (G).  This toolchain's own ELF output has no .rodata section (it is
+# built from the a.out model), so the objects are hand-made: def.o defines `foo'
+# in a read-only section (nm reads R), ref.o references it (U).  Matching only
+# T and D would miss the edge; with R counted, it appears.
+if python3 "$here/mkelfro.py" "$tmp/def.o" "$tmp/ref.o" 2>/dev/null; then
+	(cd "$tmp" && "$LO" ref.o def.o) | grep -q '^ref\.o def\.o$' \
+		&& ok rodata "an ELF .rodata definition (R) creates the dependency" \
+		|| bad rodata "the R definition was not counted for ELF"
+else
+	printf '%-11s skip  python3 unavailable\n' rodata
+fi
 
 # ---- System III's inline-name symbols are read directly -----------------
 # This is lorder's reason for being in this toolchain: System III's period ld
