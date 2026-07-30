@@ -1,91 +1,47 @@
-# vax11-objdump / vax11-objcopy
+# vax11-objcopy
 
-Two more tools over the same object model as [`vax11-nm`](../vax11-nm/) and
-[`vax11-strip`](../vax11-strip/), sharing `src/common/vaxobj.h`.
+Copy a VAX object, optionally converting it — between the two a.out flavours, from
+a.out to ELF32-VAX, or down to a raw binary image — and strip symbols on the way,
+for a.out or ELF.
 
-    vax11-objdump [-a] [-f] [-h] [-t] [-r] [-x] file ...
-    vax11-objcopy [-O a.out-bsd|a.out-sys3|binary] [-S] [-g] [-j text|data] in [out]
+    vax11-objcopy [-O FORMAT] [-S] [-g] [-j SEG] in [out]
+      -O a.out-bsd | a.out-sys3 | elf32-vax | binary
+      -S  drop the symbol table and relocation (ELF: .symtab + debug)
+      -g  drop only the debugger entries (ELF: the debug sections)
+      -j text | data     write just that a.out segment, raw
 
-## objdump
+**The writer over the shared object model** ([`vax11-objdump`](../vax11-objdump/)
+and [`vax11-objread`](../vax11-objread/) are the readers). Every operation rebuilds
+only the parts the target format represents differently and leaves the rest exactly
+as it was:
 
-Shows the exec header, the segments, the symbol table and the relocation, for
-either a.out personality and for every member of an archive.
+- **between the a.out flavours** — rebuilds the symbol table (12-byte with a string
+  table ↔ 16-byte with inline 8-char names) and rewrites the header last, because
+  the magic's *width* changes. Toward System III, names truncate to eight
+  characters; a collision is reported and makes the exit non-zero — the one loss a
+  caller cannot detect afterwards.
+- **a.out → ELF32-VAX** (`-O elf32-vax`) — an `ET_REL` object whose relocation
+  addends are *converted*, not copied (a.out is REL, ELF/VAX is RELA), checked
+  against the host `readelf`.
+- **`-S`/`-g`** — the same removals `vax11-strip` makes, so `objcopy -S` on an ELF
+  is byte-identical to stripping it (shared `../common/vaxelfstrip.h`).
+- **`-O binary`/`-j`** — the raw loadable image: a.out text+data, or an ELF's
+  `PT_LOAD` segments.
 
-It reports the things that *differ* rather than flattening them: the symbol
-table's stride (12 bytes with a string table, or 16 with the names inline), and
-`a_stamp` — but only for System III. BSD's magic is four bytes wide, so those
-two bytes are the top half of it; printing a stamp there would be reporting a
-field that does not exist, which is exactly the trap `vaxobj.h` was written to
-avoid. The test suite checks both directions of that.
+Conversions and strips preserve the file mode and write atomically (temp + rename).
 
-Relocation is resolved to symbol names. A relocation printed as a bare ordinal
-would be correct but useless; one resolved to the *wrong* name is worse, so the
-test requires a known external reference to come back by name.
+## Documentation
 
-`-d` disassembles — by running [`vax11-das`](../vax11-das/), not by carrying a
-second decoder. `das` grew a `-O` flag that prints in objdump's layout:
-addresses colon-tabbed, hex bytes space-separated, labels as
-`<addr> <name>:`. Only the *presentation* changes; the moment the two modes
-differed in what they **decode** rather than how they print it, there would be
-two answers and no way to notice. The test suite strips both listings down to
-their instruction text and requires them to be identical.
+- **[User guide](docs/user-guide.md)** — the formats, what each option does, and
+  examples.
+- **[Design](docs/design.md)** — the symbol-table rebuild, the header-width rewrite,
+  the RELA addend conversion, the shared ELF remover, and the testing.
 
-`objdump` finds `das` beside its own binary, which is the build-tree case;
-`$VAX11_DAS` overrides, and `$PATH` is the last resort. It is located rather
-than assumed, because a disassembly silently missing is worse than one that
-fails loudly.
+## Build and test
 
-## objcopy
+    make          # builds ../../bin/vax11-objcopy
+    make check    # 14 checks: the bsd->sys3->bsd round trip, the 8-char collision,
+                  # a.out->ELF checked vs readelf, and the ELF strip / -O binary
 
-The interesting operation is `-O` between the two flavours, because they
-disagree about the two things an object is mostly made of:
-
-| | BSD | System III |
-|---|---|---|
-| header | 4-byte magic | 2-byte magic + `a_stamp` |
-| symbol | 12 bytes, name is a string-table index | 16 bytes, name **inline**, 8 chars |
-
-So the conversion rebuilds the symbol table in the other shape and rewrites the
-header last — because the magic's *width* changes, and writing a 4-byte magic
-over a System III header would clear `a_stamp` while a 2-byte one over a BSD
-header would leave the old top half in place.
-
-### a.out to ELF32-VAX
-
-`-O elf32-vax` writes an `ET_REL` object: `.text`, `.data`, `.bss`, a symbol
-table, and `.rela` sections for the relocation.
-
-**The addends need converting, not copying.** a.out is a `REL` format — the
-addend lives in the bytes — and ELF/VAX is `RELA`, with the addend in the
-record. For an absolute reference that is a straight move. For a pc-relative
-one it is not:
-
-| | rule |
-|---|---|
-| a.out | the assembler stored `A = −(r_address + size)`; the linker computes `S + A − base` |
-| ELF | `R_VAX_PC32` is `S + A − P`, where `P` is the **address of the field** |
-
-Equating them gives **`A_elf = A_aout + r_offset`**. Copying the addend across
-unchanged leaves every pc-relative reference wrong by its own offset in the
-section — small, plausible, and fatal.
-
-The test checks that through the **host's** `readelf`, so the arithmetic is not
-marked by the code that produced it: a `pushab` at offset 6 must come back as
-`R_VAX_PC32 ... − 4`.
-
-**Converting toward System III truncates names to eight characters, and
-truncation can collide.** Two symbols differing only after the eighth become
-one name with two values, which a later link resolves silently and wrongly.
-That is reported per symbol and counted, and a collision makes the exit status
-non-zero — it is the one thing about this conversion a caller cannot discover
-afterwards.
-
-Relocation survives a format change unaltered, since both flavours lay it out
-identically; it does not survive `-S`, which is what makes a stripped object
-unlinkable.
-
-    make check
-
-Eleven checks across the two, including a full `bsd -> sys3 -> bsd` round trip
-that must reproduce the symbol table exactly, and a disassembly comparison that
-requires every instruction to be unchanged by the conversion.
+`vax11-objdump` — the reader over the same model — is documented in
+[its own directory](../vax11-objdump/).

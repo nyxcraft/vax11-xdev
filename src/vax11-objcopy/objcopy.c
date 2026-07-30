@@ -7,8 +7,9 @@
  *          -g  drop only the debugger entries (ELF: the debug sections)
  *          -j text | data     write just that segment, raw
  *
- * For an ELF input only -S and -g apply, and they remove whole sections rather
- * than rewriting an a.out header -- the same code vax11-strip uses (vaxelfstrip.h).
+ * For an ELF input, -S and -g remove whole sections rather than rewriting an
+ * a.out header (the same code vax11-strip uses, vaxelfstrip.h), and -O binary
+ * writes the loadable image -- the ELF analogue of the a.out text+data extract.
  *
  * The interesting operation is -O between the two a.out flavours, because they
  * disagree about the two things an object is mostly made of:
@@ -145,8 +146,63 @@ main(int argc, char **argv)
 		char tmp[1200];
 		FILE *o;
 
+		/* -O binary: the loadable image, each PT_LOAD placed at its
+		 * virtual address with the gaps between them zero -- the ELF
+		 * analogue of a.out's text+data extract. */
+		if (Ofmt && !strcmp(Ofmt, "binary")) {
+			uint32_t lo = 0xffffffffu, hi = 0;
+			unsigned char *img;
+			long k;
+			FILE *o;
+
+			for (k = 0; k < e.phnum; k++) {
+				long p = e.phoff + k * e.phentsize;
+
+				if (p + VO_PHDRSZ > n || vo_le32(d + p) != 1)
+					continue; /* PT_LOAD only */
+
+				uint32_t va = vo_le32(d + p + 8);
+				uint32_t fz = vo_le32(d + p + 16);
+
+				if (va < lo)
+					lo = va;
+				if (va + fz > hi)
+					hi = va + fz;
+			}
+
+			if (hi <= lo)
+				die("%s: no loadable segments to extract", in);
+
+			if (!(img = calloc(1, (size_t)(hi - lo))))
+				die("out of memory");
+
+			for (k = 0; k < e.phnum; k++) {
+				long p = e.phoff + k * e.phentsize;
+
+				if (p + VO_PHDRSZ > n || vo_le32(d + p) != 1)
+					continue;
+
+				uint32_t va = vo_le32(d + p + 8);
+				uint32_t off = vo_le32(d + p + 4);
+				uint32_t fz = vo_le32(d + p + 16);
+
+				if ((long)off + fz <= n)
+					memcpy(img + (va - lo), d + off, fz);
+			}
+
+			if (!(o = fopen(dst, "wb")))
+				die("%s: %s", dst, strerror(errno));
+
+			fwrite(img, 1, (size_t)(hi - lo), o);
+			fclose(o);
+			free(img);
+			free(d);
+			return 0;
+		}
+
 		if (Ofmt || Jseg)
-			die("%s: ELF input: only -S and -g are supported", in);
+			die("%s: ELF input: only -S, -g and -O binary are "
+			    "supported", in);
 
 		if (Sflag || Gflag) {
 			int r = ves_strip(d, n, &e,

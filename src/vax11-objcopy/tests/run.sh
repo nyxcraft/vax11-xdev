@@ -157,4 +157,28 @@ else
 	printf '%-11s skip  no host readelf\n' elf-valid
 fi
 
+# ---- 14: -O binary on an ELF extracts the loadable image ---------------
+# The ELF analogue of a.out's text+data extract: the PT_LOAD segments placed at
+# their virtual addresses with the gaps zero.  A linked binary (with program
+# headers) is needed, so this uses the NetBSD sets when present.  The size must
+# equal the span from the lowest PT_LOAD vaddr to the highest vaddr+filesz.
+E="$here/../../vax11-apsim/tests/netbsd/nbsets/root/usr/sbin/traceroute6"
+if [ -f "$E" ]; then
+	"$OC" -O binary "$E" "$tmp/img.bin"
+	got=$(stat -c%s "$tmp/img.bin")
+	want=$(python3 -c "
+import struct
+d=open('$E','rb').read()
+def l16(o): return struct.unpack_from('<H',d,o)[0]
+def l32(o): return struct.unpack_from('<I',d,o)[0]
+ph,pe,pn=l32(28),l16(42),l16(44)
+L=[(l32(ph+i*pe+8),l32(ph+i*pe+16)) for i in range(pn) if l32(ph+i*pe)==1]
+print(max(v+f for v,f in L)-min(v for v,f in L))")
+	{ [ "$got" = "$want" ] && [ "$got" -gt 0 ]; } \
+		&& ok elf-binary "-O binary wrote the loadable image ($got bytes)" \
+		|| bad elf-binary "got $got, PT_LOAD span $want"
+else
+	printf '%-11s skip  no NetBSD sets fetched\n' elf-binary
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail
