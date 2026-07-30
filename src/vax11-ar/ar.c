@@ -39,6 +39,18 @@ static int Update;   /* -u: for r, replace a member only if the file is newer */
 static int Mksym;    /* -s: (re)build the symbol table -- done by vax11-ranlib,
 		      * the way BSD's ranlib and ar have always split the work */
 
+static void run_ranlib(const char *arch); /* defined below */
+
+/* Whether a modifying op should refresh the symbol index afterward: always for
+ * the SysV forms, whose consumers (GNU ld, and SVR2's ar which rebuilt on every
+ * change) expect the "/" index maintained; and on explicit -s for the BSD forms,
+ * where ranlib was always a separate, opt-in step. */
+static int
+want_index(enum ar_fmt fmt)
+{
+	return Mksym || fmt == AR_SYSV || fmt == AR_SYSV1;
+}
+
 static void
 die(const char *fmt, ...)
 {
@@ -994,6 +1006,75 @@ cmd_create(const char *arch, enum ar_fmt fmt, int argc, char **argv)
 	free(m);
 }
 
+/* Read every real member of an archive into a freshly-allocated array, dropping
+ * the housekeeping toc (a modifying op invalidates it; want_index rebuilds it).
+ * The returned members' data points into *bufp, so the caller frees *bufp and
+ * *stp along with the array.  Refines the format into *fmtp. */
+static int
+read_members(const char *arch, enum ar_fmt *fmtp, unsigned char **bufp,
+	     char **stp, struct amemb **outp)
+{
+	FILE *f = fopen(arch, "rb");
+	enum ar_fmt fmt;
+	unsigned char *buf;
+	long fsz, pos, stlen;
+	char *st;
+	struct ar_member mm;
+	struct amemb *m;
+	int cap, n = 0;
+
+	if (!f)
+		die("%s: %s", arch, strerror(errno));
+
+	fmt = detect(f);
+
+	if (fmt == AR_UNKNOWN)
+		die("%s: not an archive", arch);
+
+	fseek(f, 0, SEEK_END);
+	fsz = ftell(f);
+	rewind(f);
+	buf = malloc((size_t)(fsz ? fsz : 1));
+
+	if (!buf || fread(buf, 1, (size_t)fsz, f) != (size_t)fsz)
+		die("%s: read", arch);
+
+	pos = ar_first(f, &fmt);
+	st = load_strtab(f, fmt, pos, &stlen);
+	cap = (int)(fsz / AR_OLD_HDRSZ) + 16; /* smallest member is a 32-byte hdr */
+	m = calloc((size_t)cap, sizeof *m);
+
+	if (!m)
+		die("out of memory");
+
+	while (read_member(f, fmt, pos, &mm, st, stlen)) {
+		pos = mm.next;
+
+		if (mm.is_symtab || mm.is_strtab)
+			continue;
+
+		if (n >= cap)
+			die("%s: too many members", arch);
+
+		snprintf(m[n].name, sizeof m[n].name, "%s", mm.name);
+		m[n].date = mm.date;
+		m[n].uid = mm.uid;
+		m[n].gid = mm.gid;
+		m[n].mode = mm.mode;
+		m[n].data = buf + mm.offset;
+		m[n].size = mm.size;
+		m[n].owned = NULL;
+		n++;
+	}
+
+	fclose(f);
+	*fmtp = fmt;
+	*bufp = buf;
+	*stp = st;
+	*outp = m;
+	return n;
+}
+
 /* ar m[abi]: reorder members in place.  A member is a contiguous byte range --
  * [its header .. the next header) -- so a move is purely a re-ordering of those
  * raw ranges: every header field, the data and the even-padding survive byte
@@ -1126,6 +1207,9 @@ cmd_move(const char *arch, char mod, const char *posname, int argc, char **argv)
 		for (k = 0; k < nmoved; k++)
 			printf("m - %s\n", argv[k]);
 
+	if (want_index(fmt)) /* a reorder shifts every member offset -> stale toc */
+		run_ranlib(arch);
+
 	free(buf);
 	free(st);
 	free(sl);
@@ -1133,130 +1217,82 @@ cmd_move(const char *arch, char mod, const char *posname, int argc, char **argv)
 	free(moved);
 }
 
-/* ar d: delete the named members, keeping every byte of the rest.  Like the
- * move, this is a slice re-copy -- a member is the contiguous range [its header
- * .. the next header), so dropping one leaves the others untouched.  The symbol
- * table (if any) is kept as-is and goes stale, exactly as the vintage `ar d'
- * left it for a following ranlib to rebuild. */
+/* ar d: delete the named members, keeping the rest.  Built as a member-list
+ * rewrite so it works for every format -- a SysV delete rebuilds the "//" string
+ * table and (via want_index) the "/" symbol index, which a raw byte-slice copy
+ * could not do.  For the BSD forms the output is byte-identical to the survivors
+ * either way; the toc is dropped and rebuilt only on -s. */
 static void
 cmd_delete(const char *arch, int argc, char **argv)
 {
-	FILE *f = fopen(arch, "rb"), *out;
 	enum ar_fmt fmt;
 	unsigned char *buf;
-	long fsz, prefix, pos, stlen;
 	char *st;
-	struct ar_member m;
-	struct dslice { long start, end; int hk; char name[256]; } *sl;
-	int n = 0, i, k;
+	struct amemb *cur, *fin;
+	int ncur, nfin = 0, i, k;
 
-	if (!f)
-		die("%s: %s", arch, strerror(errno));
+	ncur = read_members(arch, &fmt, &buf, &st, &cur);
+	fin = calloc((size_t)(ncur ? ncur : 1), sizeof *fin);
 
-	fmt = detect(f);
-
-	if (fmt == AR_UNKNOWN)
-		die("%s: not an archive", arch);
-
-	fseek(f, 0, SEEK_END);
-	fsz = ftell(f);
-	rewind(f);
-	buf = malloc((size_t)fsz);
-
-	if (!buf || fread(buf, 1, (size_t)fsz, f) != (size_t)fsz)
-		die("%s: read", arch);
-
-	pos = ar_first(f, &fmt); /* refines portable -> sysv / bsd-extended */
-
-	if (fmt == AR_SYSV || fmt == AR_SYSV1)
-		die("d: %s carries a member index/string table this tool does not "
-		    "rebuild; delete unsupported for it", ar_fmt_name(fmt));
-
-	prefix = pos;
-	st = load_strtab(f, fmt, pos, &stlen);
-	sl = malloc(sizeof *sl * 1024);
-
-	if (!sl)
+	if (!fin)
 		die("out of memory");
 
-	while (read_member(f, fmt, pos, &m, st, stlen)) {
-		if (n >= 1024)
-			die("%s: too many members", arch);
-
-		sl[n].start = pos;
-		sl[n].end = m.next;
-		sl[n].hk = m.is_symtab || m.is_strtab;
-		snprintf(sl[n].name, sizeof sl[n].name, "%s", m.name);
-		n++;
-		pos = m.next;
-	}
-
-	fclose(f);
-
-	out = fopen(arch, "wb");
-
-	if (!out)
-		die("%s: %s", arch, strerror(errno));
-
-	fwrite(buf, 1, (size_t)prefix, out);
-
-	for (i = 0; i < n; i++) {
+	for (i = 0; i < ncur; i++) {
 		int del = 0;
 
-		if (!sl[i].hk)
-			for (k = 0; k < argc; k++)
-				if (!strcmp(sl[i].name, basename_of(argv[k]))) {
-					del = 1;
-					break;
-				}
+		for (k = 0; k < argc; k++)
+			if (!strcmp(cur[i].name, basename_of(argv[k]))) {
+				del = 1;
+				break;
+			}
 
 		if (del) {
 			if (Verbose)
-				printf("d - %s\n", sl[i].name);
+				printf("d - %s\n", cur[i].name);
 
 			continue;
 		}
 
-		fwrite(buf + sl[i].start, 1, (size_t)(sl[i].end - sl[i].start), out);
+		fin[nfin++] = cur[i];
 	}
 
-	fclose(out);
+	write_archive(arch, fmt, fin, nfin);
+
+	if (want_index(fmt))
+		run_ranlib(arch);
+
 	free(buf);
 	free(st);
-	free(sl);
+	free(cur);
+	free(fin);
 }
 
 /* ar q: append the files to the end of the archive without reading, replacing,
- * or re-indexing anything -- the "quick" in quick-append.  On a nonexistent
- * archive it is a create.  The SysV variants keep counts/offsets in front-matter
- * that a blind append would falsify, so q on those is refused rather than made
- * to look like it worked. */
+ * or replacing anything -- the "quick" in quick-append; duplicate names are
+ * allowed, unlike r.  On a nonexistent archive it is a create.  Built as a
+ * member-list rewrite so the SysV forms (whose "//" table and "/" index must be
+ * rebuilt) are handled too, not refused. */
 static void
 cmd_qappend(const char *arch, enum ar_fmt wfmt, int argc, char **argv)
 {
-	FILE *f = fopen(arch, "rb"), *out;
+	FILE *f = fopen(arch, "rb");
 	enum ar_fmt fmt;
-	int i;
+	unsigned char *buf;
+	char *st;
+	struct amemb *cur, *fin;
+	int ncur, nfin = 0, i;
 
 	if (!f) {
 		cmd_create(arch, wfmt, argc, argv); /* nothing there yet: q == r */
+
+		if (Mksym || wfmt == AR_SYSV || wfmt == AR_SYSV1)
+			run_ranlib(arch);
+
 		return;
 	}
 
-	fmt = detect(f);
-
-	if (fmt == AR_UNKNOWN) {
-		fclose(f);
-		die("%s: not an archive", arch);
-	}
-
-	ar_first(f, &fmt); /* refine portable -> sysv / bsd-extended before we
-			    * both reject SysV and pick the writer below */
 	fclose(f);
-
-	if (fmt == AR_SYSV || fmt == AR_SYSV1)
-		die("q: quick-append would falsify %s's leading index; unsupported",
-		    ar_fmt_name(fmt));
+	ncur = read_members(arch, &fmt, &buf, &st, &cur);
 
 	/* A bsd-extended archive with only short names reads as bsd-portable
 	 * (there is no "#1/" to see), so an explicit -f bsd-extended is honoured
@@ -1265,33 +1301,33 @@ cmd_qappend(const char *arch, enum ar_fmt wfmt, int argc, char **argv)
 	if (fmt == AR_PORTABLE && wfmt == AR_BSDEXT)
 		fmt = AR_BSDEXT;
 
-	out = fopen(arch, "ab"); /* every member is padded even, so the end is a
-				  * valid place for the next header */
+	fin = calloc((size_t)(ncur + argc ? ncur + argc : 1), sizeof *fin);
 
-	if (!out)
-		die("%s: %s", arch, strerror(errno));
+	if (!fin)
+		die("out of memory");
+
+	for (i = 0; i < ncur; i++)
+		fin[nfin++] = cur[i];
 
 	for (i = 0; i < argc; i++) {
-		struct stat sb;
-		FILE *in = fopen(argv[i], "rb");
-
-		if (!in || stat(argv[i], &sb) != 0)
-			die("%s: %s", argv[i], strerror(errno));
-
-		if (fmt == AR_OLD)
-			put_old(out, argv[i], &sb, in);
-		else if (fmt == AR_BSDEXT)
-			put_bsdext(out, argv[i], &sb, in);
-		else
-			put_portable(out, argv[i], &sb, in);
-
-		fclose(in);
+		amemb_read_file(&fin[nfin++], argv[i]); /* appended, dups and all */
 
 		if (Verbose)
 			printf("a - %s\n", argv[i]);
 	}
 
-	fclose(out);
+	write_archive(arch, fmt, fin, nfin);
+
+	if (want_index(fmt))
+		run_ranlib(arch);
+
+	for (i = ncur; i < nfin; i++)
+		free(fin[i].owned); /* the appended files (existing members: NULL) */
+
+	free(buf);
+	free(st);
+	free(cur);
+	free(fin);
 }
 
 /* Rebuild the archive's symbol table by running vax11-ranlib on it, in whatever
@@ -1345,74 +1381,32 @@ static void
 cmd_replace(const char *arch, enum ar_fmt wfmt, char posmod, const char *posname,
 	    int argc, char **argv)
 {
-	FILE *f = fopen(arch, "rb");
+	FILE *probe = fopen(arch, "rb");
 	enum ar_fmt fmt;
 	unsigned char *buf;
-	long fsz, pos, stlen;
 	char *st;
-	struct ar_member mm;
 	struct amemb *cur, *neu, *fin;
-	int ncur = 0, nneu = 0, nfin = 0, cap, i, k, posidx = -1;
+	int ncur, nneu = 0, nfin = 0, i, k, posidx = -1;
 
-	if (!f) { /* nothing there yet: r == create */
+	if (!probe) { /* nothing there yet: r == create */
 		cmd_create(arch, wfmt, argc, argv);
 
-		if (Mksym)
+		if (Mksym || wfmt == AR_SYSV || wfmt == AR_SYSV1)
 			run_ranlib(arch);
 
 		return;
 	}
 
-	fmt = detect(f);
-
-	if (fmt == AR_UNKNOWN)
-		die("%s: not an archive", arch);
-
-	fseek(f, 0, SEEK_END);
-	fsz = ftell(f);
-	rewind(f);
-	buf = malloc((size_t)(fsz ? fsz : 1));
-
-	if (!buf || fread(buf, 1, (size_t)fsz, f) != (size_t)fsz)
-		die("%s: read", arch);
-
-	pos = ar_first(f, &fmt);
-	st = load_strtab(f, fmt, pos, &stlen);
-
-	/* an upper bound on member count: the smallest a member can be is its
-	 * header (the old 32-byte one) with no data, so fsz/AR_OLD_HDRSZ can never
-	 * be exceeded; add the new files and a little slack. */
-	cap = argc + (int)(fsz / AR_OLD_HDRSZ) + 16;
-	cur = calloc((size_t)cap, sizeof *cur);
-	neu = calloc((size_t)(argc ? argc : 1), sizeof *neu);
-	fin = calloc((size_t)cap, sizeof *fin);
-
-	if (!cur || !neu || !fin)
-		die("out of memory");
+	fclose(probe);
 
 	/* existing members, minus the housekeeping toc: a merge invalidates it,
-	 * and -s rebuilds it afterward. */
-	while (read_member(f, fmt, pos, &mm, st, stlen)) {
-		pos = mm.next;
+	 * and want_index rebuilds it afterward. */
+	ncur = read_members(arch, &fmt, &buf, &st, &cur);
+	neu = calloc((size_t)(argc ? argc : 1), sizeof *neu);
+	fin = calloc((size_t)(ncur + argc ? ncur + argc : 1), sizeof *fin);
 
-		if (mm.is_symtab || mm.is_strtab)
-			continue;
-
-		if (ncur >= cap)
-			die("%s: too many members", arch);
-
-		snprintf(cur[ncur].name, sizeof cur[ncur].name, "%s", mm.name);
-		cur[ncur].date = mm.date;
-		cur[ncur].uid = mm.uid;
-		cur[ncur].gid = mm.gid;
-		cur[ncur].mode = mm.mode;
-		cur[ncur].data = buf + mm.offset; /* points into the file image */
-		cur[ncur].size = mm.size;
-		cur[ncur].owned = NULL;
-		ncur++;
-	}
-
-	fclose(f);
+	if (!neu || !fin)
+		die("out of memory");
 
 	for (k = 0; k < argc; k++) { /* replace-in-place, or set aside as new */
 		struct amemb nm;
@@ -1471,7 +1465,7 @@ cmd_replace(const char *arch, enum ar_fmt wfmt, char posmod, const char *posname
 
 	write_archive(arch, fmt, fin, nfin);
 
-	if (Mksym)
+	if (want_index(fmt))
 		run_ranlib(arch);
 
 	for (i = 0; i < nfin; i++)
@@ -1636,19 +1630,11 @@ main(int argc, char **argv)
 
 	if (op == 'q') {
 		cmd_qappend(arch, wfmt, argc - i, argv + i);
-
-		if (Mksym)
-			run_ranlib(arch);
-
 		return 0;
 	}
 
 	if (op == 'd') {
 		cmd_delete(arch, argc - i, argv + i);
-
-		if (Mksym)
-			run_ranlib(arch);
-
 		return 0;
 	}
 

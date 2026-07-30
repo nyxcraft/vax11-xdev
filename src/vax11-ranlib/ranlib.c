@@ -437,6 +437,7 @@ do_archive(const char *path)
 {
 	unsigned char *d, *dir;
 	long n, first, p, dirlen, dirmem, base, i;
+	long strtab_off = -1, strtab_len = 0; /* the SysV "//" long-name table */
 	enum ar_fmt fmt;
 	struct stat sb;
 	struct walkent w;
@@ -475,8 +476,19 @@ do_archive(const char *path)
 	 * somebody's object file, not our bookkeeping. */
 	p = first;
 
-	while (p < n && next_member(d, n, p, fmt, &w) && is_housekeeping(w.name))
+	while (p < n && next_member(d, n, p, fmt, &w) && is_housekeeping(w.name)) {
+		/* The "//" long-name table is housekeeping too, but unlike the
+		 * symbol directory it must be PRESERVED -- the members' "/<off>"
+		 * names point into it.  next_member normalises both "/" and "//"
+		 * to "/", so the two slashes are read from the raw name field. */
+		if (fmt == AR_SYSV
+		    && d[p + ARH_NAME] == '/' && d[p + ARH_NAME + 1] == '/') {
+			strtab_off = p;
+			strtab_len = w.hdr + AR_PAD(w.size);
+		}
+
 		p += w.hdr + AR_PAD(w.size);
+	}
 
 	first = p;
 
@@ -502,7 +514,7 @@ do_archive(const char *path)
 	dirlen = dir_len(fmt);
 	dirmem = (fmt == AR_SYSV1) ? dirlen : AR_HDRSZ + AR_PAD(dirlen);
 	base = ((fmt == AR_OLD) ? 4 : (fmt == AR_SYSV1) ? AR_S1_HDRSZ : AR_SMAGIC)
-	       + dirmem;
+	       + dirmem + strtab_len; /* members sit after the armap AND the "//" */
 
 	if (fmt == AR_SYSV1) /* offsets are absolute; the directory precedes them */
 		for (i = 0; i < Nsym; i++)
@@ -568,6 +580,9 @@ do_archive(const char *path)
 
 	if (fmt != AR_SYSV1 && (dirlen & 1))
 		fputc('\n', out);
+
+	if (strtab_len) /* re-emit the "//" table between the armap and the members */
+		fwrite(d + strtab_off, 1, (size_t)strtab_len, out);
 
 	fwrite(d + first, 1, (size_t)(n - first), out);
 	fclose(out);

@@ -186,5 +186,21 @@ done
 	&& ok preansi "0410 inline-name symbols reach the index and resolve (32v, sys3, bsd3)" \
 	|| bad preansi "unresolved through the index for:$oldfail"
 
+# ---- 9: the SysV "//" long-name table survives an armap rebuild ----------
+# A name past 15 chars forces a "//" string table; the "/<off>" member names
+# point into it.  ranlib builds the "/" armap in FRONT of it, so it has to
+# carry the "//" through -- dropping it (the bug this guards) leaves the long
+# name dangling and the host ar reads it as empty.
+cp "$tmp/s1.o" "$tmp/a-long-member-name-beyond-fifteen.o"
+(cd "$tmp" && "$AR" r -f sysv-portable lng.a s1.o \
+	a-long-member-name-beyond-fifteen.o s2.o)
+"$RL" "$tmp/lng.a"
+got=$("$AR" t "$tmp/lng.a" | tr '\n' ' ')
+hgot=$(ar t "$tmp/lng.a" 2>/dev/null | tr '\n' ' ')
+want="s1.o a-long-member-name-beyond-fifteen.o s2.o "
+[ "$got" = "$want" ] && [ "$hgot" = "$want" ] \
+	&& ok sysv-strtab "the // long-name table survives the armap rebuild" \
+	|| bad sysv-strtab "v11 [$got] host [$hgot]"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"
 exit $fail

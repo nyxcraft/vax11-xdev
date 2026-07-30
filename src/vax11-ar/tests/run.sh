@@ -140,15 +140,22 @@ yr=$(date -r "$tmp/ox/dated.o" +%Y 2>/dev/null)
 [ "$yr" = 2001 ] && ok preserve "x with o gave the member's mtime back (2001)" \
 		 || bad preserve "extracted year $yr, want 2001"
 
-# ---- 13: d and q refuse a sysv archive rather than corrupt its index -------
-"$AR" r -f sysv-portable "$tmp/sv.a" "$tmp/one.o" "$tmp/two.o" 2>/dev/null
-before=$("$AR" t "$tmp/sv.a" | tr '\n' ' ')
-"$AR" d "$tmp/sv.a" two.o >/dev/null 2>&1
-"$AR" q "$tmp/sv.a" "$tmp/three.o" >/dev/null 2>&1
-after=$("$AR" t "$tmp/sv.a" | tr '\n' ' ')
-[ "$before" = "$after" ] && [ -n "$before" ] \
-	&& ok sysvsafe "d/q refuse the sysv index rather than falsify it" \
-	|| bad sysvsafe "sysv archive changed: [$before] -> [$after]"
+# ---- 13: d and q on a sysv archive rebuild the "//"/"/" front-matter -------
+# A long member name forces the "//" string table, so a d/q that did not
+# rebuild it would leave a corrupt archive the host ar could not read.
+cp "$tmp/one.o" "$tmp/a-long-sysv-member-name.o"
+"$AR" r -f sysv-portable "$tmp/sv.a" "$tmp/one.o" \
+	"$tmp/a-long-sysv-member-name.o" "$tmp/two.o" "$tmp/three.o"
+"$AR" d "$tmp/sv.a" two.o
+"$AR" q "$tmp/sv.a" "$tmp/three.o"            # dup three.o at the end
+vg=$("$AR" t "$tmp/sv.a" | tr '\n' ' ')
+hg=$(ar t "$tmp/sv.a" 2>/dev/null | tr '\n' ' ')
+want="one.o a-long-sysv-member-name.o three.o three.o "
+if [ "$vg" = "$want" ] && [ "$hg" = "$want" ]; then
+	ok sysvedit "sysv d/q rebuilt the // table; host ar agrees"
+else
+	bad sysvedit "vax11 [$vg] host [$hg]"
+fi
 
 # ---- 14: r MERGES -- replaces a member in place and appends the new ones -----
 "$AR" r "$tmp/m.a" "$tmp/one.o" "$tmp/two.o" "$tmp/three.o"

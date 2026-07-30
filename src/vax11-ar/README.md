@@ -135,9 +135,19 @@ member list so every format merges identically. Verified against a real 276-memb
 4.2BSD `libc.a`: replacing a member in place and re-indexing leaves the other 275
 byte-for-byte and the host `ar` reads the result unchanged.
 
+Every operation works on every format. `d`, `q`, `r` and `m` are all member-list
+rewrites through `write_archive`, so a SysV edit rebuilds its `//` string table
+and — since the `/` index is part of that format — refreshes it via
+`vax11-ranlib` (`want_index`): a modifying op leaves a SysV archive indexed, as
+GNU and SVR2 `ar` do, while a BSD archive is reindexed only on `s`. Closing that
+turned up a latent `vax11-ranlib` bug — rebuilding the `/` armap dropped the
+`//` table, dangling every long name — now fixed there too, with the `//`
+carried through the rebuild (verified on a real 12-member OpenBSD `.a`: unchanged
+and idempotent).
+
 ## What is not here yet
 
-- **`d`/`q` on the SysV formats are refused**, not half-done: quick-append and a
-  raw-slice delete would falsify the `//` string table and `/` index up front.
-  A SysV `d` is available the long way — `r` the members you want to a fresh
-  archive — and `rs` rebuilds the index. (`d`/`q` on the BSD forms edit in place.)
+- **`r` merge is whole-archive, not incremental.** Every write reads the archive
+  into memory and rewrites it; there is no in-place splice. For the library sizes
+  a VAX toolchain deals in this is instant, but it is not the mmap-and-patch an
+  optimising `ar` would do.
