@@ -127,8 +127,15 @@ detect(FILE *f)
 	if (n >= 4 && le32(b) == AR_OLD_MAGIC)
 		return AR_OLD;
 
-	if (n >= 2 && ((unsigned)b[0] | ((unsigned)b[1] << 8)) == AR_OLD_MAGIC)
-		return AR_OLD; /* PDP-11 layout; ar_first() will reject it */
+	if (n >= 2) {
+		unsigned m = (unsigned)b[0] | ((unsigned)b[1] << 8);
+
+		/* A 2-byte old magic: 0177545 is a PDP-11 archive, 0177555 the
+		 * older 6th-Edition one -- both recognised so ar_first() can
+		 * decline them by name rather than call them garbage. */
+		if (m == AR_OLD_MAGIC || m == AR_OLD_MAGIC_V6)
+			return AR_OLD;
+	}
 
 	return AR_UNKNOWN;
 }
@@ -312,11 +319,22 @@ ar_first(FILE *f, enum ar_fmt *fmt)
 	long pos;
 
 	if (*fmt == AR_OLD) {
-		if (!old_is_vax(f))
-			die("PDP-11 archive (2-byte magic, 26-byte headers); "
-			    "this tool reads the VAX layout");
+		unsigned char b[2];
 
-		return 4;
+		if (old_is_vax(f))
+			return 4;
+
+		/* Not the 4-byte VAX magic: a 2-byte old archive this tool can
+		 * name but not read.  0177555 is 6th-Edition, 0177545 PDP-11. */
+		rewind(f);
+
+		if (fread(b, 1, 2, f) == 2
+		    && ((unsigned)b[0] | ((unsigned)b[1] << 8)) == AR_OLD_MAGIC_V6)
+			die("6th-Edition archive (0177555 magic); pre-VAX, not for "
+			    "this tool -- arcv(1) converted these to the V7 format");
+
+		die("PDP-11 archive (2-byte magic, 26-byte headers); "
+		    "this tool reads the VAX layout");
 	}
 
 	if (*fmt == AR_SYSV1) {

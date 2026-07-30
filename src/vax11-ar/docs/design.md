@@ -295,6 +295,13 @@ armap and the members — verified idempotent on a real OpenBSD/vax library.
 byte layout (§2.2). The VAX-vs-PDP-11 ambiguity is resolved from the **magic
 width**: 4 bytes on the VAX, 2 on the PDP-11. `vax11-ar` reads the 32-byte VAX
 layout and, on meeting the 26-byte PDP-11 one, refuses it with a clear message.
+It recognises **both** pre-VAX old magics so it can name them rather than call
+them garbage: `0177545` as a 2-byte word is a PDP-11 archive, and `0177555` is
+the older 6th-Edition one (V7's `arcv(1)` converted those to `0177545`). Neither
+is read — both predate the VAX — but a diagnostic that says *which* ancient
+format it met beats "not an archive". A survey of every `.a` in the reference
+trees found only these plus the five supported formats; there are no GNU thin
+archives or other magics in the VAX corpus.
 This is not pedantry: System III and V7 shipped their main libraries built on the
 PDP-11 side (a VAX `ld` could not have linked them anyway), while the *format* for
 those universes is still `old-vax` — the same tree's VAX-built archives (e.g.

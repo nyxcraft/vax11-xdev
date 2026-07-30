@@ -60,7 +60,11 @@ enum ar_fmt {
 	AR_SYSV	     /* SVR2, NetBSD ELF, OpenBSD: portable + "/" + "//" (big-endian) */
 };
 
-#define AR_OLD_MAGIC   0177545 /* written as a 4-byte int on the VAX */
+#define AR_OLD_MAGIC   0177545 /* the V7+ old magic, a 4-byte int on the VAX */
+#define AR_OLD_MAGIC_V6 0177555 /* the 6th-Edition (pre-V7) magic; V7's arcv(1)
+				 * converted 0177555 archives to 0177545.  It
+				 * predates the VAX, so on a VAX toolchain it is
+				 * only ever a foreign archive to be declined. */
 #define AR_OLD_HDRSZ   32      /* the padded struct above */
 #define AR_OLD_NAMELEN 14
 

@@ -95,6 +95,16 @@ else
 	ok reject "a non-archive is refused rather than misread"
 fi
 
+# ---- 8b: the pre-VAX old magics are named, not read or called garbage ------
+printf '\155\377\0\0\0\0' > "$tmp/v6.a"          # 0177555, 6th-Edition
+printf '\145\377name.o\0\0' > "$tmp/pdp.a"       # 0177545 as a 2-byte magic
+if "$AR" t "$tmp/v6.a" 2>&1 | grep -q '6th-Edition' \
+   && "$AR" t "$tmp/pdp.a" 2>&1 | grep -q 'PDP-11'; then
+	ok oldmagics "0177555 named as 6th-Edition, 2-byte 0177545 as PDP-11"
+else
+	bad oldmagics "an old magic was misread"
+fi
+
 # ---- 9: bsd-extended round-trips through the host ar -----------------------
 # A long name (odd) with odd-length data made an odd total that the old writer
 # padded on the DATA parity, shifting every following member by a byte.  Build
