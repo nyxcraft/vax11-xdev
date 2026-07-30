@@ -2,11 +2,13 @@
  * vax11-strings -- printable strings from a VAX object, from the sections that
  * actually hold them.
  *
- * usage: vax11-strings [-a] [-d] [-f] [-n LEN] [-t d|o|x] file ...
+ * usage: vax11-strings [-adfo] [-n LEN] [-LEN] [-t d|o|x] file ...
  *          -a  scan the whole file, headers and symbol table included
+ *              (a bare '-' means the same, as every Berkeley strings accepted)
  *          -d  only the data section
- *          -n  minimum run length (default 4)
+ *          -n  minimum run length (default 4); -LEN is the same as -n LEN
  *          -t  print the offset, in decimal, octal or hex
+ *          -o  print the offset in octal -- the same as -t o
  *          -f  print the file (and archive member) name on each line
  *
  * A plain byte scan over an a.out file is mostly noise, and the noise is not
@@ -39,15 +41,14 @@ static const char *Prog = "vax11-strings";
 static int Aflag, Dflag, Fflag, Minlen = 4;
 static char Tradix;
 
-/* One region worth scanning, and what it is called in the report. */
+/* One region worth scanning. */
 struct region {
-	long	    off, len;
-	const char *what;
+	long off, len;
 };
 
 static void
-scan(const unsigned char *d, long off, long len, const char *what,
-     const char *file, const char *member)
+scan(const unsigned char *d, long off, long len, const char *file,
+     const char *member)
 {
 	long i, start = -1;
 
@@ -65,13 +66,15 @@ scan(const unsigned char *d, long off, long len, const char *what,
 		if (start >= 0 && i - start >= Minlen) {
 			long n = i - start;
 
+			/* -f prefixes each line "file: " (or "file(member): "),
+			 * the way strings(1) does -- filename only, no section. */
 			if (Fflag) {
 				printf("%s", file);
 
 				if (member)
 					printf("(%s)", member);
 
-				printf(":%s ", what);
+				printf(": ");
 			}
 
 			if (Tradix == 'd')
@@ -109,9 +112,7 @@ do_object(const unsigned char *d, long n, const char *file, const char *member)
 
 		for (i = 0; i < e.shnum; i++) {
 			long sh = e.shoff + i * e.shentsize;
-			uint32_t ty, fl, off, sz, nmo;
-			char sname[64];
-			long k = 0, stroff = 0;
+			uint32_t ty, fl, off, sz;
 
 			if (sh + VO_SHDRSZ > n)
 				break;
@@ -130,25 +131,7 @@ do_object(const unsigned char *d, long n, const char *file, const char *member)
 			if ((long)off + (long)sz > n)
 				continue;
 
-			/* name the section, so -f says where a string came from */
-			sname[0] = 0;
-
-			if (e.shstrndx > 0 && e.shstrndx < e.shnum) {
-				long ss = e.shoff + e.shstrndx * e.shentsize;
-
-				if (ss + VO_SHDRSZ <= n)
-					stroff = (long)vo_le32(d + ss + 16);
-			}
-
-			nmo = vo_le32(d + sh);
-
-			while (stroff && stroff + (long)nmo + k < n
-			       && d[stroff + nmo + k] && k < (long)sizeof sname - 1)
-				sname[k] = (char)d[stroff + nmo + k], k++;
-
-			sname[k] = 0;
-			scan(d, (long)off, (long)sz, sname[0] ? sname : "alloc",
-			     file, member);
+			scan(d, (long)off, (long)sz, file, member);
 		}
 
 		return;
@@ -158,25 +141,23 @@ do_object(const unsigned char *d, long n, const char *file, const char *member)
 		/* Unrecognised, or asked for wholesale: the plain scan.  Saying
 		 * so is better than reporting nothing from a file that clearly
 		 * has strings in it. */
-		scan(d, 0, n, "file", file, member);
+		scan(d, 0, n, file, member);
 		return;
 	}
 
 	if (!Dflag) {
 		r[nr].off = e.txtoff;
 		r[nr].len = (long)e.text;
-		r[nr].what = "text";
 		nr++;
 	}
 
 	r[nr].off = e.txtoff + (long)e.text;
 	r[nr].len = (long)e.data;
-	r[nr].what = "data";
 	nr++;
 
 	for (i = 0; i < nr; i++)
 		if (r[i].len > 0 && r[i].off + r[i].len <= n)
-			scan(d, r[i].off, r[i].len, r[i].what, file, member);
+			scan(d, r[i].off, r[i].len, file, member);
 }
 
 /* Archives: scan each member, so a library reports the strings its objects
@@ -266,11 +247,18 @@ main(int argc, char **argv)
 {
 	int i = 1;
 
-	for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
+	for (; i < argc && argv[i][0] == '-'; i++) {
+		if (!argv[i][1]) {
+			Aflag = 1; /* a bare '-' means scan the whole file */
+			continue;
+		}
+
 		if (!strcmp(argv[i], "-n") && i + 1 < argc)
 			Minlen = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-t") && i + 1 < argc)
 			Tradix = argv[++i][0];
+		else if (isdigit((unsigned char)argv[i][1]))
+			Minlen = atoi(argv[i] + 1); /* -LEN: minimum run length */
 		else {
 			const char *o = argv[i] + 1;
 
@@ -279,8 +267,9 @@ main(int argc, char **argv)
 				case 'a': Aflag = 1; break;
 				case 'd': Dflag = 1; break;
 				case 'f': Fflag = 1; break;
+				case 'o': Tradix = 'o'; break; /* == -t o (octal) */
 				default:
-					fprintf(stderr, "usage: %s [-adf] "
+					fprintf(stderr, "usage: %s [-adfo] "
 						"[-n LEN] [-t d|o|x] file ...\n",
 						Prog);
 					return 2;
@@ -290,7 +279,7 @@ main(int argc, char **argv)
 
 	if (i >= argc || Minlen < 1) {
 		fprintf(stderr,
-			"usage: %s [-adf] [-n LEN] [-t d|o|x] file ...\n", Prog);
+			"usage: %s [-adfo] [-n LEN] [-t d|o|x] file ...\n", Prog);
 		return 2;
 	}
 
