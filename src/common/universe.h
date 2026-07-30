@@ -14,6 +14,8 @@ enum univ_flag {
 	UF_V8,
 	UF_V9,
 	UF_V10,
+	UF_OPENBSD,
+	UF_OPENBSD64,
 };
 
 /* __univ era ids: the value ld stamps and libc dispatches on. */
@@ -37,7 +39,12 @@ enum univ_flag {
 #define UNIV_BSD44LITE2 44
 #define UNIV_ULTRIX   42
 #define UNIV_NET2     43
-#define UNIV_NETBSD   200
+#define UNIV_NETBSDAOUT 210
+#define UNIV_NETBSD15ELF 211
+#define UNIV_NETBSD   212
+#define UNIV_OPENBSD  201
+#define UNIV_OPENBSDELF 201
+#define UNIV_OPENBSD64 202
 
 /* X(name, univ_id, apsim_kern, apsim_flag, ld_round, "desc") */
 #define UNIVERSE_TABLE(X) \
@@ -61,7 +68,12 @@ enum univ_flag {
 	X("bsd44lite2", 44, 44, UF_K44, 0, "4.4BSD-Lite2 (adds SysV shm + undelete; apsim K44lite2)") \
 	X("ultrix", 42, 42, UF_ULTRIX, 0, "Ultrix-32") \
 	X("net2", 43, 43, UF_NET2, 0, "4.3BSD-Net/2") \
-	X("netbsd", 200, 0, UF_NETBSD, 0, "NetBSD/vax") \
+	X("netbsdaout", 210, 0, UF_NETBSD, 0, "NetBSD/vax 1.2-1.5 (a.out MID_VAX; COMPAT_12 stat 188). Distinct __univ id so the universal libc's stubs emit this era's shape") \
+	X("netbsd15elf", 211, 0, UF_NETBSD, 0, "NetBSD/vax 1.6-5.x (ELF, 32-bit time_t; COMPAT_30 stat 278)") \
+	X("netbsd", 212, 0, UF_NETBSD, 0, "NetBSD/vax 6-10 (ELF, 64-bit time_t; __stat50 439). ids ascend by era (210<211<212, all > openbsd 202) so each stat number is distinct in __univ order") \
+	X("openbsd", 201, 0, UF_OPENBSD, 0, "OpenBSD/vax 2.7-5.3 (MID_VAX a.out, 32-bit time_t)") \
+	X("openbsdelf", 201, 0, UF_OPENBSD, 0, "OpenBSD/vax 5.4 (ELF32 EM_VAX, 32-bit time_t; same ABI as 2.7-5.3)") \
+	X("openbsd64", 202, 0, UF_OPENBSD64, 0, "OpenBSD/vax 5.5-5.8 (ELF32, 64-bit time_t/ino_t: wider stat/timeval)") \
 
 /* X(alias, canonical) -- period/historical input spellings */
 #define UNIVERSE_ALIASES(X) \
@@ -108,8 +120,24 @@ enum univ_flag {
 	X("lite2", "bsd44lite2") \
 	X("ult", "ultrix") \
 	X("net/2", "net2") \
+	X("nbsd-aout", "netbsdaout") \
+	X("netbsd12", "netbsdaout") \
+	X("netbsd13", "netbsdaout") \
+	X("netbsd15", "netbsdaout") \
+	X("netbsd16", "netbsd15elf") \
+	X("netbsd5", "netbsd15elf") \
+	X("nbsd-elf32", "netbsd15elf") \
 	X("nbsd", "netbsd") \
+	X("netbsd6", "netbsd") \
+	X("netbsd9", "netbsd") \
+	X("netbsd10", "netbsd") \
+	X("obsd", "openbsd") \
+	X("openbsd-aout", "openbsd") \
+	X("obsd-elf", "openbsdelf") \
+	X("openbsdvax", "openbsdelf") \
+	X("obsd64", "openbsd64") \
+	X("openbsd-elf64", "openbsd64") \
 
-#define UNIVERSE_COUNT 21
+#define UNIVERSE_COUNT 26
 
 #endif /* VAX11_UNIVERSE_H */

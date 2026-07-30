@@ -561,6 +561,16 @@ msgfl_h2g(int h)
 #define B44(n) (0x2000u + (n)) /* a 4.4BSD call whose number the earlier lineage
 				* spends on something unrelated; see the K44
 				* remap in do_syscall */
+#define OBSD(n) (0x3000u + (n)) /* an OpenBSD call with an OpenBSD-specific SHAPE
+				 * (getentropy, the TCB pair, pipe-to-array, its own
+				 * struct stat) -- handled by a dedicated per-shape case
+				 * rather than remapped onto a canonical number whose
+				 * marshalling would differ; see the Kopenbsd remap. */
+
+/* OpenBSD/vax thread-control-block pointer (arch/vax __get_tcb/__set_tcb).  One
+ * cell is enough for the single-threaded programs apsim runs; __tfork (real
+ * threads) is refused, so no per-LWP TCB is needed. */
+static uint32_t OpenbsdTcb;
 
 /* The session login name the guest sees (NetBSD __getlogin/__setlogin).  A real
  * kernel keeps this per session, set by login(1); apsim seeds it from the
@@ -631,7 +641,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 		argbase += 4;
 	} /* indirect: syscall(number, args...) */
 
-	if ((Knetbsd || K44) && code == 198) { /* __syscall(quad_t number, args...): the
+	if ((Knetbsd || K44 || Kopenbsd) && code == 198) { /* __syscall(quad_t number, args...): the
 				       * number occupies a full quadword, so the real
 				       * arguments start two longwords in */
 		code = r32(argbase);
@@ -663,6 +673,44 @@ do_syscall(uint32_t code, uint32_t argbase)
 		}
 	}
 
+	if (Kopenbsd) {
+		/* OpenBSD/vax (2.7-5.8) renumbered the low table its own way.  Two
+		 * kinds of remap here (see the per-universe-routing discussion): a
+		 * call whose ARGUMENT SHAPE matches an apsim canonical handler is
+		 * routed by number; a call with an OpenBSD-specific shape goes to an
+		 * OBSD() code with its own case below, so a shape mismatch can never
+		 * be silently run through the wrong marshalling.  NOTE: the by-number
+		 * routes assume the 32-bit-time_t era (2.7-5.4).  OpenBSD widened
+		 * time_t to 64 bits at 5.5, which widens every timeval/timespec it
+		 * carries (gettimeofday/select/stat) -- those need 5.5+ shape work.
+		 */
+		switch (code) {
+		/* same shape, different number -> canonical handler */
+		case 11: code = B44(7);  break; /* wait4        (obsd 11; apsim 11 = old execv) */
+		case 29: code = 125;     break; /* recvfrom     (obsd 29; apsim 29 = pause)     */
+		case 46: code = B44(46); break; /* sigaction    (obsd 46; apsim 46 = setgid)   */
+		case 48: code = B44(48); break; /* sigprocmask  (obsd 48; apsim 48 = ssig)      */
+		case 71: code = 93;      break; /* select       (obsd 71 5-arg == apsim's 93; 5.5+ 64-bit timeout: TODO) */
+		case 99: code = 164;     break; /* getdents     (obsd 99; apsim getdirentries)  */
+		/* gettimeofday and the stat family carry a time-bearing struct whose
+		 * SHAPE changed at 5.5 (32- vs 64-bit time_t) -- so they go to a named
+		 * shaped handler that picks the layout from Kobsd64, NOT to a plain
+		 * canonical id whose marshalling would only be right for one era. */
+		case 67:  code = OBSD(67); break; /* gettimeofday (32/64 timeval) */
+		case 38:  code = OBSD(38); break; /* stat  (32:96-byte / 64:128-byte) */
+		case 40:  code = OBSD(40); break; /* lstat */
+		case 53:  code = OBSD(53); break; /* fstat */
+		case 253: code = 305;      break; /* issetugid (305 relaxed below) */
+		/* OpenBSD-specific shape -> dedicated OBSD() case below */
+		case 7:   code = OBSD(7);   break; /* getentropy     (apsim 7 = wait)   */
+		case 8:   code = OBSD(8);   break; /* __tfork        (apsim 8 = creat)  */
+		case 18:  code = OBSD(18);  break; /* getdtablecount (apsim 18 = stat)  */
+		case 263: code = OBSD(263); break; /* pipe -- fds written to *fdp      */
+		case 329: code = OBSD(329); break; /* __set_tcb                        */
+		case 330: code = OBSD(330); break; /* __get_tcb                        */
+		}
+	}
+
 	if (Knetbsd) {
 		/* NetBSD reassigned several low syscall numbers that the BSD lineage
 		 * uses for unrelated calls; route them to apsim's canonical socket
@@ -679,6 +727,23 @@ do_syscall(uint32_t code, uint32_t argbase)
 			case 30: code = 99;  break; /* accept      (BSD 30 = utime) */
 			case 31: code = 141; break; /* getpeername (BSD 31 = stty)  */
 			case 32: code = 150; break; /* getsockname (BSD 32 = gtty)  */
+
+			/* The stat family is versioned by NUMBER in NetBSD -- each era's
+			 * userland calls a different one, and apsim decodes the struct
+			 * shape from the number.  188/189/190 = COMPAT_12 (NetBSD 1.2's
+			 * 4.4-shaped 96-byte struct), for which K44stat marshalling is
+			 * exact; 439/440/441 = __*stat50 (6.0+ 64-bit) have their own cases
+			 * below.  The intermediate COMPAT_30 (278-280, used ~3.0-5.x) has
+			 * a distinct frozen layout that still needs a dedicated shaped
+			 * marshaller from NetBSD's compat_30 sources -- a documented gap. */
+			/* COMPAT_12 (NetBSD 1.2) stat is byte-identical to 4.4's 96-byte
+			 * struct, so K44stat marshalling is exact here. */
+			case 188: code = 38; K44stat = 1; break; /* COMPAT_12 stat  (NetBSD 1.2)  */
+			case 189: code = 62; K44stat = 1; break; /* COMPAT_12 fstat */
+			case 190: code = 40; K44stat = 1; break; /* COMPAT_12 lstat */
+			/* COMPAT_30 (278-280) has its OWN 100-byte layout (64-bit ino,
+			 * mode@4, 32-bit-time timespecs, birthtime) -- handled by dedicated
+			 * cases below with put_guest_stat_nb30, NOT the 4.4 marshaller. */
 
 			/* NetBSD's __getlogin sits on the number SVR2 uses for msgsys, so
 			 * getlogin(3) was running the SysV message-queue handler and failing
@@ -4623,8 +4688,131 @@ do_syscall(uint32_t code, uint32_t argbase)
 			break;
 		}
 
+		case OBSD(7): { /* OpenBSD getentropy(void *buf, size_t nbyte) -> 0.
+				 * libc calls this at startup for the malloc/stack-guard
+				 * canaries; any bytes satisfy it.  OpenBSD caps nbyte at
+				 * 256 and returns -1/EIO above that. */
+			uint32_t buf = sysarg(argbase, 0);
+			uint32_t n = sysarg(argbase, 1);
+			unsigned char rb[256];
+			uint32_t i;
+
+			if (n > sizeof rb) {
+				e = EIO;
+				break;
+			}
+			/* a small LCG seeded from the call count: deterministic under
+			 * APSIM_DET, non-zero, good enough for canaries (not crypto). */
+			for (i = 0; i < n; i++) {
+				static uint32_t s = 0x9e3779b9u;
+				s = s * 1103515245u + 12345u;
+				rb[i] = (unsigned char)(s >> 16);
+			}
+			guest_write(buf, rb, n);
+			rv = 0;
+			break;
+		}
+
+		case OBSD(8): /* __tfork -- real threads; apsim is single-LWP for
+			       * OpenBSD, so refuse cleanly (pthread'd programs only) */
+			e = ENOSYS;
+			break;
+
+		case OBSD(18): { /* getdtablecount -> number of open fds.  Cheap honest
+				  * count via fcntl(F_GETFD) up to the soft table size. */
+			int fd, cnt = 0, max = (int)sysconf(_SC_OPEN_MAX);
+
+			if (max <= 0 || max > 4096)
+				max = 256;
+			for (fd = 0; fd < max; fd++)
+				if (fcntl(fd, F_GETFD) != -1)
+					cnt++;
+			rv = cnt;
+			break;
+		}
+
+		case OBSD(263): { /* OpenBSD pipe(int fdp[2]) -- fds written to *fdp,
+				   * returns 0 (unlike the 4.x pipe that returns them in
+				   * r0/r1). */
+			uint32_t fdp = sysarg(argbase, 0);
+			int fds[2];
+
+			if (pipe(fds) < 0) {
+				e = errno;
+				break;
+			}
+			w32(fdp + 0, (uint32_t)fds[0]);
+			w32(fdp + 4, (uint32_t)fds[1]);
+			rv = 0;
+			break;
+		}
+
+		case OBSD(38): { /* stat(path, buf) -- shaped: put_guest_stat_obsd picks
+				  * the 96-byte (2.7-5.4) or 128-byte (5.5+) layout */
+			struct stat st;
+			char *p = hostpath(sysarg(argbase, 0));
+
+			if (stat(p, &st) < 0)
+				e = errno;
+			else
+				put_guest_stat_obsd(sysarg(argbase, 1), &st);
+			break;
+		}
+
+		case OBSD(40): { /* lstat(path, buf) */
+			struct stat st;
+			char *p = hostpath_nf(sysarg(argbase, 0));
+
+			if (lstat(p, &st) < 0)
+				e = errno;
+			else
+				put_guest_stat_obsd(sysarg(argbase, 1), &st);
+			break;
+		}
+
+		case OBSD(53): { /* fstat(fd, buf) */
+			struct stat st;
+
+			if (fstat(sysarg(argbase, 0), &st) < 0)
+				e = errno;
+			else
+				put_guest_stat_obsd(sysarg(argbase, 1), &st);
+			break;
+		}
+
+		case OBSD(67): { /* gettimeofday(tvp, tzp) -- shaped: OpenBSD's timeval is
+				  * {long sec; long usec} at 2.7-5.4, {int64 sec; long usec}
+				  * at 5.5+.  Pick the layout, don't remap to a 32-bit-only id. */
+			uint32_t tvp = sysarg(argbase, 0);
+			struct timeval tv;
+
+			if (tvp) {
+				gettimeofday(&tv, 0);
+				if (Kobsd64) {
+					w32(tvp + 0, (uint32_t)tv.tv_sec); /* tv_sec, quad */
+					w32(tvp + 4, 0);
+					w32(tvp + 8, (uint32_t)tv.tv_usec);
+				} else {
+					w32(tvp + 0, (uint32_t)tv.tv_sec); /* tv_sec, long */
+					w32(tvp + 4, (uint32_t)tv.tv_usec);
+				}
+			}
+			rv = 0;
+			break;
+		}
+
+		case OBSD(329): /* __set_tcb(void *tcb) -- stash the thread-control-block
+				 * pointer libc installs at startup */
+			OpenbsdTcb = sysarg(argbase, 0);
+			rv = 0;
+			break;
+
+		case OBSD(330): /* __get_tcb(void) -> the stashed TCB pointer */
+			rv = OpenbsdTcb;
+			break;
+
 		case 305: /* issetugid -> 0 (not set-id) */
-			if (!Knetbsd) {
+			if (!Knetbsd && !Kopenbsd) {
 				e = EINVAL;
 				break;
 			}
@@ -6470,6 +6658,54 @@ lockf_done:
 			}
 			else
 				rv = 0;
+
+			break;
+		}
+
+		case 278: { /* compat_30 stat(path, buf) -- NetBSD ~1.6-5.x, 100-byte stat30 */
+			struct stat st;
+
+			if (!Knetbsd) {
+				e = EINVAL;
+				break;
+			}
+
+			if (stat(hostpath(sysarg(argbase, 0)), &st) < 0)
+				e = errno;
+			else
+				put_guest_stat_nb30(sysarg(argbase, 1), &st);
+
+			break;
+		}
+
+		case 279: { /* compat_30 fstat(fd, buf) */
+			struct stat st;
+
+			if (!Knetbsd) {
+				e = EINVAL;
+				break;
+			}
+
+			if (fstat(sysarg(argbase, 0), &st) < 0)
+				e = errno;
+			else
+				put_guest_stat_nb30(sysarg(argbase, 1), &st);
+
+			break;
+		}
+
+		case 280: { /* compat_30 lstat(path, buf) */
+			struct stat st;
+
+			if (!Knetbsd) {
+				e = EINVAL;
+				break;
+			}
+
+			if (lstat(hostpath_nf(sysarg(argbase, 0)), &st) < 0)
+				e = errno;
+			else
+				put_guest_stat_nb30(sysarg(argbase, 1), &st);
 
 			break;
 		}

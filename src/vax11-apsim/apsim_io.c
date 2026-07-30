@@ -167,6 +167,10 @@ int Dir44; /* 4.2 record shape, but d_namlen split into d_type + d_namlen */
 
 int Kern = 41, KernAuto, DirfmtExplicit;
 int K44;      /* 4.4BSD: renumbered syscalls, 96-byte stat, d_type in dirent */
+int Kopenbsd; /* OpenBSD/vax (2.7-5.8): 4.4-derived kernel, but OpenBSD renumbered the
+	       * low table its own way (see the Kopenbsd remap in apsim_syscall.c) and
+	       * adds getentropy/__tfork/__{get,set}_tcb.  a.out MID_VAX or ELF32 EM_VAX. */
+int Kobsd64;  /* OpenBSD/vax 5.5-5.8: 64-bit time_t/ino_t (wider stat + timeval). */
 int Knet2;    /* BSD Net/2: 4.4's low numbering, but before stat/lseek/mmap and
 	       * friends moved into 188-204 -- so 4.3's shapes at 4.3's numbers
 	       * for those, and 4.2's struct stat and struct direct throughout.
@@ -1364,6 +1368,56 @@ put_guest_stat44(uint32_t d, struct stat *st)
 	w32(d + 92, 0); /* st_qspare[2] */
 }
 
+/* OpenBSD 5.5-5.8 struct stat (VAX, ILP32).  OpenBSD widened time_t and ino_t
+ * to 64 bits at 5.5, which reorders and grows the struct to 128 bytes.  Field
+ * widths are from OpenBSD's own arch/vax _types.h (ino_t/time_t/off_t/blkcnt_t
+ * = 64-bit; mode_t/nlink_t/dev_t/blksize_t = 32-bit); offsets follow VAX natural
+ * alignment (int64 on an 8-byte boundary), with each struct timespec being
+ * {int64 tv_sec; long tv_nsec} padded to 16 bytes:
+ *
+ *	mode 0  dev 4  ino 8(q)  nlink 16  uid 20  gid 24  rdev 28
+ *	atim 32(sec 32q,nsec 40)  mtim 48  ctim 64
+ *	size 80(q)  blocks 88(q)  blksize 96  flags 100  gen 104
+ *	__st_birthtim 112   sizeof 128
+ *
+ * Only the low half of each 64-bit field is filled -- apsim has no file whose
+ * ino/size/time needs the high word, and a little-endian VAX reads the low half
+ * first either way. */
+void
+put_guest_stat_obsd64(uint32_t d, struct stat *st)
+{
+	int i;
+
+	for (i = 0; i < 128; i += 4)
+		w32(d + i, 0); /* zero the whole struct, then fill the low halves */
+	w32(d + 0,  st->st_mode);
+	w32(d + 4,  (uint32_t)st->st_dev);
+	w32(d + 8,  (uint32_t)st->st_ino);		     /* ino_t, quad */
+	w32(d + 16, st->st_nlink);
+	w32(d + 20, st->st_uid);
+	w32(d + 24, st->st_gid);
+	w32(d + 28, (uint32_t)st->st_rdev);
+	w32(d + 32, (uint32_t)st->st_atime);		     /* st_atim.tv_sec, quad */
+	w32(d + 48, (uint32_t)st->st_mtime);
+	w32(d + 64, (uint32_t)st->st_ctime);
+	w32(d + 80, (uint32_t)st->st_size);		     /* off_t, quad */
+	w32(d + 88, (uint32_t)((st->st_size + 511) / 512));  /* st_blocks, quad */
+	w32(d + 96, st->st_blksize ? (uint32_t)st->st_blksize : 1024);
+	/* st_flags/st_gen/__st_birthtim left zero */
+}
+
+/* The OpenBSD stat shaped-writer: pick the layout by era, not by a remapped
+ * syscall number.  2.7-5.4's struct stat is byte-identical to 4.4's 96-byte
+ * one; 5.5+ (Kobsd64) is the 128-byte 64-bit-time layout above. */
+void
+put_guest_stat_obsd(uint32_t d, struct stat *st)
+{
+	if (Kobsd64)
+		put_guest_stat_obsd64(d, st);
+	else
+		put_guest_stat44(d, st);
+}
+
 /* 4.4BSD struct statfs, for statfs(157)/fstatfs(158).  256 bytes with
  * MNAMELEN 90; measured the same way as struct stat above:
  *
@@ -1442,6 +1496,45 @@ put_guest_stat_nb(uint32_t d, struct stat *st)
 	w32(d + 112, 0);
 	w32(d + 116, 0);
 	w32(d + 120, 0); /* flags,gen,spare[2] */
+}
+
+/* NetBSD COMPAT_30 struct stat (stat30) -- the 32-bit-time layout a NetBSD ~1.6-5.x
+ * (pre-6.0) binary gets from the compat_30 stat/fstat/lstat at 278/279/280.  Unlike
+ * COMPAT_12/4.4 (put_guest_stat44), 3.0 had already widened ino_t to 64 bits and put
+ * st_mode ahead of st_ino, but time_t was still 32-bit -- so timespec is 8 bytes
+ * {int32 tv_sec; long tv_nsec} and there is a birthtimespec.  Layout (VAX, ILP32):
+ *   dev 0  mode 4  ino 8(q)  nlink 16  uid 20  gid 24  rdev 28
+ *   atim 32(sec 32,nsec 36)  mtim 40  ctim 48  birthtim 56
+ *   size 64(q)  blocks 72(q)  blksize 80  flags 84  gen 88  spare[2] 92   sizeof 100
+ * Only low halves of the 64-bit fields are filled (little-endian VAX reads the half
+ * a program wants); the whole struct is zeroed first so birthtim/flags/gen/spare are 0. */
+void
+put_guest_stat_nb30(uint32_t d, struct stat *st)
+{
+	uint64_t ino = st->st_ino;
+	int64_t sz = st->st_size, blk = st->st_blocks;
+	int i;
+
+	for (i = 0; i < 100; i += 4)
+		w32(d + i, 0);
+	w32(d + 0,  (uint32_t)st->st_dev);
+	w32(d + 4,  st->st_mode);
+	w32(d + 8,  (uint32_t)ino);
+	w32(d + 12, (uint32_t)(ino >> 32));	/* st_ino, quad */
+	w32(d + 16, st->st_nlink);
+	w32(d + 20, map_uid(st->st_uid));
+	w32(d + 24, map_gid(st->st_gid));
+	w32(d + 28, (uint32_t)st->st_rdev);
+	w32(d + 32, (uint32_t)st->st_atime);	/* atim.tv_sec (32-bit) */
+	w32(d + 40, (uint32_t)st->st_mtime);	/* mtim.tv_sec */
+	w32(d + 48, (uint32_t)st->st_ctime);	/* ctim.tv_sec */
+	/* birthtim @56 left zero */
+	w32(d + 64, (uint32_t)sz);
+	w32(d + 68, (uint32_t)(sz >> 32));	/* st_size, quad */
+	w32(d + 72, (uint32_t)blk);
+	w32(d + 76, (uint32_t)(blk >> 32));	/* st_blocks, quad */
+	w32(d + 80, st->st_blksize ? (uint32_t)st->st_blksize : 1024);
+	/* st_flags@84, st_gen@88, st_spare[2]@92 left zero */
 }
 
 /* NetBSD struct statvfs, the modern layout the "...90" syscalls (483-486)

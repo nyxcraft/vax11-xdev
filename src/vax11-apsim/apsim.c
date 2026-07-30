@@ -61,6 +61,8 @@ univ_apply(const char *name)
 			case UF_ULTRIX:	Kultrix = 1; break;
 			case UF_NET2:	Knet2 = 1; break;
 			case UF_NETBSD:	Knetbsd = ForceNetbsd = 1; break;
+			case UF_OPENBSD: Kopenbsd = 1; break;
+			case UF_OPENBSD64: Kopenbsd = Kobsd64 = 1; break;
 			case UF_NONE:	break;
 			}
 			return 1;
@@ -132,6 +134,12 @@ main(int argc, char **argv)
 		KernAuto = 1; /* default: auto-detect per image */
 	else if (univ_apply(k))
 		; /* a canonical/alias name: Kern and the flag came from the table */
+	else if (strstr(k, "openbsd") || strstr(k, "obsd")) {
+		Kopenbsd = 1;
+		if (strstr(k, "64") || strstr(k, "5.5") || strstr(k, "5.6")
+		    || strstr(k, "5.7") || strstr(k, "5.8"))
+			Kobsd64 = 1;
+	} /* OpenBSD/vax ABI (a.out or ELF by image magic; 64-bit time_t at 5.5+) */
 	else if (strstr(k, "netbsd") || strstr(k, "nbsd")) {
 		Knetbsd = 1;
 		ForceNetbsd = 1;

@@ -307,6 +307,12 @@ extern int K44;	     /* VAX11_UNIVERSE=4.4: the 4.4BSD renumbering (see apsim_sy
 extern int K44lite2; /* ...specifically Lite2, which respells shmsys and adds undelete */
 extern int Knet2;    /* VAX11_UNIVERSE=net2: 4.4's numbering before the 188-204 move */
 extern int Knetbsd;
+extern int Kopenbsd; /* VAX11_UNIVERSE=openbsd[elf]: OpenBSD/vax (2.7-5.4).  4.4-lineage
+		      * but OpenBSD's own heavy renumbering (gettimeofday 67, select 71,
+		      * pipe 263, sigaction 46, ...); a.out (MID_VAX) 2.7-5.3, ELF 5.4 */
+extern int Kobsd64;  /* VAX11_UNIVERSE=openbsd64: OpenBSD/vax 5.5-5.8, where time_t and
+		      * ino_t went 64-bit -- widens struct stat (128 bytes) and every
+		      * timeval/timespec.  Implies Kopenbsd for the syscall renumbering. */
 extern int Ksvr2;
 extern int Kultrix; /* VAX11_UNIVERSE=ultrix: 4.2BSD + DEC's own additions */
 extern const char *Urelease; /* APSIM_ULTRIX: the release uname(2) reports */
@@ -462,6 +468,9 @@ void pt_seed_nonce(void);
 void sig_pipe_init(void);
 void put_guest_stat(uint32_t dst, struct stat *st);
 void put_guest_stat42(uint32_t d, struct stat *st);
+void put_guest_stat_obsd64(uint32_t d, struct stat *st);
+void put_guest_stat_obsd(uint32_t d, struct stat *st); /* picks 96/128 by Kobsd64 */
+void put_guest_stat_nb30(uint32_t d, struct stat *st); /* NetBSD COMPAT_30 (278-280) */
 void put_guest_stat44(uint32_t d, struct stat *st);
 void put_guest_statfs44(uint32_t d, const struct statvfs *sv);
 void put_guest_stat_nb(uint32_t d, struct stat *st);

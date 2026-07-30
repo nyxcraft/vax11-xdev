@@ -37,4 +37,9 @@ bsd44lite1	44	44	k44	0	4.4lite1,lite1	4.4BSD-Lite1 (de-encumbered; same k44 ABI)
 bsd44lite2	44	44	k44	0	4.4lite2,lite2	4.4BSD-Lite2 (adds SysV shm + undelete; apsim K44lite2)
 ultrix	42	42	ultrix	0	ult	Ultrix-32
 net2	43	43	net2	0	net/2	4.3BSD-Net/2
-netbsd	200	0	netbsd	0	nbsd	NetBSD/vax
+netbsdaout	210	0	netbsd	0	nbsd-aout,netbsd12,netbsd13,netbsd15	NetBSD/vax 1.2-1.5 (a.out MID_VAX; COMPAT_12 stat 188). Distinct __univ id so the universal libc's stubs emit this era's shape
+netbsd15elf	211	0	netbsd	0	netbsd16,netbsd5,nbsd-elf32	NetBSD/vax 1.6-5.x (ELF, 32-bit time_t; COMPAT_30 stat 278)
+netbsd	212	0	netbsd	0	nbsd,netbsd6,netbsd9,netbsd10	NetBSD/vax 6-10 (ELF, 64-bit time_t; __stat50 439). ids ascend by era (210<211<212, all > openbsd 202) so each stat number is distinct in __univ order
+openbsd	201	0	openbsd	0	obsd,openbsd-aout	OpenBSD/vax 2.7-5.3 (MID_VAX a.out, 32-bit time_t)
+openbsdelf	201	0	openbsd	0	obsd-elf,openbsdvax	OpenBSD/vax 5.4 (ELF32 EM_VAX, 32-bit time_t; same ABI as 2.7-5.3)
+openbsd64	202	0	openbsd64	0	obsd64,openbsd-elf64	OpenBSD/vax 5.5-5.8 (ELF32, 64-bit time_t/ino_t: wider stat/timeval)

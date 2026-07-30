@@ -178,8 +178,12 @@ load_elf(const char *path)
 			fprintf(stderr, "apsim: interp %s at 0x%08x\n", interp, RTLD_BASE);
 	}
 
-	Knetbsd = 1;
-	KernAuto = 0; /* ELF VAX == NetBSD personality */
+	if (!Kopenbsd)
+		Knetbsd = 1; /* an ELF32-VAX is NetBSD by default; but VAX11_UNIVERSE=
+			      * openbsd[elf] has already claimed it for OpenBSD (both are
+			      * ELF EM_VAX from the same ISA -- only the syscall ABI and
+			      * the process-start protocol differ) */
+	KernAuto = 0;
 
 	if (Dbg || Trace)
 		fprintf(stderr, "apsim: loaded ELF32-VAX, entry=0x%08x brk=0x%08x\n", start, Brk);

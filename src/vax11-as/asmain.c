@@ -656,18 +656,24 @@ setstdformat(char *s)
 	else if (strcmp(lc, "bsd43") == 0 || strcmp(lc, "bsd43tahoe") == 0
 	      || strcmp(lc, "bsd43reno") == 0 || strcmp(lc, "net1") == 0 || strcmp(lc, "net2") == 0
 	      || strcmp(lc, "bsd44") == 0 || strcmp(lc, "bsd44lite1") == 0
-	      || strcmp(lc, "bsd44lite2") == 0) {
+	      || strcmp(lc, "bsd44lite2") == 0
+	      || strcmp(lc, "openbsd") == 0 || strcmp(lc, "openbsdelf") == 0
+	      || strcmp(lc, "openbsd64") == 0
+	      || strcmp(lc, "netbsd") == 0 || strcmp(lc, "netbsdaout") == 0
+	      || strcmp(lc, "netbsd15elf") == 0) {
 		/* 4.3: as 4.2, plus the .fill location-counter fix in BOTH
 		 * passes (4.2 advanced only pass 1).  4.3-Tahoe, 4.3-Reno, Net/2
 		 * and 4.4BSD's VAX assembler are byte-compatible with 4.3 for
 		 * every gate we model (their changes were targets/pcc/kernel/gas,
-		 * not the 4.3-lineage VAX as -- 4.4 kept it in old/as). */
+		 * not the 4.3-lineage VAX as -- 4.4 kept it in old/as).  OpenBSD/vax
+		 * a.out is the same 4.3-lineage BSD a.out/nlist/reloc (its own as was
+		 * gas, ELF from 5.4, but the a.out byte-format matches these gates). */
 		feat_quad_integer = 1;
 		feat_fill_dotp = 2;
 		feat_new_float_directives = 1;
 	}
 	else {
-		yyerror("Unknown --std=%s (use 32v, sys3, svr2, v8, v9, v10, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43, bsd43tahoe, bsd43reno, net1, net2, bsd44, bsd44lite1, bsd44lite2, or 4bsd)", s);
+		yyerror("Unknown --std=%s (use 32v, sys3, svr2, v8, v9, v10, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43, bsd43tahoe, bsd43reno, net1, net2, bsd44, bsd44lite1, bsd44lite2, openbsd, openbsdelf, openbsd64, netbsd, netbsdaout, netbsd15elf, or 4bsd)", s);
 		exit(1);
 	}
 }
