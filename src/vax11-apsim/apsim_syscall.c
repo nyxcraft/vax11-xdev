@@ -700,6 +700,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 		case 38:  code = OBSD(38); break; /* stat  (32:96-byte / 64:128-byte) */
 		case 40:  code = OBSD(40); break; /* lstat */
 		case 53:  code = OBSD(53); break; /* fstat */
+		/* OpenBSD <=5.4 (32-bit time) issued stat/fstat/lstat at 291/292/293
+		 * (the "t32_*" numbers, OBSOL once 5.5 reused 38/53/40 for 64-bit time);
+		 * a real 5.4 binary calls these -> same OpenBSD stat handlers. */
+		case 291: code = OBSD(38); break; /* t32_stat  */
+		case 292: code = OBSD(53); break; /* t32_fstat */
+		case 293: code = OBSD(40); break; /* t32_lstat */
 		case 253: code = 305;      break; /* issetugid (305 relaxed below) */
 		/* OpenBSD-specific shape -> dedicated OBSD() case below */
 		case 7:   code = OBSD(7);   break; /* getentropy     (apsim 7 = wait)   */
@@ -3636,8 +3642,10 @@ do_syscall(uint32_t code, uint32_t argbase)
 									* chunk alignment -- ignoring this corrupts the heap.
 									*/
 
-			if (!Knetbsd && !K44 && !Knet2) { /* 4.4 and Net/2 pass the
-						 * same first five arguments */
+			if (!Knetbsd && !K44 && !Knet2 && !Kopenbsd) { /* 4.4, Net/2,
+						 * NetBSD and OpenBSD all pass the same first five
+						 * arguments (addr,len,prot,flags,fd) + a padded quad
+						 * offset; MAP_ANON is 0x1000 and MAP_FIXED 0x10 in all */
 				e = EINVAL;
 				break;
 			}
@@ -3764,7 +3772,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 		case 73: { /* munmap(addr, len) -- release the private pages in the range */
 			uint32_t addr = sysarg(argbase, 0), len = sysarg(argbase, 1);
 
-			if (!Knetbsd && !K44) {
+			if (!Knetbsd && !K44 && !Kopenbsd) {
 				e = EINVAL;
 				break;
 			}
@@ -3812,7 +3820,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 			 * this handler answers.  Without this, 4.4's phkmalloc spins on a
 			 * failed getpagesize().  (K44 issues plain MIBs, never NetBSD's
 			 * CTL_QUERY sysctlnode walk, so that path stays NetBSD-only.) */
-			if (!Knetbsd && !K44) {
+			if (!Knetbsd && !K44 && !Kopenbsd) {
 				e = EINVAL;
 				break;
 			}
@@ -7632,7 +7640,7 @@ lockf_done:
 			int64_t off;
 			off_t r;
 
-			if (!Knetbsd && !K44) {
+			if (!Knetbsd && !K44 && !Kopenbsd) {
 				e = EINVAL;
 				break;
 			}
