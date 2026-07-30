@@ -86,5 +86,22 @@ else
 ' elf
 fi
 
+# ---- 8: weak DATA objects read V/v, not W/w (matches GNU nm) -------------
+# A weak object symbol is 'V' where a weak function is 'W'; the tool collapsed
+# both to W until it read STT_OBJECT.  dhcpcd carries weak data objects, so its
+# output diverged from GNU nm before the fix.  Requires a real 'V' to be present.
+W="$here/../../vax11-apsim/tests/netbsd/nbsets/root/sbin/dhcpcd"
+if [ -f "$W" ] && command -v nm >/dev/null 2>&1; then
+	"$NM" "$W" 2>/dev/null > "$tmp/wmine"
+	nm "$W" 2>/dev/null > "$tmp/whost"
+	if cmp -s "$tmp/wmine" "$tmp/whost" && grep -qE '[0-9a-f] V ' "$tmp/whost"; then
+		ok weakobj "weak data objects read V (not W), identical to host nm"
+	else
+		bad weakobj "weak-object letters differ from host nm"
+	fi
+else
+	printf '%-11s skip  no NetBSD sets fetched\n' weakobj
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"
 exit $fail

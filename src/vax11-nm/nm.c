@@ -263,7 +263,7 @@ main(int argc, char **argv)
 			case 'x': Xflag = 1; break;
 			default:
 				fprintf(stderr,
-					"usage: %s [-agnopruxa] file ...\n", Prog);
+					"usage: %s [-agnoprux] file ...\n", Prog);
 				return 2;
 			}
 	}

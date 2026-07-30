@@ -73,6 +73,8 @@ enum vo_fmt {
 #define VO_STB_LOCAL  0
 #define VO_STB_GLOBAL 1
 #define VO_STB_WEAK   2
+#define VO_STT_OBJECT 1 /* st_info type: a data object (vs a function) -- nm
+			 * shows a weak object as V/v, a weak function as W/w */
 #define VO_NL_BSD   12
 #define VO_NL_SYS3  16
 #define VO_S3_NAMSZ 8
@@ -440,8 +442,13 @@ vo_typechar_elf(const struct vo_sym *s)
 	 * The two say different things -- a `U' must be satisfied at link time
 	 * and a `w' may simply stay zero -- so collapsing them loses the
 	 * distinction the binding exists to record. */
-	if (bind == VO_STB_WEAK)
-		return (shndx == VO_SHN_UNDEF) ? 'w' : 'W';
+	if (bind == VO_STB_WEAK) {
+		/* A weak DATA object is V/v, a weak function (or untyped) is
+		 * W/w -- the same split GNU nm makes; defined is upper case. */
+		char wk = ((s->type & 0xf) == VO_STT_OBJECT) ? 'v' : 'w';
+
+		return (shndx == VO_SHN_UNDEF) ? wk : (char)(wk - 'a' + 'A');
+	}
 
 	if (shndx == VO_SHN_UNDEF)
 		return 'U';
@@ -468,7 +475,10 @@ vo_typechar_elf_sec(const unsigned char *d, long n, const struct vo_exec *e,
 	long sh;
 	uint32_t ty, fl;
 
-	if (base == 'U' || base == 'C' || base == 'W' || base == 'w')
+	/* Undefined, common, and the weak letters (W/w function, V/v object) are
+	 * not section-refined -- their letter says all there is to say. */
+	if (base == 'U' || base == 'C' || base == 'W' || base == 'w'
+	    || base == 'V' || base == 'v')
 		return base;
 
 	if (s->desc == VO_SHN_ABS || s->desc <= 0 || s->desc >= e->shnum)
@@ -505,16 +515,24 @@ vo_typechar(const struct vo_sym *s)
 	if (s->type & VO_N_STAB)
 		return '-'; /* debugger entry */
 
+	/* N_FN (0x1f) has to be tested on the WHOLE byte before the N_TYPE mask
+	 * (0x1e) is applied -- 0x1f & 0x1e == 0x1e, so a `case VO_N_FN' inside the
+	 * switch is dead code and a file symbol falls through mislabelled (the old
+	 * 4.2BSD nm bug).  N_FN carries the N_EXT bit, so it always renders `F'. */
+	if ((s->type & 0xff) == VO_N_FN)
+		return 'F';
+
 	switch (s->type & VO_N_TYPE) {
 	case VO_N_ABS:	c = 'a'; break;
 	case VO_N_TEXT: c = 't'; break;
 	case VO_N_DATA: c = 'd'; break;
 	case VO_N_BSS:	c = 'b'; break;
-	case VO_N_FN:	c = 'f'; break;
-	default:
+	case VO_N_UNDF:
 		/* undefined, but with a value: a common block, which DEFINES
 		 * storage even though its type says undefined */
 		return s->value ? 'C' : 'U';
+	default:
+		return '?'; /* a type this nm does not recognise */
 	}
 
 	return (s->type & VO_N_EXT) ? (char)(c - 'a' + 'A') : c;
