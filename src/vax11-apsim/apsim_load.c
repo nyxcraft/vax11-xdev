@@ -284,12 +284,21 @@ load_aout(const char *path)
 	 * to 1024 (PAGRND=0x3FF) -- so the loader must round the same, or for any
 	 * binary whose text sits in the 512-but-not-1024 zone the data/bss land
 	 * 512 low and the .comm symbols ld places just past bss fault on first
-	 * touch (e.g. cerror's `movl r0,_errno').  32V (PAGRND=0777) stays 512. */
+	 * touch (e.g. cerror's `movl r0,_errno').  32V (PAGRND=0777) stays 512.
+	 *
+	 * That 1024-byte page belongs to the real 3BSD/4.0/4.1 ld, so it applies
+	 * only when that era was chosen EXPLICITLY (VAX11_UNIVERSE).  An image with
+	 * no universe set is auto-dated from its syscalls -- which cannot tell a
+	 * real 4.1 binary (1024) from one this toolchain's own ld built (it rounds
+	 * data to the 512-byte VAX page, VAX_NBPG, regardless of era) -- so the
+	 * auto path takes 512, and loader and linker agree.  Everything normal is
+	 * OMAGIC anyway; only an explicit -n/-z reaches this rounding. */
 	for (i = 0; i < im.text; i++)
 		wb(i, b[im.toff + i]);
 
 	{
-		uint32_t pgrnd = (Kern == 30 || Kern == 41) ? 1023u : 511u; /* 3BSD, 4.0/4.1 -> 1024 */
+		uint32_t pgrnd = (!KernAuto && (Kern == 30 || Kern == 41))
+				 ? 1023u : 511u; /* explicit 3BSD/4.0/4.1 -> 1024 */
 		datava = (im.magic == OMAGIC) ? im.text
 					      : ((im.text + pgrnd) & ~pgrnd);
 	}
