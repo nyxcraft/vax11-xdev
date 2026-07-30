@@ -47,10 +47,29 @@ if [ -f "$E" ]; then
 	a=$("$BIN/vax11-nm" "$E" | awk '$2=="T"{print $1; exit}')
 	n=$("$BIN/vax11-nm" "$E" | awk '$2=="T"{print $3; exit}')
 	got=$("$AL" -f -e "$E" "0x$a" | head -1)
-	[ "$got" = "$n" ] && ok elf "STT_FUNC attribution agrees with nm ($n)" \
+	[ "$got" = "$n" ] && ok elf "text-symbol attribution agrees with nm ($n)" \
 			  || bad elf "at 0x$a got [$got], nm says [$n]"
 else
 	printf '%-11s skip  no NetBSD sets fetched\n' elf
+fi
+
+# ---- 8: a NOTYPE text symbol (_init/_fini) is attributed, not skipped ---
+# NetBSD's _init and _fini are hand-written crt code marked STT_NOTYPE, not
+# STT_FUNC.  A FUNC-only lookup skipped them and blamed the previous function
+# for an address inside them; treating any symbol in an executable section as
+# text -- exactly nm's view -- fixes it.
+if [ -f "$E" ] && command -v readelf >/dev/null 2>&1; then
+	fa=$(readelf -sW "$E" 2>/dev/null | awk '$4=="NOTYPE" && $8=="_fini"{print $2; exit}')
+	if [ -n "$fa" ]; then
+		got=$("$AL" -f -e "$E" "0x$fa" | head -1)
+		[ "$got" = "_fini" ] \
+			&& ok notype "an address in _fini (STT_NOTYPE) attributes to _fini" \
+			|| bad notype "at _fini 0x$fa got [$got]"
+	else
+		printf '%-11s skip  no NOTYPE _fini in the fixture\n' notype
+	fi
+else
+	printf '%-11s skip  no NetBSD sets fetched\n' notype
 fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

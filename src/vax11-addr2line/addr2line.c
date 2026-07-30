@@ -65,9 +65,15 @@ func_at(uint32_t addr, char *out, size_t outsz)
 			continue;
 
 		if (E.fmt == VO_ELF32) {
-			int ty = s.type & 0xf;
+			/* Any symbol in an executable section, not only STT_FUNC:
+			 * NetBSD's hand-written crt symbols _init and _fini are
+			 * STT_NOTYPE, so a FUNC-only test skipped them and blamed
+			 * the previous function for an address inside them.  The
+			 * section-based letter (T/t) is exactly nm's text view,
+			 * and matches what the a.out path does with N_TEXT. */
+			char c = vo_typechar_elf_sec(D, N, &E, &s);
 
-			istext = (ty == 2); /* STT_FUNC */
+			istext = (c == 'T' || c == 't');
 		}
 		else {
 			if (s.type & VO_N_STAB)

@@ -1,45 +1,45 @@
 # vax11-addr2line
 
-An address to a function, and to a source line where the object still says one.
+An address to a function, and to a source line where the object still says one —
+for both a.out flavours and ELF32-VAX.
 
-    vax11-addr2line [-e file] [-f] [-a] [addr ...]
+    vax11-addr2line [-e file] [-f] [-a] [-C] [addr ...]
+      -e file   the object to consult (default a.out)
+      -f        print the function name too
+      -a        echo the address first
+      -C        accepted and ignored (nothing here is mangled)
 
-## Debug information is where the personalities diverge most
-
-They do not merely encode it differently — they put it in **different places**.
+**Debug information is where the personalities diverge most** — they keep it in
+*different places*, not merely encode it differently:
 
 | | a.out | ELF |
 |---|---|---|
-| format | **stabs**, in the symbol table | **DWARF**, in `.debug_line` |
-| an entry is | an ordinary `nlist` with a type outside `N_TYPE` | a bytecode for a line-number state machine |
+| line format | **stabs**, in the symbol table | **DWARF**, in `.debug_line` |
 | so | the table `nm` reads has the answer | a separate decoder is needed |
 
-`N_SO` names the source file, `N_SLINE` carries a line in `n_desc` and its
-address in `n_value`, `N_FUN` names a function. Nothing is compressed and there
-is no separate section.
+- **The function is answered always.** It is the nearest text symbol at or below
+  the address, which needs no debug info — a.out by `N_TEXT`, ELF by *any symbol
+  in an executable section* (so `_init`/`_fini`, which are `STT_NOTYPE`, are
+  attributed correctly, matching `nm`).
+- **The line comes from stabs for a.out** (`N_SO` names the file, `N_SLINE`
+  carries a line and its address). **DWARF is not decoded**; a file that has
+  `.debug_line` is told so rather than fed a bare `??:0`. No ELF binary in the
+  reference sets carries *any* line information anyway — their debug data lives in
+  separate files named by `.gnu_debuglink` — so the function is what an address
+  lookup on them can offer.
 
-**DWARF is not decoded.** When a file has `.debug_line` and this cannot read it,
-that is said — rather than reporting `??:0`, which would be a lie about a file
-that plainly has the information. (None of the NetBSD material here has it
-anyway: those binaries carry `.gnu_debuglink`, so the debug data lives in a
-separate file entirely.)
+## Documentation
 
-**Function attribution needs neither format.** The nearest preceding text symbol
-is the enclosing function in all three, which is why `-f` works everywhere and
-the line number does not — a.out by `N_TEXT`, ELF by `STT_FUNC`.
+- **[User guide](docs/user-guide.md)** — the options, what it can tell you, and
+  examples.
+- **[Design](docs/design.md)** — the symbol lookup (and the `_init`/`_fini` fix),
+  the stabs line decoding, why DWARF is declined, and the testing.
 
-## Testing
+## Build and test
 
-    make check
+    make          # builds ../../bin/vax11-addr2line
+    make check    # 8 checks: function attribution (incl. the STT_NOTYPE case),
+                  # the stabs line lookup, and honest "no line" answers
 
-Seven checks. Nothing in these trees carries stabs — every vintage object here
-was *assembled*, not compiled — so the fixture is built by hand from 4.2BSD's
-`<a.out.h>` and `<stab.h>`, the same approach `mksys3.py` takes for the System
-III layout. The ELF check needs no fixture: it requires the function found at a
-text address to be the one `nm` names.
-
-Two of the checks exist because the obvious implementation passes without them:
-a search that kept the *first* matching symbol rather than the greatest answers
-correctly for the first function and wrongly for every one after it, and an
-address *between* two line records must report the line it is inside rather
-than the next one.
+The symbol classification goes through the same `vo_typechar_elf_sec` reader
+`vax11-nm` uses, so the enclosing function agrees with `nm`.
