@@ -115,11 +115,16 @@ main() {
 # __univ: ld stamps the era id, crt0 copies it into the cell, the program reads
 # it.  The value is apsim's kernel id for this universe.
 case $univ in
-32v)	uid=7  ;;
-3bsd)	uid=30 ;;
-bsd42)	uid=42 ;;
-bsd43)	uid=43 ;;
-*)	uid=0  ;;
+32v)	uid=7   ;;
+3bsd)	uid=30  ;;
+bsd42)	uid=42  ;;
+bsd43)	uid=43  ;;
+openbsd|openbsdelf) uid=201 ;;
+openbsd64) uid=202 ;;
+netbsdaout) uid=210 ;;
+netbsd15elf) uid=211 ;;
+netbsd)	uid=212 ;;
+*)	uid=0   ;;
 esac
 run univ $uid 'extern int __univ;
 main() { exit(__univ); }'

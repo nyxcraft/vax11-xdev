@@ -34,7 +34,7 @@ STUBS  = $(OBJ)/stubs
 # stubs are GENERATED for this set from the numbers table; a call whose number
 # moved across it becomes one stub that dispatches on __univ.  Add a universe
 # here and its numbers (and any mover's dispatch) fall out of the table.
-UNIVERSES = 32v 3bsd bsd42 bsd43
+UNIVERSES = 32v 3bsd bsd42 bsd43 openbsd netbsdaout netbsd15elf netbsd
 TABLE     = ../vax11-apsim/docs/syscalls/numbers.tsv
 GENNAMES := $(shell python3 tools/mkstubs.py --list $(TABLE) $(UNIVERSES))
 GENOBJS  := $(addprefix $(OBJ)/,$(addsuffix .o,$(GENNAMES)))

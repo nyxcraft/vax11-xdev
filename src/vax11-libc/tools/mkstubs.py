@@ -75,10 +75,14 @@ def numkey(u, per):
 # The pure syscall stubs -- the ones that are nothing but chmk and an error
 # check.  Everything else in common/sys is hand-written (real logic, multiple
 # entry points, or a quirk we will not reproduce from a template).
+# NOTE: creat and signal are NOT generated here -- OpenBSD dropped both syscalls
+# and reused their numbers (8 -> __tfork, 48 -> sigprocmask), so a plain chmk
+# would collide.  They live in common/sys/{creat,signal}.s as __univ-dispatched
+# routines (classic chmk below __univ 201, open/sigaction wrappers at/above it).
 STUBS = [
-    'access', 'acct', 'chdir', 'chmod', 'chown', 'chroot', 'close', 'creat',
+    'access', 'acct', 'chdir', 'chmod', 'chown', 'chroot', 'close',
     'fstat', 'ioctl', 'kill', 'link', 'lseek', 'mdate', 'mknod', 'mount',
-    'nice', 'open', 'read', 'setgid', 'setuid', 'signal', 'stat',
+    'nice', 'open', 'read', 'setgid', 'setuid', 'stat',
     'umask', 'unlink', 'utime', 'write',
 ]
 
