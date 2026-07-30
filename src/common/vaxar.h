@@ -8,11 +8,21 @@
  * won.  See src/vax11-ar/README.md for which release each belongs to and how
  * the boundary was established.
  *
- *   AR_OLD       32V, 3BSD.  A binary struct written straight to the file.
- *   AR_PORTABLE  4.0BSD onward, and every Ultrix.  The `!<arch>' form.
- *   AR_BSDEXT    4.4BSD, Net/2.  Portable, plus `#1/' for names over 16.
+ *   AR_OLD       32V, System III, 3BSD.  A binary struct written straight to
+ *                the file (System III's own libs are the PDP-11 variant of it,
+ *                declined by name; V7 too).
+ *   AR_PORTABLE  4.0BSD..4.3BSD (incl. Tahoe/Net-1/Reno/Quasijarus), Research
+ *                UNIX 8-10, and every Ultrix.  The `!<arch>' form; long names
+ *                truncated; symtab `__.SYMDEF' (built by ranlib, not ar).
+ *   AR_BSDEXT    Net/2, 4.4BSD (Lite1/Lite2), NetBSD/vax a.out.  Portable, plus
+ *                `#1/' for names over 16; symtab `__.SYMDEF' or, from Lite2/
+ *                NetBSD, `__.SYMDEF SORTED'.
  *   AR_SYSV1     System V R1.  The transitional `<ar>' magic.
- *   AR_SYSV      System V R2 onward.  Portable, plus `/' names and `//'.
+ *   AR_SYSV      System V R2, NetBSD/vax ELF, and all OpenBSD/vax (GNU binutils).
+ *                Portable, plus `/' names, a `//' string table, and a `/' symbol
+ *                member whose counts/offsets are BIG-endian.  (SVR2 itself omits
+ *                the `//' table and truncates to 16; the reader treats `//' as
+ *                optional.)
  *
  * The awkward one is AR_OLD, because it is a C struct rather than a format:
  * what is on the disk is whatever the compiler laid out, so the padding is
@@ -43,11 +53,11 @@
 
 enum ar_fmt {
 	AR_UNKNOWN = 0,
-	AR_OLD,	     /* 32V, 3BSD: binary header, magic 0177545 as an int */
-	AR_PORTABLE, /* 4.0BSD..4.3BSD, all Ultrix: "!<arch>\n" */
-	AR_BSDEXT,   /* 4.4BSD, Net/2: portable + "#1/" long names */
+	AR_OLD,	     /* 32V, SysIII, 3BSD: binary header, magic 0177545 as an int */
+	AR_PORTABLE, /* 4.0..4.3BSD, Research 8-10, all Ultrix: "!<arch>\n" */
+	AR_BSDEXT,   /* Net/2, 4.4BSD, NetBSD a.out: portable + "#1/" long names */
 	AR_SYSV1,    /* System V R1: "<ar>" -- AT&T's own pax calls it s5r1 */
-	AR_SYSV	     /* System V R2+: portable + "/" names + "//" string table */
+	AR_SYSV	     /* SVR2, NetBSD ELF, OpenBSD: portable + "/" + "//" (big-endian) */
 };
 
 #define AR_OLD_MAGIC   0177545 /* written as a 4-byte int on the VAX */

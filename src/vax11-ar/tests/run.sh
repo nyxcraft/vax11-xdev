@@ -95,5 +95,60 @@ else
 	ok reject "a non-archive is refused rather than misread"
 fi
 
+# ---- 9: bsd-extended round-trips through the host ar -----------------------
+# A long name (odd) with odd-length data made an odd total that the old writer
+# padded on the DATA parity, shifting every following member by a byte.  Build
+# one with mixed parities and let GNU ar (which reads #1/) confirm the layout.
+cp "$tmp/one.o" "$tmp/a-long-member-name-past-sixteen.o"   # 33-char name, 15B data
+"$AR" r -f bsd-extended "$tmp/ext.a" "$tmp/one.o" \
+	"$tmp/a-long-member-name-past-sixteen.o" "$tmp/two.o" "$tmp/three.o"
+vg=$("$AR" t "$tmp/ext.a" | tr '\n' ' ')
+hg=$(ar t "$tmp/ext.a" 2>/dev/null | tr '\n' ' ')
+want="one.o a-long-member-name-past-sixteen.o two.o three.o "
+if [ "$vg" = "$want" ] && [ "$hg" = "$want" ]; then
+	ok bsdext "#1/ long names, host ar agrees, no member shifted"
+else
+	bad bsdext "vax11 [$vg] host [$hg]"
+fi
+
+# ---- 10: d (delete) removes a member and re-copies the rest byte-for-byte ---
+cp "$tmp/lib1.a" "$tmp/del.a"
+"$AR" d "$tmp/del.a" two.o
+got=$("$AR" t "$tmp/del.a" | tr '\n' ' ')
+mkdir -p "$tmp/dx" && (cd "$tmp/dx" && "$AR" x ../del.a)
+if [ "$got" = "one.o three.o " ] && cmp -s "$tmp/one.o" "$tmp/dx/one.o" \
+   && cmp -s "$tmp/three.o" "$tmp/dx/three.o" && [ ! -e "$tmp/dx/two.o" ]; then
+	ok delete "member removed, survivors byte-identical"
+else
+	bad delete "listed [$got]"
+fi
+
+# ---- 11: q (quick append) puts a member on the end, host ar agrees ---------
+cp "$tmp/lib1.a" "$tmp/q.a"
+"$AR" q "$tmp/q.a" "$tmp/two.o"
+got=$("$AR" t "$tmp/q.a" | tr '\n' ' ')
+[ "$got" = "one.o two.o three.o two.o " ] \
+	&& ok qappend "appended to the end without touching the rest" \
+	|| bad qappend "listed [$got]"
+
+# ---- 12: o restores the extracted file's modification time -----------------
+touch -t 200102030405 "$tmp/dated.o"
+"$AR" r "$tmp/ts.a" "$tmp/dated.o"
+rm -f "$tmp/dated.o"
+mkdir -p "$tmp/ox" && (cd "$tmp/ox" && "$AR" xo ../ts.a)
+yr=$(date -r "$tmp/ox/dated.o" +%Y 2>/dev/null)
+[ "$yr" = 2001 ] && ok preserve "x with o gave the member's mtime back (2001)" \
+		 || bad preserve "extracted year $yr, want 2001"
+
+# ---- 13: d and q refuse a sysv archive rather than corrupt its index -------
+"$AR" r -f sysv-portable "$tmp/sv.a" "$tmp/one.o" "$tmp/two.o" 2>/dev/null
+before=$("$AR" t "$tmp/sv.a" | tr '\n' ' ')
+"$AR" d "$tmp/sv.a" two.o >/dev/null 2>&1
+"$AR" q "$tmp/sv.a" "$tmp/three.o" >/dev/null 2>&1
+after=$("$AR" t "$tmp/sv.a" | tr '\n' ' ')
+[ "$before" = "$after" ] && [ -n "$before" ] \
+	&& ok sysvsafe "d/q refuse the sysv index rather than falsify it" \
+	|| bad sysvsafe "sysv archive changed: [$before] -> [$after]"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"
 exit $fail

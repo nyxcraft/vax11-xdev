@@ -23,11 +23,16 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <utime.h>
 
 #include "vaxar.h"
 
 static const char *Prog = "vax11-ar";
 static int Verbose;
+static int Preserve; /* -o: restore each extracted file's modification time */
+static int Trunc;    /* -T: truncate a long name to 15 chars instead of "#1/"
+		      * (the BSD Net/2..4.4 meaning; GNU's thin-archive -T is a
+		      * different feature and is not emulated) */
 
 static void
 die(const char *fmt, ...)
@@ -523,6 +528,13 @@ extract_one(FILE *f, const struct ar_member *m)
 	if (m->mode)
 		chmod(m->name, (mode_t)(m->mode & 07777));
 
+	if (Preserve && m->date) { /* -o: give the file back the member's date */
+		struct utimbuf ut;
+
+		ut.actime = ut.modtime = (time_t)m->date;
+		utime(m->name, &ut);
+	}
+
 	if (Verbose)
 		printf("x - %s\n", m->name);
 }
@@ -627,9 +639,9 @@ put_portable(FILE *out, const char *name, struct stat *sb, FILE *in)
  *                 directory's size, so that too must be decided up front.
  */
 
-/* Write one member's data, padded to an even offset. */
+/* Copy a member's bytes verbatim, no padding. */
 static void
-put_data(FILE *out, FILE *in, long size, const char *name)
+copy_bytes(FILE *out, FILE *in, long size, const char *name)
 {
 	char buf[8192];
 	long left = size;
@@ -643,6 +655,15 @@ put_data(FILE *out, FILE *in, long size, const char *name)
 		fwrite(buf, 1, n, out);
 		left -= (long)n;
 	}
+}
+
+/* Write one member's data, padded to an even offset.  `size' is the member's
+ * WHOLE on-disk content, so a bsd-extended member passes name+data here (the
+ * parity that matters is the total, not the data alone). */
+static void
+put_data(FILE *out, FILE *in, long size, const char *name)
+{
+	copy_bytes(out, in, size, name);
 
 	if (size & 1)
 		fputc('\0', out);
@@ -688,27 +709,40 @@ put_bsdext(FILE *out, const char *path, struct stat *sb, FILE *in)
 	const char *b = basename_of(path);
 	size_t nl = strlen(b);
 
-	if (nl <= AR_NAMELEN) {
+	/* The Net/2+ ar writes a name inline when it fits in the 16-column field
+	 * AND has no embedded blank (a blank would be indistinguishable from the
+	 * field's own padding on the way back in); otherwise it goes long -- or,
+	 * under -T, is truncated to 15 chars (ar's HDR3 "%-16.15s"), which is the
+	 * one thing -T changes about the extended format. */
+	if ((nl <= AR_NAMELEN && !strchr(b, ' ')) || Trunc) {
+		char tn[AR_NAMELEN + 1];
+
+		if (Trunc && (nl > AR_NAMELEN - 1 || strchr(b, ' '))) {
+			memcpy(tn, b, AR_NAMELEN - 1);
+			tn[AR_NAMELEN - 1] = 0;
+			b = tn;
+		}
+
 		put_ascii_hdr(out, b, sb, (long)sb->st_size);
 		put_data(out, in, (long)sb->st_size, b);
 		return;
 	}
 
-	/* "#1/<len>", the name, then the data -- and ar_size counts BOTH, which
-	 * is what makes the reader subtract before it seeks. */
+	/* "#1/<len>", the name, then the data.  ar_size counts BOTH -- which is
+	 * what makes the reader subtract the name before it seeks -- so the even
+	 * padding is computed on the WHOLE member (name+data), not the data
+	 * alone.  Getting that wrong shifts every following member by a byte. */
 	{
 		char tag[24];
+		long total = (long)nl + (long)sb->st_size;
 
 		snprintf(tag, sizeof tag, "%s%zu", AR_EFMT1, nl);
-		put_ascii_hdr(out, tag, sb, (long)nl + (long)sb->st_size);
+		put_ascii_hdr(out, tag, sb, total);
 		fwrite(b, 1, nl, out);
-		put_data(out, in, (long)sb->st_size, b);
+		copy_bytes(out, in, (long)sb->st_size, b);
 
-		/* put_data padded on the DATA length; the real member length is
-		 * name+data, so fix the parity up if the name changed it. */
-		if (((long)nl + (long)sb->st_size) & 1)
-			if (!((long)sb->st_size & 1))
-				fputc('\0', out);
+		if (total & 1)
+			fputc('\0', out);
 	}
 }
 
@@ -1032,15 +1066,181 @@ cmd_move(const char *arch, char mod, const char *posname, int argc, char **argv)
 	free(moved);
 }
 
+/* ar d: delete the named members, keeping every byte of the rest.  Like the
+ * move, this is a slice re-copy -- a member is the contiguous range [its header
+ * .. the next header), so dropping one leaves the others untouched.  The symbol
+ * table (if any) is kept as-is and goes stale, exactly as the vintage `ar d'
+ * left it for a following ranlib to rebuild. */
+static void
+cmd_delete(const char *arch, int argc, char **argv)
+{
+	FILE *f = fopen(arch, "rb"), *out;
+	enum ar_fmt fmt;
+	unsigned char *buf;
+	long fsz, prefix, pos, stlen;
+	char *st;
+	struct ar_member m;
+	struct dslice { long start, end; int hk; char name[256]; } *sl;
+	int n = 0, i, k;
+
+	if (!f)
+		die("%s: %s", arch, strerror(errno));
+
+	fmt = detect(f);
+
+	if (fmt == AR_UNKNOWN)
+		die("%s: not an archive", arch);
+
+	fseek(f, 0, SEEK_END);
+	fsz = ftell(f);
+	rewind(f);
+	buf = malloc((size_t)fsz);
+
+	if (!buf || fread(buf, 1, (size_t)fsz, f) != (size_t)fsz)
+		die("%s: read", arch);
+
+	pos = ar_first(f, &fmt); /* refines portable -> sysv / bsd-extended */
+
+	if (fmt == AR_SYSV || fmt == AR_SYSV1)
+		die("d: %s carries a member index/string table this tool does not "
+		    "rebuild; delete unsupported for it", ar_fmt_name(fmt));
+
+	prefix = pos;
+	st = load_strtab(f, fmt, pos, &stlen);
+	sl = malloc(sizeof *sl * 1024);
+
+	if (!sl)
+		die("out of memory");
+
+	while (read_member(f, fmt, pos, &m, st, stlen)) {
+		if (n >= 1024)
+			die("%s: too many members", arch);
+
+		sl[n].start = pos;
+		sl[n].end = m.next;
+		sl[n].hk = m.is_symtab || m.is_strtab;
+		snprintf(sl[n].name, sizeof sl[n].name, "%s", m.name);
+		n++;
+		pos = m.next;
+	}
+
+	fclose(f);
+
+	out = fopen(arch, "wb");
+
+	if (!out)
+		die("%s: %s", arch, strerror(errno));
+
+	fwrite(buf, 1, (size_t)prefix, out);
+
+	for (i = 0; i < n; i++) {
+		int del = 0;
+
+		if (!sl[i].hk)
+			for (k = 0; k < argc; k++)
+				if (!strcmp(sl[i].name, basename_of(argv[k]))) {
+					del = 1;
+					break;
+				}
+
+		if (del) {
+			if (Verbose)
+				printf("d - %s\n", sl[i].name);
+
+			continue;
+		}
+
+		fwrite(buf + sl[i].start, 1, (size_t)(sl[i].end - sl[i].start), out);
+	}
+
+	fclose(out);
+	free(buf);
+	free(st);
+	free(sl);
+}
+
+/* ar q: append the files to the end of the archive without reading, replacing,
+ * or re-indexing anything -- the "quick" in quick-append.  On a nonexistent
+ * archive it is a create.  The SysV variants keep counts/offsets in front-matter
+ * that a blind append would falsify, so q on those is refused rather than made
+ * to look like it worked. */
+static void
+cmd_qappend(const char *arch, enum ar_fmt wfmt, int argc, char **argv)
+{
+	FILE *f = fopen(arch, "rb"), *out;
+	enum ar_fmt fmt;
+	int i;
+
+	if (!f) {
+		cmd_create(arch, wfmt, argc, argv); /* nothing there yet: q == r */
+		return;
+	}
+
+	fmt = detect(f);
+
+	if (fmt == AR_UNKNOWN) {
+		fclose(f);
+		die("%s: not an archive", arch);
+	}
+
+	ar_first(f, &fmt); /* refine portable -> sysv / bsd-extended before we
+			    * both reject SysV and pick the writer below */
+	fclose(f);
+
+	if (fmt == AR_SYSV || fmt == AR_SYSV1)
+		die("q: quick-append would falsify %s's leading index; unsupported",
+		    ar_fmt_name(fmt));
+
+	/* A bsd-extended archive with only short names reads as bsd-portable
+	 * (there is no "#1/" to see), so an explicit -f bsd-extended is honoured
+	 * to append a long name via "#1/" rather than truncate it -- the two are
+	 * wire-compatible, a "#1/" member being legal in a "portable" archive. */
+	if (fmt == AR_PORTABLE && wfmt == AR_BSDEXT)
+		fmt = AR_BSDEXT;
+
+	out = fopen(arch, "ab"); /* every member is padded even, so the end is a
+				  * valid place for the next header */
+
+	if (!out)
+		die("%s: %s", arch, strerror(errno));
+
+	for (i = 0; i < argc; i++) {
+		struct stat sb;
+		FILE *in = fopen(argv[i], "rb");
+
+		if (!in || stat(argv[i], &sb) != 0)
+			die("%s: %s", argv[i], strerror(errno));
+
+		if (fmt == AR_OLD)
+			put_old(out, argv[i], &sb, in);
+		else if (fmt == AR_BSDEXT)
+			put_bsdext(out, argv[i], &sb, in);
+		else
+			put_portable(out, argv[i], &sb, in);
+
+		fclose(in);
+
+		if (Verbose)
+			printf("a - %s\n", argv[i]);
+	}
+
+	fclose(out);
+}
+
 static void
 usage(void)
 {
 	fprintf(stderr,
-		"usage: %s t|p|x [v] archive [member ...]\n"
-		"       %s r [v] [-f FORMAT] archive file ...\n"
-		"       FORMAT: old-vax bsd-portable bsd-extended sysv-portable sysv1\n"
-		"       %s -i archive\n",
-		Prog, Prog, Prog);
+		"usage: %s d|t|p|x [vo] archive [member ...]\n"
+		"       %s r|q [vcuT] [-f FORMAT] archive file ...\n"
+		"       %s m[abi] [v] [posname] archive member ...\n"
+		"       %s -i archive          identify the format and stop\n"
+		"       ops: r replace/create  q quick-append  d delete  m move\n"
+		"            t table  p print  x extract\n"
+		"       mods: v verbose  o restore mtime (x)  c/u/l/n/s accepted\n"
+		"             T truncate long names instead of \"#1/\" (bsd-extended)\n"
+		"       FORMAT: old-vax bsd-portable bsd-extended sysv-portable sysv1\n",
+		Prog, Prog, Prog, Prog);
 	exit(2);
 }
 
@@ -1081,6 +1281,7 @@ main(int argc, char **argv)
 		for (; *k; k++)
 			switch (*k) {
 			case 't': case 'p': case 'x': case 'r': case 'm':
+			case 'd': case 'q':
 				op = *k;
 				break;
 
@@ -1088,13 +1289,25 @@ main(int argc, char **argv)
 				posmod = *k; /* move/insert relative to posname */
 				break;
 
-			case 'c':
-				break; /* silent-create modifier; r already creates */
+			case 'o':
+				Preserve = 1; /* restore mtime on extract */
+				break;
+
+			case 'T':
+				Trunc = 1; /* truncate long names, don't "#1/" them */
+				break;
 
 			case 'v':
 				Verbose = 1;
 				break;
 
+			/* Recognised for command-line compatibility with the vintage
+			 * ar(1)s but with nothing to do here: c (create) -- r/q create
+			 * already; u (update) -- this ar rewrites whole archives, so a
+			 * replace is unconditional; l (local temp dir); n (no-op even on
+			 * the originals); s (write a symbol table) -- that is
+			 * vax11-ranlib's job in this toolchain, kept separate as BSD does. */
+			case 'c': case 'u': case 'l': case 'n': case 's':
 			case '-':
 				break;
 
@@ -1152,6 +1365,16 @@ main(int argc, char **argv)
 
 	if (op == 'r') {
 		cmd_create(arch, wfmt, argc - i, argv + i);
+		return 0;
+	}
+
+	if (op == 'q') {
+		cmd_qappend(arch, wfmt, argc - i, argv + i);
+		return 0;
+	}
+
+	if (op == 'd') {
+		cmd_delete(arch, argc - i, argv + i);
 		return 0;
 	}
 
