@@ -718,11 +718,11 @@
 			break;
 		}
 
-		case 296: { /* __getcwd(buf, len) */
+		case 296: { /* __getcwd(buf, len) -- NetBSD 296, OpenBSD 304 (same shape) */
 			char hc[1024];
 			uint32_t gb, gl, l;
 
-			if (!Knetbsd) {
+			if (!Knetbsd && !Kopenbsd) {
 				e = EINVAL;
 				break;
 			}

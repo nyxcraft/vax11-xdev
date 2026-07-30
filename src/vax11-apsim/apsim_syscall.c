@@ -630,6 +630,7 @@ static const struct sremap OpenbsdRemap[] = {
 	R(99,  164      ), /* getdents      -> getdirentries*/
 	R(312, 164      ), /* getdirentries -> getdirentries*/
 	R(253, 305      ), /* issetugid                     */
+	R(304, 296      ), /* __getcwd (NetBSD's number)    */
 	R(288, B44(53)  ), /* sigaltstack                   */
 	/* 4.4-shared calls OpenBSD keeps at 4.4's numbers */
 	R(27, 113), R(28, 114), R(29, 125), R(30, 99), R(31, 141), R(32, 150), /* sockets */
