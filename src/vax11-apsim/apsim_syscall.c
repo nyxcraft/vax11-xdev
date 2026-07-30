@@ -581,18 +581,26 @@ static uint32_t OpenbsdTcb;
  * ABI mapping; a number the table omits passes through unchanged (identity), and
  * a number it lists can never fall through to the wrong (older-era) handler.
  * Terminated by {0}; guest 0 (indirect syscall) is resolved before remap. */
-enum { SR_QUAD = 1 }; /* the call takes a quad (64-bit) length/offset argument */
+enum {
+	SR_QUAD = 1,	/* the call takes a quad (64-bit) length/offset argument */
+	SR_STAT = 2,	/* marshal a 4.4 96-byte struct stat (sets K44stat)       */
+};
 struct sremap { uint16_t guest, canon, flags; };
 #define R(g, c)  { (g), (c), 0 }		/* guest g -> canonical c, plain shape */
 #define RQ(g, c) { (g), (c), SR_QUAD }		/* ...with a quad length/offset arg    */
+#define RS(g, c) { (g), (c), SR_STAT }		/* ...marshalling the 4.4 96-byte stat */
 
 static uint32_t
-sremap_apply(const struct sremap *t, uint32_t code, int *quad)
+sremap_apply(const struct sremap *t, uint32_t code, int *stat44, int *quad)
 {
 	for (; t->guest; t++)
 		if (t->guest == code) {
+			if (t->flags & SR_STAT)
+				*stat44 = 1;
+
 			if (t->flags & SR_QUAD)
 				*quad = 1;
+
 			return t->canon;
 		}
 
@@ -632,6 +640,31 @@ static const struct sremap OpenbsdRemap[] = {
 	R(46, B44(46)), R(48, B44(48)), R(52, B44(52)), R(111, B44(111)),
 	R(148, B44(148)), R(155, B44(155)), R(161, B44(161)), /* quotactl/nfssvc/getfh */
 	R(49, NBSYS(49)),                             /* getlogin                */
+	{ 0, 0, 0 }
+};
+
+/* Research UNIX 8th/9th/10th Edition: Bell's own numbering placed a few features
+ * where apsim's 4.2/4.3 canonical spends other calls; the V7/32V base already
+ * lands right, and Bell-only calls (gmount/sysphys/nap/...) fall through. */
+static const struct sremap V8Remap[] = {
+	R(38, 93),  /* select (apsim 38 = stat)        */
+	R(65, 136), /* mkdir  (apsim 65 = msync)       */
+	R(64, 137), /* rmdir  (apsim 64 = getpagesize) */
+	{ 0, 0, 0 }
+};
+
+/* NetBSD/vax.  Sockets moved into 27-32; COMPAT_12 stat at 188-190 (96-byte);
+ * __getlogin at 49; and the compat_* stubs apsim spends on unrelated BSD/SysV
+ * calls answer ENOSYS (NBSYS_COMPAT) rather than run the wrong handler.  (The
+ * versioned stat numbers 278-280/387-389/439-441 are handled by dedicated cases,
+ * not remapped here.) */
+static const struct sremap KnetbsdRemap[] = {
+	R(27, 113), R(28, 114), R(29, 125), R(30, 99), R(31, 141), R(32, 150), /* sockets */
+	RS(188, 38), RS(189, 62), RS(190, 40),        /* COMPAT_12 stat/fstat/lstat */
+	R(49, NBSYS(49)),                             /* __getlogin                 */
+	R(7,  NBSYS_COMPAT), R(18, NBSYS_COMPAT), R(46, NBSYS_COMPAT),
+	R(48, NBSYS_COMPAT), R(52, NBSYS_COMPAT), R(53, NBSYS_COMPAT),
+	R(63, NBSYS_COMPAT),                          /* compat_* stubs -> ENOSYS   */
 	{ 0, 0, 0 }
 };
 
@@ -726,85 +759,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 			* behalf; a bad pointer there is the kernel's problem to
 			* report as EFAULT, not a signal */
 
-	if (Kv8) {
-		/* Research UNIX 8th Edition uses Bell's own syscall numbering.  Its
-		 * V7/32V base (stat 18, fstat 28, sig 48, ioctl 54, symlink 57,
-		 * readlink 58, chroot 61, ...) already lands on apsim's matching
-		 * cases, but V8 placed several features at numbers that collide with
-		 * apsim's 4.2/4.3 canonical meanings.  Route those to the canonical
-		 * handlers.  (select is V8's own 4-arg form -- the case adapts below.)
-		 * Bell-only calls apsim cannot emulate (gmount 49, sysphys 52,
-		 * syslock 53, nap, settod, vadvise 72, vlimit 77) fall through to
-		 * their apsim case or ENOSYS -- normal programs do not use them.
-		 */
-		switch (code) {
-			case 38: code = 93;  break; /* select (apsim 38 = stat)        */
-			case 65: code = 136; break; /* mkdir  (apsim 65 = msync)       */
-			case 64: code = 137; break; /* rmdir  (apsim 64 = getpagesize) */
-		}
-	}
+	if (Kv8) /* Research UNIX (V8/V9/V10) Bell numbering */
+		code = sremap_apply(V8Remap, code, &K44stat, &K44quad);
 
 	if (Kopenbsd) /* the OpenBSD ABI as a table, not a switch block */
-		code = sremap_apply(OpenbsdRemap, code, &K44quad);
+		code = sremap_apply(OpenbsdRemap, code, &K44stat, &K44quad);
 
-	if (Knetbsd) {
-		/* NetBSD reassigned several low syscall numbers that the BSD lineage
-		 * uses for unrelated calls; route them to apsim's canonical socket
-		 * handlers, which live at the compat_43 numbers that modern NetBSD
-		 * binaries never call.  (recvmsg/sendmsg then translate the msghdr
-		 * ancillary format per personality -- see cases 113/114.)  Only these
-		 * low numbers collide; the higher socket numbers (connect 98, bind 104,
-		 * sendto 133, ...) already match NetBSD.
-		 */
-		switch (code) {
-			case 27: code = 113; break; /* recvmsg     (BSD 27 = alarm) */
-			case 28: code = 114; break; /* sendmsg     (BSD 28 = fstat) */
-			case 29: code = 125; break; /* recvfrom    (BSD 29 = pause) */
-			case 30: code = 99;  break; /* accept      (BSD 30 = utime) */
-			case 31: code = 141; break; /* getpeername (BSD 31 = stty)  */
-			case 32: code = 150; break; /* getsockname (BSD 32 = gtty)  */
-
-			/* The stat family is versioned by NUMBER in NetBSD -- each era's
-			 * userland calls a different one, and apsim decodes the struct
-			 * shape from the number.  188/189/190 = COMPAT_12 (NetBSD 1.2's
-			 * 4.4-shaped 96-byte struct), for which K44stat marshalling is
-			 * exact; 439/440/441 = __*stat50 (6.0+ 64-bit) have their own cases
-			 * below.  The intermediate COMPAT_30 (278-280, used ~3.0-5.x) has
-			 * a distinct frozen layout that still needs a dedicated shaped
-			 * marshaller from NetBSD's compat_30 sources -- a documented gap. */
-			/* COMPAT_12 (NetBSD 1.2) stat is byte-identical to 4.4's 96-byte
-			 * struct, so K44stat marshalling is exact here. */
-			case 188: code = 38; K44stat = 1; break; /* COMPAT_12 stat  (NetBSD 1.2)  */
-			case 189: code = 62; K44stat = 1; break; /* COMPAT_12 fstat */
-			case 190: code = 40; K44stat = 1; break; /* COMPAT_12 lstat */
-			/* COMPAT_30 (278-280) has its OWN 100-byte layout (64-bit ino,
-			 * mode@4, 32-bit-time timespecs, birthtime) -- handled by dedicated
-			 * cases below with put_guest_stat_nb30, NOT the 4.4 marshaller. */
-
-			/* NetBSD's __getlogin sits on the number SVR2 uses for msgsys, so
-			 * getlogin(3) was running the SysV message-queue handler and failing
-			 * with EINVAL -- logname(1) printed nothing and exited 1. */
-			case 49: code = NBSYS(49); break; /* __getlogin (SVR2 49 = msgsys) */
-
-			/* NetBSD compat_* stubs parked on numbers apsim implements with
-			 * unrelated BSD/SysV semantics.  Modern NetBSD binaries call the
-			 * current numbers instead (sigaction -> 340, sigprocmask -> 293,
-			 * wait4 -> 449, ...), so these are latent -- but running the BSD
-			 * handler would silently do something entirely different: 46 would
-			 * call setgid() with sigaction's arguments.  Answer ENOSYS, which is
-			 * both honest and what a caller probing for the old ABI expects.
-			 */
-			case 7:	 /* compat_50_wait4         (BSD 7  = wait)      */
-			case 18: /* compat_20_getfsstat     (BSD 18 = stat)      */
-			case 46: /* compat_13_sigaction13   (BSD 46 = setgid)    */
-			case 48: /* compat_13_sigprocmask13 (BSD 48 = ssig)      */
-			case 52: /* compat_13_sigpending13  (SVR2 52 = shmsys)   */
-			case 53: /* compat_13_sigaltstack13 (SVR2 53 = semsys)   */
-			case 63: /* compat_43_ogetkerninfo  (SysIII 63 = ulimit) */
-				code = NBSYS_COMPAT;
-				break;
-		}
-	}
+	if (Knetbsd) /* NetBSD/vax ABI */
+		code = sremap_apply(KnetbsdRemap, code, &K44stat, &K44quad);
 
 	/* 4.4BSD renumbered the system call table more heavily than any release
 	 * since V7.  Three separate things happened, and they need separate
