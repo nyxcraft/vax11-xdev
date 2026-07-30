@@ -64,31 +64,42 @@ report(struct sect *s, int ns, unsigned long text, unsigned long data,
 	int i;
 
 	if (Sysv) {
+		unsigned long stot = 0;
+
 		printf("%s%s%s%s  :\n", file, member ? "(" : "",
 		       member ? member : "", member ? ")" : "");
 		printf("%-24s %-12s %s\n", "section", "size", "addr");
 
+		/* The System V total is the sum of every section listed, not
+		 * text+data+bss: for ELF that includes non-loaded sections
+		 * (.comment, .ident, .gnu_debuglink) and so can exceed it. */
 		for (i = 0; i < ns; i++) {
 			num(a, sizeof a, s[i].size);
 			num(b, sizeof b, s[i].addr);
 			printf("%-24s %-12s %s\n", s[i].name, a, b);
+			stot += s[i].size;
 		}
 
-		num(a, sizeof a, total);
+		num(a, sizeof a, stot);
 		printf("%-24s %s\n\n", "Total", a);
 		return;
 	}
 
 	if (!Printed) {
-		printf("%7s %7s %7s %7s %7s %s\n", "text", "data", "bss", "dec",
-		       "hex", "filename");
+		/* Under -o the total column becomes octal and is labelled
+		 * "oct", matching size(1); -x and the default keep "dec". */
+		printf("%7s %7s %7s %7s %7s %s\n", "text", "data", "bss",
+		       Radix == 'o' ? "oct" : "dec", "hex", "filename");
 		Printed = 1;
 	}
 
 	num(a, sizeof a, text);
 	num(b, sizeof b, data);
 	num(c, sizeof c, bss);
-	snprintf(d, sizeof d, "%lu", total);
+	if (Radix == 'o')
+		snprintf(d, sizeof d, "%lo", total);
+	else
+		snprintf(d, sizeof d, "%lu", total);
 	snprintf(e, sizeof e, "%lx", total);
 	printf("%7s %7s %7s %7s %7s %s", a, b, c, d, e, file);
 
@@ -102,7 +113,7 @@ static void
 do_object(const unsigned char *d, long n, const char *file, const char *member)
 {
 	struct vo_exec e;
-	struct sect s[64];
+	struct sect s[256];
 	unsigned long text = 0, data = 0, bss = 0;
 	int ns = 0;
 
@@ -126,7 +137,7 @@ do_object(const unsigned char *d, long n, const char *file, const char *member)
 			return;
 		}
 
-		for (i = 0; i < e.shnum && ns < (int)(sizeof s / sizeof *s); i++) {
+		for (i = 0; i < e.shnum; i++) {
 			long sh = e.shoff + i * e.shentsize;
 			uint32_t ty, fl, sz, ad;
 
@@ -138,19 +149,31 @@ do_object(const unsigned char *d, long n, const char *file, const char *member)
 			ad = vo_le32(d + sh + 12);
 			sz = vo_le32(d + sh + 20);
 
-			if (!(fl & VO_SHF_ALLOC) || !sz)
-				continue;
+			/* Berkeley text/data/bss: allocated sections only, split
+			 * by flag.  Allocated read-only (rodata) counts as text,
+			 * the way size(1) sums it. */
+			if (fl & VO_SHF_ALLOC) {
+				if (ty == VO_SHT_NOBITS)
+					bss += sz;
+				else if (fl & VO_SHF_EXECINSTR)
+					text += sz;
+				else if (fl & VO_SHF_WRITE)
+					data += sz;
+				else
+					text += sz;
+			}
 
-			if (ty == VO_SHT_NOBITS)
-				bss += sz;
-			else if (fl & VO_SHF_EXECINSTR)
-				text += sz;
-			else if (fl & VO_SHF_WRITE)
-				data += sz;
-			else
-				text += sz; /* allocated, read-only: rodata */
-
-			if (Sysv) {
+			/* System V lists every section the format exposes: all
+			 * but the index-0 null entry and the non-allocated
+			 * symbol/string tables (.symtab/.strtab/.shstrtab), which
+			 * are folded into the symbol table rather than shown.
+			 * Zero-size sections (e.g. .note.GNU-stack) ARE listed --
+			 * so the listing, and its Total, are not limited to the
+			 * loaded segments. */
+			if (Sysv && i > 0
+			    && !((ty == VO_SHT_SYMTAB || ty == VO_SHT_STRTAB)
+				 && !(fl & VO_SHF_ALLOC))
+			    && ns < (int)(sizeof s / sizeof *s)) {
 				long ss, stroff = 0, k = 0;
 				uint32_t nmo;
 
