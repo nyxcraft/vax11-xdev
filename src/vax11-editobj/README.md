@@ -1,7 +1,7 @@
 # vax11-editobj
 
 Change header fields in place, in whichever personality the file is. Named to
-pair with [`vax11-readobj`](../vax11-readobj/) — that one shows the header, this
+pair with [`vax11-objread`](../vax11-objread/) — that one shows the header, this
 one edits it.
 
     vax11-editobj [--entry N] [--magic N] [--stamp N]

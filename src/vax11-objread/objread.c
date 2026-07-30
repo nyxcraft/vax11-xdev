@@ -1,7 +1,7 @@
 /*
- * vax11-readobj -- the structures on the disk, as they actually are.
+ * vax11-objread -- the structures on the disk, as they actually are.
  *
- * usage: vax11-readobj [-h] [-S] [-s] [-r] [-p] [-A] [-a] file ...
+ * usage: vax11-objread [-h] [-S] [-s] [-r] [-p] [-A] [-a] file ...
  *          -h  file header      -S  sections / segments
  *          -s  symbol table     -r  relocation
  *          -p  program headers (ELF)   -A  archive headers
@@ -28,12 +28,14 @@
 #include "vaxar.h"
 #include "vaxobj.h"
 
-static const char *Prog = "vax11-readobj";
+static const char *Prog = "vax11-objread";
 static int Hf, Sf, Symf, Rf, Pf, Af, Df;
 
 static const char *
 shtype(uint32_t t)
 {
+	static char b[16];
+
 	switch (t) {
 	case 0:  return "NULL";
 	case 1:  return "PROGBITS";
@@ -46,8 +48,96 @@ shtype(uint32_t t)
 	case 8:  return "NOBITS";
 	case 9:  return "REL";
 	case 11: return "DYNSYM";
+	case 14: return "INIT_ARRAY";
+	case 15: return "FINI_ARRAY";
+	case 16: return "PREINIT_ARRAY";
+	case 17: return "GROUP";
+	case 18: return "SYMTAB_SHNDX";
+
+	/* GNU extensions a VAX/NetBSD object carries -- every dynamic binary
+	 * has .gnu.version (VERSYM) and .gnu.version_r (VERNEED), so a table
+	 * that stopped at the base types printed "?" where readelf names them. */
+	case 0x6ffffff6: return "GNU_HASH";
+	case 0x6ffffffd: return "VERDEF";
+	case 0x6ffffffe: return "VERNEED";
+	case 0x6fffffff: return "VERSYM";
+	}
+
+	snprintf(b, sizeof b, "0x%x", t); /* unknown: the number, not a "?" */
+	return b;
+}
+
+/* ELF file type, program-header type: named for the same reason as everything
+ * else here -- "EXEC" and "GNU_EH_FRAME" say what "2" and "0x6474e550" do not. */
+static const char *
+etype(uint32_t t)
+{
+	switch (t) {
+	case 0:  return "NONE";
+	case 1:  return "REL";
+	case 2:  return "EXEC";
+	case 3:  return "DYN";
+	case 4:  return "CORE";
 	default: return "?";
 	}
+}
+
+static const char *
+ptype(uint32_t t)
+{
+	static char b[16];
+
+	switch (t) {
+	case 0: return "NULL";
+	case 1: return "LOAD";
+	case 2: return "DYNAMIC";
+	case 3: return "INTERP";
+	case 4: return "NOTE";
+	case 5: return "SHLIB";
+	case 6: return "PHDR";
+	case 7: return "TLS";
+	case 0x6474e550: return "GNU_EH_FRAME";
+	case 0x6474e551: return "GNU_STACK";
+	case 0x6474e552: return "GNU_RELRO";
+	case 0x65041580: return "PAX_FLAGS";	/* NetBSD */
+	}
+
+	snprintf(b, sizeof b, "0x%x", t);
+	return b;
+}
+
+/* Section flags in readelf's letters (Write/Alloc/eXec/Merge/Strings/...). */
+static const char *
+shflags(uint32_t f)
+{
+	static char b[12];
+	int k = 0;
+
+	if (f & 0x1)   b[k++] = 'W';
+	if (f & 0x2)   b[k++] = 'A';
+	if (f & 0x4)   b[k++] = 'X';
+	if (f & 0x10)  b[k++] = 'M';
+	if (f & 0x20)  b[k++] = 'S';
+	if (f & 0x40)  b[k++] = 'I';
+	if (f & 0x80)  b[k++] = 'L';
+	if (f & 0x200) b[k++] = 'G';
+	if (f & 0x400) b[k++] = 'T';
+	b[k] = 0;
+	return b;
+}
+
+/* Program-header flags R/W/X. */
+static const char *
+phflags(uint32_t f)
+{
+	static char b[4];
+	int k = 0;
+
+	if (f & 4) b[k++] = 'R';
+	if (f & 2) b[k++] = 'W';
+	if (f & 1) b[k++] = 'X';
+	b[k] = 0;
+	return b;
 }
 
 /* The DT_ tags a VAX/NetBSD object actually carries.  Named rather than
@@ -179,9 +269,12 @@ elf_dump(const unsigned char *d, long n, const struct vo_exec *e)
 		printf("\n            class %s  data %s  version %u  osabi %u\n",
 		       d[4] == 1 ? "ELF32" : d[4] == 2 ? "ELF64" : "?",
 		       d[5] == 1 ? "LSB" : d[5] == 2 ? "MSB" : "?", d[6], d[7]);
-		printf("  e_type    %u\n", vo_le16(d + 16));
+		printf("  e_type    %u  (%s)\n", vo_le16(d + 16),
+		       etype(vo_le16(d + 16)));
 		printf("  e_machine %u%s\n", e->machine,
 		       e->machine == VO_EM_VAX ? "  (EM_VAX)" : "");
+		printf("  e_version %u   e_flags 0x%x\n", vo_le32(d + 20),
+		       vo_le32(d + 36));
 		printf("  e_entry   0x%08x\n", e->entry);
 		printf("  e_phoff   %ld   e_phnum %ld  e_phentsize %ld\n",
 		       e->phoff, e->phnum, e->phentsize);
@@ -192,8 +285,9 @@ elf_dump(const unsigned char *d, long n, const struct vo_exec *e)
 
 	if (Pf && e->phoff) {
 		printf("\nprogram headers:\n");
-		printf("  %-3s %-8s %-10s %-10s %-8s %-8s %-5s\n", "n", "type",
-		       "offset", "vaddr", "filesz", "memsz", "flags");
+		printf("  %-3s %-13s %-10s %-10s %-10s %-8s %-8s %-4s %s\n", "n",
+		       "type", "offset", "vaddr", "paddr", "filesz", "memsz",
+		       "flg", "align");
 
 		for (i = 0; i < e->phnum; i++) {
 			long p = e->phoff + i * e->phentsize;
@@ -201,17 +295,19 @@ elf_dump(const unsigned char *d, long n, const struct vo_exec *e)
 			if (p + VO_PHDRSZ > n)
 				break;
 
-			printf("  %-3ld %-8u 0x%08x 0x%08x %-8u %-8u %u\n", i,
-			       vo_le32(d + p), vo_le32(d + p + 4),
-			       vo_le32(d + p + 8), vo_le32(d + p + 16),
-			       vo_le32(d + p + 20), vo_le32(d + p + 24));
+			printf("  %-3ld %-13s 0x%08x 0x%08x 0x%08x %-8u %-8u %-4s %u\n",
+			       i, ptype(vo_le32(d + p)), vo_le32(d + p + 4),
+			       vo_le32(d + p + 8), vo_le32(d + p + 12),
+			       vo_le32(d + p + 16), vo_le32(d + p + 20),
+			       phflags(vo_le32(d + p + 24)), vo_le32(d + p + 28));
 		}
 	}
 
 	if (Sf && e->shoff) {
 		printf("\nsections:\n");
-		printf("  %-3s %-18s %-9s %-10s %-9s %-8s %-4s %-4s\n", "n",
-		       "name", "type", "addr", "offset", "size", "link", "info");
+		printf("  %-3s %-18s %-13s %-4s %-10s %-8s %-8s %-3s %-4s %-4s %s\n",
+		       "n", "name", "type", "flg", "addr", "offset", "size",
+		       "es", "link", "info", "al");
 
 		for (i = 0; i < e->shnum; i++) {
 			long p = e->shoff + i * e->shentsize;
@@ -219,11 +315,12 @@ elf_dump(const unsigned char *d, long n, const struct vo_exec *e)
 			if (p + VO_SHDRSZ > n)
 				break;
 
-			printf("  %-3ld %-18s %-9s 0x%08x %-9u %-8u %-4u %-4u\n",
+			printf("  %-3ld %-18s %-13s %-4s 0x%08x %-8u %-8u %-3u %-4u %-4u %u\n",
 			       i, secname(d, n, e, i), shtype(vo_le32(d + p + 4)),
-			       vo_le32(d + p + 12), vo_le32(d + p + 16),
-			       vo_le32(d + p + 20), vo_le32(d + p + 24),
-			       vo_le32(d + p + 28));
+			       shflags(vo_le32(d + p + 8)), vo_le32(d + p + 12),
+			       vo_le32(d + p + 16), vo_le32(d + p + 20),
+			       vo_le32(d + p + 36), vo_le32(d + p + 24),
+			       vo_le32(d + p + 28), vo_le32(d + p + 32));
 		}
 	}
 

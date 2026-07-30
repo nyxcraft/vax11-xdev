@@ -1,6 +1,6 @@
 #!/bin/sh
 here=$(cd "$(dirname "$0")" && pwd); BIN="$here/../../../bin"
-ED="$BIN/vax11-editobj" AS="$BIN/vax11-as" RO="$BIN/vax11-readobj" DAS="$BIN/vax11-das"
+ED="$BIN/vax11-editobj" AS="$BIN/vax11-as" RO="$BIN/vax11-objread" DAS="$BIN/vax11-das"
 fail=0; tmp=$(mktemp -d) || exit 1; trap 'rm -rf "$tmp"' EXIT
 ok()  { printf '%-11s ok    %s\n' "$1" "$2"; }
 bad() { printf '%-11s FAIL  %s\n' "$1" "$2"; fail=1; }

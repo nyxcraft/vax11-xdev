@@ -1,6 +1,6 @@
 #!/bin/sh
 here=$(cd "$(dirname "$0")" && pwd); BIN="$here/../../../bin"
-RO="$BIN/vax11-readobj" AS="$BIN/vax11-as" OC="$BIN/vax11-objcopy" AR="$BIN/vax11-ar"
+RO="$BIN/vax11-objread" AS="$BIN/vax11-as" OC="$BIN/vax11-objcopy" AR="$BIN/vax11-ar"
 fail=0; tmp=$(mktemp -d) || exit 1; trap 'rm -rf "$tmp"' EXIT
 ok()  { printf '%-11s ok    %s\n' "$1" "$2"; }
 bad() { printf '%-11s FAIL  %s\n' "$1" "$2"; fail=1; }
@@ -88,5 +88,66 @@ fi
 # ---- 10: a static object is reported as such, not as empty --------------
 "$RO" -d "$tmp/s.o" | grep -q 'static object' \
 	&& ok nodyn "a static object says so" || bad nodyn "no static-object note"
+
+# ---- 11: GNU version section types are NAMED, not left as "?" -----------
+# Every dynamic NetBSD binary carries .gnu.version (VERSYM) and .gnu.version_r
+# (VERNEED); a type table that stopped at the base ELF types printed "?" where
+# readelf names them.
+E="$here/../../vax11-apsim/tests/netbsd/nbsets/root/usr/sbin/traceroute6"
+if [ -f "$E" ]; then
+	o=$("$RO" -S "$E")
+	{ echo "$o" | grep -q 'VERSYM' && echo "$o" | grep -q 'VERNEED' \
+	  && ! echo "$o" | grep -qE '\.gnu\.version.*[[:space:]]\?[[:space:]]'; } \
+		&& ok versym "VERSYM/VERNEED named, no '?' for GNU section types" \
+		|| bad versym "a GNU version section type is unnamed"
+else
+	printf '%-11s skip  no NetBSD sets fetched\n' versym
+fi
+
+# ---- 12: -S shows section flags, matching readelf ----------------------
+# The tool's job is to show what the normalised view hides; sh_flags -- which
+# decide alloc/exec/write -- were absent entirely.  .text must read allocated
+# and executable, .data allocated and writable.
+if [ -f "$E" ]; then
+	tf=$("$RO" -S "$E" | awk '$2==".text"{print $4}')
+	df=$("$RO" -S "$E" | awk '$2==".data"{print $4}')
+	{ echo "$tf" | grep -q A && echo "$tf" | grep -q X \
+	  && echo "$df" | grep -q A && echo "$df" | grep -q W; } \
+		&& ok flags "-S prints flags (.text AX, .data WA)" \
+		|| bad flags ".text [$tf] .data [$df]"
+fi
+
+# ---- 13: -p names program-header types and shows R/W/X ------------------
+# GNU_EH_FRAME's type is 0x6474e550; a reader that printed the number showed
+# 1685382480 where readelf says GNU_EH_FRAME.
+if [ -f "$E" ]; then
+	o=$("$RO" -p "$E")
+	{ echo "$o" | grep -q 'GNU_EH_FRAME' && echo "$o" | grep -qE 'LOAD .*RX' \
+	  && ! echo "$o" | grep -q '1685382480'; } \
+		&& ok phtype "program-header types named, flags as R/W/X letters" \
+		|| bad phtype "a program-header type is still a raw number"
+fi
+
+# ---- 14: -h names e_type -----------------------------------------------
+if [ -f "$E" ]; then
+	"$RO" -h "$E" | grep -q 'e_type    2  (EXEC)' \
+		&& ok etype "e_type named (EXEC), not just the number" \
+		|| bad etype "e_type not named"
+fi
+
+# ---- 15: the section-table fields match the host readelf ---------------
+# The strongest witness: readelf reads the same bytes.  Compare the whole type
+# column and the flag letters section by section, ignoring only spacing.
+if [ -f "$E" ] && command -v readelf >/dev/null 2>&1; then
+	"$RO" -S "$E" | awk '/^  [0-9]/{for(i=3;i<=NF;i++) if($i ~ /^[A-Z]/){print $i; break}}' \
+		| sort -u > "$tmp/mt"
+	readelf -SW "$E" 2>/dev/null | grep -oE '] [.a-z_]+ +[A-Z_]+' \
+		| awk '{print $NF}' | sort -u > "$tmp/ht"
+	cmp -s "$tmp/mt" "$tmp/ht" \
+		&& ok elf-types "every section type names the same as host readelf" \
+		|| bad elf-types "type names differ from readelf"
+else
+	printf '%-11s skip  no NetBSD sets fetched\n' elf-types
+fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

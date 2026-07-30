@@ -65,7 +65,7 @@ out=$(cd "$tmp" && "$SIM" prog 2>&1); rc=$?
 	|| bad pcrel "the call target is wrong"
 
 # ---- 5: -e picks the entry, and it is the address of that symbol ---------
-e=$("$BIN/vax11-readobj" -h "$tmp/prog" | awk '/a_entry/{print $2}')
+e=$("$BIN/vax11-objread" -h "$tmp/prog" | awk '/a_entry/{print $2}')
 s=$("$NM" "$tmp/prog" | awk '$3=="_start"{print "0x"$1}')
 [ "$e" = "$s" ] && ok entry "a_entry is _start's address ($e)" || bad entry "$e vs $s"
 
@@ -179,7 +179,7 @@ out=$(cd "$tmp" && "$SIM" final 2>&1)
 # ---- 16: the intermediate really kept its relocation --------------------
 # A -r that quietly resolved everything would pass the check above by accident,
 # because a fully linked object relinks fine when nothing is left to do.
-tr=$("$BIN/vax11-readobj" -h "$tmp/part.o" | awk '/a_trsize/{print $4}')
+tr=$("$BIN/vax11-objread" -h "$tmp/part.o" | awk '/a_trsize/{print $4}')
 [ "$tr" -gt 0 ] 2>/dev/null \
 	&& ok relrec "the intermediate carries $tr bytes of text relocation" \
 	|| bad relrec "a_trsize is [$tr]"
@@ -251,7 +251,7 @@ out=$(cd "$tmp" && "$SIM" p6 2>&1)
 
 # ---- 24: and without -melf the assembler still writes a.out -------------
 (cd "$tmp" && "$AS" -o m4.o m.s) 2>/dev/null
-"$BIN/vax11-readobj" -h "$tmp/m4.o" | grep -q 'a.out-bsd' \
+"$BIN/vax11-objread" -h "$tmp/m4.o" | grep -q 'a.out-bsd' \
 	&& ok as-default "the default output is unchanged" || bad as-default "default changed"
 
 # ---- 25: -R records a DT_NEEDED, and the file still runs -----------------
@@ -261,7 +261,7 @@ out=$(cd "$tmp" && "$SIM" p6 2>&1)
 # the program header got the wrong filesz, this is where it shows.
 "$LD" -o "$tmp/pdyn" -e _start -R libc.so.12 -R libm.so.0 \
 	"$tmp/m.elf" "$tmp/h.elf" 2>/dev/null
-d=$("$BIN/vax11-readobj" -d "$tmp/pdyn" 2>&1)
+d=$("$BIN/vax11-objread" -d "$tmp/pdyn" 2>&1)
 case $d in
 *libc.so.12*libm.so.0*) ok dt-needed "both DT_NEEDED entries read back by name";;
 *) bad dt-needed "[$d]";;
@@ -275,7 +275,7 @@ out=$(cd "$tmp" && "$SIM" pdyn 2>&1)
 # ---- 26: and PT_INTERP is deliberately NOT there yet ---------------------
 # Emitting it would hand the file to ld.elf_so, which has no .dynsym to work
 # from.  This test fails the day someone adds PT_INTERP without the rest.
-"$BIN/vax11-readobj" -l "$tmp/pdyn" 2>&1 | grep -q PT_INTERP \
+"$BIN/vax11-objread" -l "$tmp/pdyn" 2>&1 | grep -q PT_INTERP \
 	&& bad no-interp "PT_INTERP emitted before there is anything to resolve" \
 	|| ok no-interp "no PT_INTERP until the loader has work to do"
 

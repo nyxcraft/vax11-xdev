@@ -1,16 +1,16 @@
-# vax11-readobj -- raw on-disk structures of VAX objects (host tool)
+# vax11-objread -- raw on-disk structures of VAX objects (host tool)
 include ../common/config.mk
 
 CFLAGS = $(OPT) $(COMPAT) -I$(COMMON)
-TARGET = $(BIN)/vax11-readobj
+TARGET = $(BIN)/vax11-objread
 
-DEPS = readobj.c $(COMMON)/vaxobj.h $(COMMON)/vaxar.h
+DEPS = objread.c $(COMMON)/vaxobj.h $(COMMON)/vaxar.h
 
 all: $(TARGET)
 
 $(TARGET): $(DEPS)
 	@mkdir -p $(BIN)
-	$(CC) $(CFLAGS) -o $@ readobj.c
+	$(CC) $(CFLAGS) -o $@ objread.c
 
 check: $(TARGET)
 	cd tests && ./run.sh
