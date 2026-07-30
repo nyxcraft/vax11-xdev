@@ -1,4 +1,4 @@
-cgram.c
+# cgram.c is committed (period-yacc output), no longer a build artifact
 cgram.tmp.y
 pcclocal.h
 pcctokens

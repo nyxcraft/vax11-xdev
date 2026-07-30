@@ -27,23 +27,34 @@ SRCS = $(MIP)/allo.c $(MIP)/common.c $(MIP)/match.c $(MIP)/optim.c \
        $(VAX)/code.c $(VAX)/local.c $(VAX)/local2.c $(VAX)/order.c \
        $(VAX)/rel.c $(VAX)/stab.c $(VAX)/table.c
 
-# pcclocal.h and pcctokens are DERIVED, by grepping the PCC_ macros out of
-# pcc.h and localdefs.h.  The token list is prepended to the grammar as %token
-# declarations, which is why cgram.c cannot be built from cgram.y alone.
+# pcclocal.h is DERIVED, by grepping the PCC_ op macros out of pcc.h and
+# localdefs.h with their prefix stripped; every .c file needs it at compile.
 pcclocal.h: $(VAX)/localdefs.h pcc.h
 	cat $(VAX)/localdefs.h pcc.h | \
 	    egrep '^#[ 	]*(define[ 	][ 	]*PCC(F|T|TM|OM)?_|ifdef|ifndef|endif)' | \
 	    sed -e 's/PCC[A-Z]*_//' \
 		-e 's/^\([ 	]*#[ 	]*\(endif\|else\)\)[ 	].*$$/\1/' > $@
 
-# The PCC_ macros are not all tokens.  Some are header guards -- PCC_TOKENS and
-# PCC_LOCALTOKENS -- and some are aliases sharing an op number with another
-# name.  The 1990 yacc did not care: it emitted #defines, so a spurious %token
-# or a duplicate code was harmless.  bison emits an ENUM, where a name that is
-# also a macro is a syntax error, and it rejects duplicate codes outright.
+# cgram.c is the COMMITTED parser, generated from mip/cgram.y by a PERIOD BSD
+# yacc run under vax11-apsim -- the Johnson yacc pcc was actually built with,
+# not the host bison.  cgram.y has no yacc `include', so the grammar's terminals
+# are prepended as %token lines from pcctokens (below).  The period yacc emits
+# #defines for them, matching pcclocal.h's macros exactly, so nothing else is
+# needed.  (bison instead emits an enum, whose identifiers collide with those
+# macros -- which is why an earlier port carried a pccundef.h to #undef them
+# first; with the real yacc that workaround is gone.)
 #
-# So declare only what the grammar actually references.  Everything dropped
-# stays available to the C code as a macro through pcclocal.h; nothing is lost.
+# To regenerate after editing mip/cgram.y or the token set (needs a BSD yacc
+# a.out and its yaccpar; ROOT is a 4.xBSD tree):
+#   make pcctokens
+#   cat pcctokens mip/cgram.y > cgram.tmp.y
+#   VAX11_UNIVERSE=bsd43 APSIM_ROOT=$(ROOT) \
+#       $(BIN)/vax11-apsim $(ROOT)/usr/bin/yacc cgram.tmp.y
+#   mv y.tab.c cgram.c && rm cgram.tmp.y
+#
+# pcctokens: the PCC_ op macros the grammar actually references, as %token
+# lines carrying their op numbers.  (The PCC_ set also holds header guards and
+# aliases; declaring only the referenced ones keeps the token table clean.)
 pcctokens: $(VAX)/localdefs.h pcc.h $(MIP)/cgram.y
 	cat $(VAX)/localdefs.h pcc.h | \
 	    egrep '^#[ 	]*define[ 	][ 	]*PCC_' | \
@@ -51,19 +62,9 @@ pcctokens: $(VAX)/localdefs.h pcc.h $(MIP)/cgram.y
 	    awk 'NR==FNR { g = g $$0 "\n"; next } \
 		 g ~ ("[^A-Za-z_]" $$2 "[^A-Za-z_]")' $(MIP)/cgram.y - > $@
 
-# pcclocal.h defines every PCC op as a MACRO, and bison emits an ENUM for the
-# same names -- an enumerator whose identifier is a macro is a syntax error.
-# The 1990 yacc emitted matching #defines instead, so the duplication was
-# invisible.  Undefining them just before the enum costs nothing: bison then
-# defines each name to the same value it had, and only this file is affected.
-pccundef.h: pcctokens
-	awk '{ print "#undef", $$2 }' pcctokens > $@
-
-cgram.c: $(MIP)/cgram.y pcctokens pccundef.h
-	{ cat pcctokens; \
-	  sed -e '/^%}/i\#include "pccundef.h"' $(MIP)/cgram.y; } > cgram.tmp.y
-	$(YACC) -o $@ cgram.tmp.y
-	rm -f cgram.tmp.y
+# Never regenerate cgram.c from a .y with the host yacc: it is committed
+# period-yacc output (see above).
+%.c: %.y
 
 OBJS = $(SRCS:.c=.o) cgram.o
 
@@ -86,7 +87,8 @@ $(TARGET): $(OBJS)
 check: $(TARGET)
 	cd tests && ./run.sh
 
+# cgram.c is committed (period-yacc output), not a build artifact -- keep it.
 clean:
-	rm -f $(TARGET) cgram.c pcclocal.h pcctokens cgram.tmp.y pccundef.h $(OBJS)
+	rm -f $(TARGET) pcclocal.h pcctokens cgram.tmp.y $(OBJS)
 
 .PHONY: all check clean
