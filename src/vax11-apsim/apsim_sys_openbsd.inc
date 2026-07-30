@@ -102,6 +102,54 @@
 			break;
 		}
 
+		case OBSD(62): { /* getfsstat(buf, bufsize, flags) -> mount count.
+				* OpenBSD moved the statfs family onto 62/63/64 (apsim's
+				* canonical fstat/ulimit/getpagesize), so they route here
+				* and write the shaped 562-byte OpenBSD struct statfs.
+				* apsim presents one filesystem: the guest root. */
+			uint32_t bp = sysarg(argbase, 0), bs = sysarg(argbase, 1);
+			struct statvfs sv;
+
+			if (!bp) { /* NULL buf: getfsstat is just asking the count */
+				rv = 1;
+				break;
+			}
+
+			if (bs < OBSD_STATFS_SIZE) { /* no room for even one entry */
+				rv = 0;
+				break;
+			}
+
+			if (statvfs(Root ? Root : "/", &sv)) {
+				e = errno;
+				break;
+			}
+
+			put_guest_statfs_obsd(bp, &sv, "/");
+			rv = 1;
+			break;
+		}
+
+		case OBSD(63):	 /* statfs(path, buf)  */
+		case OBSD(64): { /* fstatfs(fd, buf)   */
+			struct statvfs sv;
+			int ok;
+
+			if (code == OBSD(63))
+				ok = statvfs(hostpath(sysarg(argbase, 0)), &sv) == 0;
+			else
+				ok = fstatvfs((int)sysarg(argbase, 0), &sv) == 0;
+
+			if (!ok) {
+				e = errno;
+				break;
+			}
+
+			put_guest_statfs_obsd(sysarg(argbase, 1), &sv, "/");
+			rv = 0;
+			break;
+		}
+
 		case OBSD(67): { /* gettimeofday(tvp, tzp) -- shaped: OpenBSD's timeval is
 				  * {long sec; long usec} at 2.7-5.4, {int64 sec; long usec}
 				  * at 5.5+.  Pick the layout, don't remap to a 32-bit-only id. */

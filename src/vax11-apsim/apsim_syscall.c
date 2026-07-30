@@ -630,6 +630,9 @@ static const struct sremap OpenbsdRemap[] = {
 	R(99,  164      ), /* getdents      -> getdirentries*/
 	R(312, 164      ), /* getdirentries -> getdirentries*/
 	R(253, 305      ), /* issetugid                     */
+	R(62,  OBSD(62) ), /* getfsstat (OpenBSD statfs family lives at 62/63/64, */
+	R(63,  OBSD(63) ), /* statfs     onto apsim's fstat/ulimit/getpagesize -- */
+	R(64,  OBSD(64) ), /* fstatfs    so route to the shaped OpenBSD writers)  */
 	R(304, 296      ), /* __getcwd (NetBSD's number)    */
 	R(288, B44(53)  ), /* sigaltstack                   */
 	/* 4.4-shared calls OpenBSD keeps at 4.4's numbers */

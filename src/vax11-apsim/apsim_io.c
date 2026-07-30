@@ -1485,6 +1485,39 @@ put_guest_statfs44(uint32_t d, const struct statvfs *sv)
 	guest_write(d + 166, "apsim", 6); /* f_mntfromname */
 }
 
+/* OpenBSD struct statfs (sys/mount.h): 562 bytes, quite unlike 4.4's 256.  The
+ * block/inode counts are 64-bit, there is no f_type, and four name buffers plus
+ * a 160-byte mount_info union follow.  Offsets at VAX 4-byte alignment:
+ *	f_flags 0  f_bsize 4  f_iosize 8  f_blocks 12q  f_bfree 20q
+ *	f_bavail 28q  f_files 36q  f_ffree 44q  f_favail 52q
+ *	f_sync/asyncwrites/reads 60..91 (4xq)  f_fsid 92(8)  f_namemax 100
+ *	f_owner 104  f_ctime 108q  f_fstypename 116(16)  f_mntonname 132(90)
+ *	f_mntfromname 222(90)  f_mntfromspec 312(90)  mount_info 402(160)
+ * Widths from OpenBSD 5.4 sys/mount.h + _types.h; MFSNAMELEN 16, MNAMELEN 90. */
+void
+put_guest_statfs_obsd(uint32_t d, const struct statvfs *sv, const char *mnton)
+{
+	int i;
+	uint32_t bs = (uint32_t)(sv->f_frsize ? sv->f_frsize : 1024);
+
+	for (i = 0; i < OBSD_STATFS_SIZE; i += 4)
+		w32(d + i, 0);
+	w32(d + 4,  bs);				/* f_bsize  */
+	w32(d + 8,  bs);				/* f_iosize */
+	w32(d + 12, (uint32_t)sv->f_blocks);		/* f_blocks, quad */
+	w32(d + 20, (uint32_t)sv->f_bfree);		/* f_bfree,  quad */
+	w32(d + 28, (uint32_t)sv->f_bavail);		/* f_bavail, quad */
+	w32(d + 36, (uint32_t)sv->f_files);		/* f_files,  quad */
+	w32(d + 44, (uint32_t)sv->f_ffree);		/* f_ffree,  quad */
+	w32(d + 52, (uint32_t)sv->f_favail);		/* f_favail, quad */
+	w32(d + 100, 255);				/* f_namemax */
+	guest_write(d + 116, "ffs", 4);			/* f_fstypename */
+	guest_write(d + 132, mnton && *mnton ? mnton : "/",
+		    (uint32_t)strlen(mnton && *mnton ? mnton : "/") + 1);
+	guest_write(d + 222, "apsim", 6);		/* f_mntfromname */
+	guest_write(d + 312, "apsim", 6);		/* f_mntfromspec */
+}
+
 /* NetBSD "50" struct stat (64-bit dev/ino/off/time, 64-bit-time_t timespecs).
  * VAX BIGGEST_ALIGNMENT is 32 bits, so every field packs at 4-byte alignment;
  * total size 124.  Only the time seconds' low 32 bits are filled (dates fit).

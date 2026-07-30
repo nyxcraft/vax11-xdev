@@ -474,6 +474,8 @@ void put_guest_stat_obsd(uint32_t d, struct stat *st); /* picks 112/128 by Kobsd
 void put_guest_stat_nb30(uint32_t d, struct stat *st); /* NetBSD COMPAT_30 (278-280) */
 void put_guest_stat44(uint32_t d, struct stat *st);
 void put_guest_statfs44(uint32_t d, const struct statvfs *sv);
+#define OBSD_STATFS_SIZE 562 /* OpenBSD struct statfs, sys/mount.h */
+void put_guest_statfs_obsd(uint32_t d, const struct statvfs *sv, const char *mnton);
 void put_guest_stat_nb(uint32_t d, struct stat *st);
 void semid_h2g(uint32_t g, const struct semid_ds *s);
 void setNZ(int32_t v);
