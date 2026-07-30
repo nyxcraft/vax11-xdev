@@ -150,6 +150,29 @@
 			break;
 		}
 
+		case 193: /* OpenBSD swapctl(cmd, arg, misc) -- apsim has no swap.
+			   * SWAP_NSWAP(3)/SWAP_STATS(4) honestly report zero devices
+			   * (swapctl -l then prints an empty list); the configuring
+			   * cmds are refused.  Gated to Kopenbsd: NetBSD's 193 is a
+			   * different call (getsockopt2), left to its own ENOSYS. */
+			if (!Kopenbsd) {
+				e = ENOSYS;
+				break;
+			}
+
+			switch ((int)sysarg(argbase, 0)) {
+			case 3: /* SWAP_NSWAP -> device count */
+			case 4: /* SWAP_STATS -> entries filled */
+				rv = 0;
+				break;
+
+			default: /* SWAP_ON/OFF/CTL/DUMPDEV: nothing to configure */
+				e = EPERM;
+				break;
+			}
+
+			break;
+
 		case OBSD(67): { /* gettimeofday(tvp, tzp) -- shaped: OpenBSD's timeval is
 				  * {long sec; long usec} at 2.7-5.4, {int64 sec; long usec}
 				  * at 5.5+.  Pick the layout, don't remap to a 32-bit-only id. */
