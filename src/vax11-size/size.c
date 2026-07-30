@@ -210,10 +210,11 @@ do_archive(const unsigned char *d, long n, const char *file)
 	if (!memcmp(d, AR_MAGIC, AR_SMAGIC))
 		first = AR_SMAGIC;
 	else if (!memcmp(d, AR_SYSV1MAG, AR_SYSV1MAGZ))
+		/* ar_syms is an ENTRY COUNT (AT&T 5.0 ar.h), each entry 12 bytes */
 		fmt = AR_SYSV1,
 		first = AR_S1_HDRSZ
 			+ (long)(((uint32_t)d[24] << 24) | ((uint32_t)d[25] << 16)
-				 | ((uint32_t)d[26] << 8) | d[27]);
+				 | ((uint32_t)d[26] << 8) | d[27]) * AR_S1_SYMSZ;
 	else
 		fmt = AR_OLD, first = 4;
 

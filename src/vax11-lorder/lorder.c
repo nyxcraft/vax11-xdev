@@ -167,7 +167,8 @@ do_archive(const unsigned char *d, long n, const char *file)
 		fmt = AR_OLD, first = 4;
 	else if (n >= AR_S1_HDRSZ
 		 && !memcmp(d, AR_SYSV1MAG, AR_SYSV1MAGZ))
-		fmt = AR_SYSV1, first = AR_S1_HDRSZ + (long)be32(d + 24);
+		/* ar_syms is an ENTRY COUNT (AT&T 5.0 ar.h), each entry 12 bytes */
+		fmt = AR_SYSV1, first = AR_S1_HDRSZ + (long)be32(d + 24) * AR_S1_SYMSZ;
 	else {
 		fprintf(stderr, "%s: %s: not a VAX object or archive\n",
 			Prog, file);

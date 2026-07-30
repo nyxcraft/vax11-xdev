@@ -175,9 +175,11 @@ do_archive(const unsigned char *d, long n, const char *file)
 	else if (n >= 4 && vo_le32(d) == AR_OLD_MAGIC)
 		fmt = AR_OLD, first = 4;
 	else if (!memcmp(d, AR_SYSV1MAG, AR_SYSV1MAGZ))
+		/* ar_syms is an ENTRY COUNT (AT&T 5.0 ar.h), each entry 12 bytes,
+		 * so the first member is that many entries past the header. */
 		fmt = AR_SYSV1, first = AR_S1_HDRSZ + (long)((uint32_t)d[24] << 24
 					| (uint32_t)d[25] << 16
-					| (uint32_t)d[26] << 8 | d[27]);
+					| (uint32_t)d[26] << 8 | d[27]) * AR_S1_SYMSZ;
 	else
 		return;
 
