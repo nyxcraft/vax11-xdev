@@ -91,5 +91,5 @@ matched exactly.
 - **Classification goes through `vo_typechar`** so it cannot drift from `nm`; do
   not read symbols any other way.
 - **Every object is self-paired** so `tsort` never drops a node; keep that.
-- **`tsort` is out of scope** — it is target-independent and every POSIX system
-  has one.
+- **`tsort` is target-independent** (pure text processing) but is provided as
+  `vax11-tsort` so the pipeline is self-contained; keep the two separable.

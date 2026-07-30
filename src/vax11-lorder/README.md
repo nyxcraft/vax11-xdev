@@ -25,8 +25,9 @@ and `a b` (`a` references a symbol `b` defines, so `a` must precede `b`).
   read directly through the shared `../common/vaxobj.h`, with no `nm`/`sed`/`sort`/
   `join` pipeline. (The 4.4BSD shell port that used to sit here has been removed.)
 
-`tsort` is not part of this toolchain — it is target-independent and every POSIX
-system has one; `lorder` is the half that has to read VAX objects.
+`tsort` is target-independent (pure text processing), but it is provided as
+[`vax11-tsort`](../vax11-tsort/) so the pipeline is self-contained; `lorder` is
+the half that has to read VAX objects.
 
 ## Documentation
 

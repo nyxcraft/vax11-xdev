@@ -71,9 +71,10 @@ plainly present in the library. So `lorder | tsort` is how an archive is built t
 be consumed by a period linker running under `vax11-apsim` — it is what the
 original build scripts (System III's `libc.rc`) call by name.
 
-`tsort` itself is **not** part of this toolchain: it is pure text processing with
-nothing VAX-specific about it, and every POSIX system already has one. `lorder`
-is the half that has to read VAX objects.
+`tsort` has nothing VAX-specific about it — it is pure text processing — but it
+is provided as [`vax11-tsort`](../vax11-tsort/) so the pipeline is self-contained
+rather than leaning on the host's. `lorder` is the half that has to read VAX
+objects.
 
 ---
 

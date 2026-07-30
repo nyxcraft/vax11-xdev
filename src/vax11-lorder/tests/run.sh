@@ -21,7 +21,7 @@ for f in a b c d; do "$AS" -o "$tmp/$f.o" "$tmp/$f.s" 2>/dev/null; done
 # A member is only pulled if something is undefined by the time ld reaches it,
 # so a caller must precede what it calls.  Assert exactly that for every pair.
 (cd "$tmp" && "$LO" a.o b.o c.o d.o > pairs.txt 2>lo.err)
-(cd "$tmp" && tsort < pairs.txt > order.txt 2>/dev/null)
+(cd "$tmp" && "$BIN/vax11-tsort" < pairs.txt > order.txt 2>/dev/null)
 bador=
 while read x y; do
 	[ "$x" = "$y" ] && continue
