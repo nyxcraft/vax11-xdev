@@ -572,6 +572,69 @@ msgfl_h2g(int h)
  * threads) is refused, so no per-LWP TCB is needed. */
 static uint32_t OpenbsdTcb;
 
+/* ---- per-universe syscall remap tables --------------------------------------
+ * The emerging per-universe (guest-number -> handler+shape) map, replacing the
+ * scattered `if (Kxxx) switch{}' remap blocks.  Each entry maps a guest syscall
+ * number to the canonical case the shared handler switch implements -- a plain
+ * number, or a B44()/OBSD()/NBSYS() synthetic code a shaped handler serves --
+ * plus a per-call shape selector.  ONE table is the whole story of a universe's
+ * ABI mapping; a number the table omits passes through unchanged (identity), and
+ * a number it lists can never fall through to the wrong (older-era) handler.
+ * Terminated by {0}; guest 0 (indirect syscall) is resolved before remap. */
+enum { SR_QUAD = 1 }; /* the call takes a quad (64-bit) length/offset argument */
+struct sremap { uint16_t guest, canon, flags; };
+#define R(g, c)  { (g), (c), 0 }		/* guest g -> canonical c, plain shape */
+#define RQ(g, c) { (g), (c), SR_QUAD }		/* ...with a quad length/offset arg    */
+
+static uint32_t
+sremap_apply(const struct sremap *t, uint32_t code, int *quad)
+{
+	for (; t->guest; t++)
+		if (t->guest == code) {
+			if (t->flags & SR_QUAD)
+				*quad = 1;
+			return t->canon;
+		}
+
+	return code; /* identity: same number, same shape */
+}
+
+/* OpenBSD/vax (2.7-5.8).  Its own renumbering + the 4.4-shared calls it keeps at
+ * 4.4's numbers -- one place, instead of the Kopenbsd block plus inheriting the
+ * K44 block.  stat/gettimeofday go to OBSD() shaped handlers that pick 32- vs
+ * 64-bit by Kobsd64; 291/292/293 are the <=5.4 "t32_*" stat numbers. */
+static const struct sremap OpenbsdRemap[] = {
+	R(7,   OBSD(7)  ), /* getentropy                    */
+	R(8,   OBSD(8)  ), /* __tfork -> ENOSYS             */
+	R(18,  OBSD(18) ), /* getdtablecount                */
+	R(67,  OBSD(67) ), /* gettimeofday (32/64 timeval)  */
+	R(38,  OBSD(38) ), /* stat  \                        */
+	R(40,  OBSD(40) ), /* lstat  } put_guest_stat_obsd   */
+	R(53,  OBSD(53) ), /* fstat /                        */
+	R(291, OBSD(38) ), /* t32_stat  (<=5.4 32-bit num)  */
+	R(292, OBSD(53) ), /* t32_fstat                     */
+	R(293, OBSD(40) ), /* t32_lstat                     */
+	R(263, OBSD(263)), /* pipe -> fds written to *fdp   */
+	R(329, OBSD(329)), /* __set_tcb                     */
+	R(330, OBSD(330)), /* __get_tcb                     */
+	R(11,  B44(7)   ), /* wait4                         */
+	R(71,  93       ), /* select (64-bit timeout under Kobsd64) */
+	R(99,  164      ), /* getdents      -> getdirentries*/
+	R(312, 164      ), /* getdirentries -> getdirentries*/
+	R(253, 305      ), /* issetugid                     */
+	R(288, B44(53)  ), /* sigaltstack                   */
+	/* 4.4-shared calls OpenBSD keeps at 4.4's numbers */
+	R(27, 113), R(28, 114), R(29, 125), R(30, 99), R(31, 141), R(32, 150), /* sockets */
+	R(25, 24 ), R(43, 47 ),                       /* geteuid / getegid       */
+	R(194, 144), R(195, 145),                     /* get/setrlimit           */
+	RQ(200, 129), RQ(201, 130),                   /* truncate / ftruncate    */
+	R(13, B44(13)), R(34, B44(34)), R(35, B44(35)), R(45, B44(45)), R(56, B44(56)),
+	R(46, B44(46)), R(48, B44(48)), R(52, B44(52)), R(111, B44(111)),
+	R(148, B44(148)), R(155, B44(155)), R(161, B44(161)), /* quotactl/nfssvc/getfh */
+	R(49, NBSYS(49)),                             /* getlogin                */
+	{ 0, 0, 0 }
+};
+
 /* The session login name the guest sees (NetBSD __getlogin/__setlogin).  A real
  * kernel keeps this per session, set by login(1); apsim seeds it from the
  * environment -- APSIM_LOGIN, else LOGNAME/USER, else the host login name -- and
@@ -681,53 +744,8 @@ do_syscall(uint32_t code, uint32_t argbase)
 		}
 	}
 
-	if (Kopenbsd) {
-		/* OpenBSD/vax (2.7-5.8) renumbered the low table its own way.  Two
-		 * kinds of remap here (see the per-universe-routing discussion): a
-		 * call whose ARGUMENT SHAPE matches an apsim canonical handler is
-		 * routed by number; a call with an OpenBSD-specific shape goes to an
-		 * OBSD() code with its own case below, so a shape mismatch can never
-		 * be silently run through the wrong marshalling.  NOTE: the by-number
-		 * routes assume the 32-bit-time_t era (2.7-5.4).  OpenBSD widened
-		 * time_t to 64 bits at 5.5, which widens every timeval/timespec it
-		 * carries (gettimeofday/select/stat) -- those need 5.5+ shape work.
-		 */
-		switch (code) {
-		/* same shape, different number -> canonical handler */
-		case 11: code = B44(7);  break; /* wait4        (obsd 11; apsim 11 = old execv) */
-		case 29: code = 125;     break; /* recvfrom     (obsd 29; apsim 29 = pause)     */
-		case 46: code = B44(46); break; /* sigaction    (obsd 46; apsim 46 = setgid)   */
-		case 48: code = B44(48); break; /* sigprocmask  (obsd 48; apsim 48 = ssig)      */
-		case 71: code = 93;      break; /* select (obsd 71 == apsim's 93; the 5.5+ 64-bit timeval timeout is read at case 93 under Kobsd64) */
-		case 99: code = 164;     break; /* getdents     (obsd 99; apsim getdirentries)  */
-		/* gettimeofday and the stat family carry a time-bearing struct whose
-		 * SHAPE changed at 5.5 (32- vs 64-bit time_t) -- so they go to a named
-		 * shaped handler that picks the layout from Kobsd64, NOT to a plain
-		 * canonical id whose marshalling would only be right for one era. */
-		case 67:  code = OBSD(67); break; /* gettimeofday (32/64 timeval) */
-		case 38:  code = OBSD(38); break; /* stat  (32:96-byte / 64:128-byte) */
-		case 40:  code = OBSD(40); break; /* lstat */
-		case 53:  code = OBSD(53); break; /* fstat */
-		/* OpenBSD <=5.4 (32-bit time) issued stat/fstat/lstat at 291/292/293
-		 * (the "t32_*" numbers, OBSOL once 5.5 reused 38/53/40 for 64-bit time);
-		 * a real 5.4 binary calls these -> same OpenBSD stat handlers. */
-		case 291: code = OBSD(38); break; /* t32_stat  */
-		case 292: code = OBSD(53); break; /* t32_fstat */
-		case 293: code = OBSD(40); break; /* t32_lstat */
-		case 253: code = 305;      break; /* issetugid (305 relaxed below) */
-		/* OpenBSD-specific shape -> dedicated OBSD() case below */
-		case 7:   code = OBSD(7);   break; /* getentropy     (apsim 7 = wait)   */
-		case 8:   code = OBSD(8);   break; /* __tfork        (apsim 8 = creat)  */
-		case 18:  code = OBSD(18);  break; /* getdtablecount (apsim 18 = stat)  */
-		case 263: code = OBSD(263); break; /* pipe -- fds written to *fdp      */
-		case 329: code = OBSD(329); break; /* __set_tcb                        */
-		case 330: code = OBSD(330); break; /* __get_tcb                        */
-		/* two 4.4-shared calls OpenBSD moved to a DIFFERENT number than the K44
-		 * block below expects, so remap them here before that block runs */
-		case 312: code = 164;      break; /* getdirentries (K44 uses 196; obsd 5.4 = 312) */
-		case 288: code = B44(53);  break; /* sigaltstack   (K44 uses 53;  obsd 5.4 = 288) */
-		}
-	}
+	if (Kopenbsd) /* the OpenBSD ABI as a table, not a switch block */
+		code = sremap_apply(OpenbsdRemap, code, &K44quad);
 
 	if (Knetbsd) {
 		/* NetBSD reassigned several low syscall numbers that the BSD lineage
@@ -812,14 +830,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 	 * through to the canonical switch unchanged -- 92 of the 137 entries.
 	 */
 
-	if (K44 || Knet2 || Kopenbsd) { /* OpenBSD is 4.4-derived and shares most of
-			 * 4.4's numbering (fchdir 13, chflags 34/35, sockets 27-32,
-			 * geteuid 25, getrlimit 194, truncate 200, sig* 46/48/52/111,
-			 * ...).  Kopenbsd's own block above already pre-remapped every
-			 * call OpenBSD numbers DIFFERENTLY (7/8/38/53/67/71/99/291..,
-			 * plus 312/288), so those are protected; this block supplies the
-			 * shared remaps.  Numbers OpenBSD leaves unused (156-160/188-190/
-			 * 196) are never issued, so they cannot misfire. */
+	if (K44 || Knet2) {
 		switch (code) {
 			/* sockets: 4.4 put these where V7 kept alarm/fstat/pause/
 			 * utime/stty/gtty.  Same destinations NetBSD uses, because
