@@ -6662,7 +6662,10 @@ lockf_done:
 			break;
 		}
 
-		case 278: { /* compat_30 stat(path, buf) -- NetBSD ~1.6-5.x, 100-byte stat30 */
+		/* stat30 struct: __stat30 is STD 387/388/389 on NetBSD 3.0-5.x (the
+		 * number a real 5.x binary calls) and COMPAT_30 278/279/280 on 6.0+
+		 * (kept for old binaries) -- same 100-byte layout, so both reach here. */
+		case 278: case 387: { /* stat(path, buf) -> stat30 */
 			struct stat st;
 
 			if (!Knetbsd) {
@@ -6678,7 +6681,7 @@ lockf_done:
 			break;
 		}
 
-		case 279: { /* compat_30 fstat(fd, buf) */
+		case 279: case 388: { /* fstat(fd, buf) -> stat30 */
 			struct stat st;
 
 			if (!Knetbsd) {
@@ -6694,7 +6697,7 @@ lockf_done:
 			break;
 		}
 
-		case 280: { /* compat_30 lstat(path, buf) */
+		case 280: case 389: { /* lstat(path, buf) -> stat30 */
 			struct stat st;
 
 			if (!Knetbsd) {

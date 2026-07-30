@@ -3797,9 +3797,9 @@ netbsd15elf	457	linkat
 netbsdaout	188	stat
 netbsdaout	189	fstat
 netbsdaout	190	lstat
-netbsd15elf	278	stat
-netbsd15elf	279	fstat
-netbsd15elf	280	lstat
+netbsd15elf	387	stat
+netbsd15elf	388	fstat
+netbsd15elf	389	lstat
 netbsd	439	stat
 netbsd	440	fstat
 netbsd	441	lstat
