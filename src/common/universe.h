@@ -68,7 +68,7 @@ enum univ_flag {
 	X("bsd44lite2", 44, 44, UF_K44, 0, "4.4BSD-Lite2 (adds SysV shm + undelete; apsim K44lite2)") \
 	X("ultrix", 42, 42, UF_ULTRIX, 0, "Ultrix-32") \
 	X("net2", 43, 43, UF_NET2, 0, "4.3BSD-Net/2") \
-	X("netbsdaout", 210, 0, UF_NETBSD, 0, "NetBSD/vax 1.2-1.5 (a.out MID_VAX; COMPAT_12 stat 188). Distinct __univ id so the universal libc's stubs emit this era's shape") \
+	X("netbsdaout", 210, 0, UF_NETBSD, 0, "NetBSD/vax a.out (MID_VAX). stat ABI = NetBSD 1.2 (COMPAT_12 188); the later a.out 1.3-1.5 moved to __stat13, a distinct struct not modeled here") \
 	X("netbsd15elf", 211, 0, UF_NETBSD, 0, "NetBSD/vax 1.6-5.x (ELF, 32-bit time_t; COMPAT_30 stat 278)") \
 	X("netbsd", 212, 0, UF_NETBSD, 0, "NetBSD/vax 6-10 (ELF, 64-bit time_t; __stat50 439). ids ascend by era (210<211<212, all > openbsd 202) so each stat number is distinct in __univ order") \
 	X("openbsd", 201, 0, UF_OPENBSD, 0, "OpenBSD/vax 2.7-5.3 (MID_VAX a.out, 32-bit time_t)") \
@@ -122,8 +122,6 @@ enum univ_flag {
 	X("net/2", "net2") \
 	X("nbsd-aout", "netbsdaout") \
 	X("netbsd12", "netbsdaout") \
-	X("netbsd13", "netbsdaout") \
-	X("netbsd15", "netbsdaout") \
 	X("netbsd16", "netbsd15elf") \
 	X("netbsd5", "netbsd15elf") \
 	X("nbsd-elf32", "netbsd15elf") \
