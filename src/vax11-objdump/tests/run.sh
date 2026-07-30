@@ -63,4 +63,40 @@ else
 	bad modes "the modes disagree about the instructions"
 fi
 
+# ---- 8: ELF -- header, sections and symbols are dumped, not skipped ------
+# Every other reader here handles ELF; objdump dumps it too, in its own style.
+E="$here/../../vax11-apsim/tests/netbsd/nbsets/root/usr/sbin/traceroute6"
+if [ -f "$E" ]; then
+	o=$("$OD" -f -h -t "$E")
+	{ echo "$o" | grep -q 'type      2  (EXEC)' && echo "$o" | grep -q 'EM_VAX' \
+	  && echo "$o" | grep -qE '\.text .*CODE' && echo "$o" | grep -q '.dynsym'; } \
+		&& ok elf "ELF header, sections (with flags) and symbols dumped" \
+		|| bad elf "the ELF dump is incomplete"
+else
+	printf '%-11s skip  no NetBSD sets fetched\n' elf
+fi
+
+# ---- 9: ELF relocation -- shown by no other tool -- matches host readelf -
+# The offset and type of every record must match readelf exactly, and the
+# symbols must come back by name.
+if [ -f "$E" ] && command -v readelf >/dev/null 2>&1; then
+	"$OD" -r "$E" | awk '/^  [0-9a-f]{8}  R_VAX/{print $1, $2}' > "$tmp/mr"
+	readelf -rW "$E" 2>/dev/null | awk '/^[0-9a-f]{8} /{print $1, $3}' > "$tmp/hr"
+	{ cmp -s "$tmp/mr" "$tmp/hr" && [ -s "$tmp/mr" ]; } \
+		&& ok elfreloc "$(wc -l <"$tmp/mr" | tr -d ' ') records, offsets and types identical to readelf" \
+		|| bad elfreloc "the relocation dump differs from readelf"
+	"$OD" -r "$E" | grep -qE 'R_VAX_JMP_SLOT +setvbuf' \
+		&& ok elfrelsym "a JMP_SLOT record is resolved to its symbol name" \
+		|| bad elfrelsym "the relocation symbol was not resolved"
+else
+	printf '%-11s skip  no NetBSD sets fetched\n' elfreloc
+fi
+
+# ---- 10: -d on an ELF says so, rather than a raw das failure ------------
+if [ -f "$E" ]; then
+	"$OD" -d "$E" 2>&1 | grep -q 'das is a.out only' \
+		&& ok elfdis "-d on ELF gives a clear a.out-only note" \
+		|| bad elfdis "no clear note for -d on an ELF"
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

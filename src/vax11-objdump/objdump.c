@@ -2,14 +2,20 @@
  * vax11-objdump -- show what is in a VAX object or archive, in whichever
  * personality it was built by.
  *
- * usage: vax11-objdump [-a] [-f] [-h] [-t] [-r] [-x] file ...
- *          -a  archive member headers      -f  the exec header
- *          -h  the segments and their sizes -t  the symbol table
+ * usage: vax11-objdump [-a] [-f] [-h] [-t] [-r] [-d] [-x] file ...
+ *          -a  archive member headers      -f  the (exec/ELF) header
+ *          -h  the segments/sections        -t  the symbol table
  *          -r  relocation                  -x  all of the above
+ *          -d  disassemble (a.out; runs vax11-das)
  *
- * Disassembly is deliberately absent: vax11-das already does that from the
- * same shared operand model, and a second decoder that drifted from it would
- * be worse than none.
+ * Both a.out flavours and ELF32-VAX are dumped through the shared vaxobj.h
+ * model, so the symbol type letters agree with nm; the ELF relocation, which no
+ * other tool here prints, is decoded too.  The raw field-by-field view belongs
+ * to vax11-objread; this is the normalised, friendly one.
+ *
+ * The built-in disassembly (-d) is a.out only, and by delegation: vax11-das
+ * already decodes from the same shared operand model, and a second decoder that
+ * drifted from it would be worse than none.
  */
 #include <sys/stat.h>
 #include <errno.h>
@@ -84,6 +90,238 @@ disassemble(const char *path)
 		fprintf(stderr, "%s: %s failed on %s\n", Prog, Daspath, path);
 }
 
+/* ---- ELF dump ---------------------------------------------------------- *
+ * The same normalised job the a.out path does, for ELF32-VAX: the header, the
+ * sections (objdump's flag words), the symbol table (through the shared reader,
+ * so the type letters agree with nm), and the relocation -- which no other tool
+ * here shows.  The raw field-by-field view is vax11-objread's; this is the
+ * friendly one.
+ */
+static const char *
+elf_etype(uint32_t t)
+{
+	switch (t) {
+	case 1:	 return "REL";
+	case 2:	 return "EXEC";
+	case 3:	 return "DYN";
+	case 4:	 return "CORE";
+	default: return "?";
+	}
+}
+
+/* VAX ELF relocation types (named, because "R_VAX_JMP_SLOT setvbuf" says what
+ * "0x15 sym 1" does not). */
+static const char *
+elf_reloc(uint32_t t)
+{
+	switch (t) {
+	case 0:	 return "R_VAX_NONE";
+	case 1:	 return "R_VAX_32";
+	case 2:	 return "R_VAX_16";
+	case 3:	 return "R_VAX_8";
+	case 4:	 return "R_VAX_PC32";
+	case 5:	 return "R_VAX_PC16";
+	case 6:	 return "R_VAX_PC8";
+	case 7:	 return "R_VAX_GOT32";
+	case 13: return "R_VAX_PLT32";
+	case 19: return "R_VAX_COPY";
+	case 20: return "R_VAX_GLOB_DAT";
+	case 21: return "R_VAX_JMP_SLOT";
+	case 22: return "R_VAX_RELATIVE";
+	default: return "R_VAX_?";
+	}
+}
+
+static const char *
+elf_secname(const unsigned char *d, long n, const struct vo_exec *e, long idx)
+{
+	static char b[64];
+	long ss, stroff, sh, k = 0;
+	uint32_t nmo;
+
+	b[0] = 0;
+
+	if (e->shstrndx <= 0 || e->shstrndx >= e->shnum)
+		return b;
+
+	ss = e->shoff + e->shstrndx * e->shentsize;
+
+	if (ss + VO_SHDRSZ > n)
+		return b;
+
+	stroff = (long)vo_le32(d + ss + 16);
+	sh = e->shoff + idx * e->shentsize;
+
+	if (sh + VO_SHDRSZ > n)
+		return b;
+
+	nmo = vo_le32(d + sh);
+
+	while (stroff + (long)nmo + k < n && d[stroff + nmo + k]
+	       && k < (long)sizeof b - 1)
+		b[k] = (char)d[stroff + nmo + k], k++;
+
+	b[k] = 0;
+	return b;
+}
+
+/* Section attributes in objdump's words, from sh_type and sh_flags. */
+static const char *
+elf_secflags(uint32_t ty, uint32_t fl, uint32_t sz)
+{
+	static char b[80];
+
+	b[0] = 0;
+
+	if (ty != 0 && ty != VO_SHT_NOBITS && sz)
+		strcat(b, "CONTENTS ");
+	if (fl & VO_SHF_ALLOC)
+		strcat(b, "ALLOC ");
+	if ((fl & VO_SHF_ALLOC) && ty != VO_SHT_NOBITS)
+		strcat(b, "LOAD ");
+	if (ty == 4 || ty == 9) /* RELA / REL */
+		strcat(b, "RELOC ");
+	if ((fl & VO_SHF_ALLOC) && !(fl & VO_SHF_WRITE))
+		strcat(b, "READONLY ");
+	if (fl & VO_SHF_EXECINSTR)
+		strcat(b, "CODE ");
+	else if (fl & VO_SHF_WRITE)
+		strcat(b, "DATA ");
+
+	if (b[0] && b[strlen(b) - 1] == ' ')
+		b[strlen(b) - 1] = 0;
+
+	return b;
+}
+
+static void
+elf_dump(const unsigned char *d, long n, const struct vo_exec *e)
+{
+	long i;
+
+	if (Fflag) {
+		uint32_t ty = vo_le16(d + 16);
+
+		printf("\nelf header:\n");
+		printf("  type      %u  (%s)\n", ty, elf_etype(ty));
+		printf("  machine   %u%s\n", e->machine,
+		       e->machine == VO_EM_VAX ? "  (EM_VAX)" : "");
+		printf("  entry     0x%08x\n", e->entry);
+		printf("  sections  %ld   program headers %ld\n", e->shnum,
+		       e->phnum);
+	}
+
+	if (Hflag && e->shoff) {
+		printf("\nsections:\n");
+		printf("  %-3s %-18s %-9s %-10s %-9s %s\n", "idx", "name", "size",
+		       "vma", "file off", "flags");
+
+		for (i = 0; i < e->shnum; i++) {
+			long sh = e->shoff + i * e->shentsize;
+			uint32_t ty, fl, addr, off, sz;
+
+			if (sh + VO_SHDRSZ > n)
+				break;
+
+			ty = vo_le32(d + sh + 4);
+			fl = vo_le32(d + sh + 8);
+			addr = vo_le32(d + sh + 12);
+			off = vo_le32(d + sh + 16);
+			sz = vo_le32(d + sh + 20);
+
+			printf("  %-3ld %-18s %08x  0x%08x %-9u %s\n", i,
+			       elf_secname(d, n, e, i), sz, addr, off,
+			       elf_secflags(ty, fl, sz));
+		}
+	}
+
+	if (Tflag && e->syms) {
+		long ns = vo_nsyms(e);
+
+		printf("\nsymbols (%ld):\n", ns);
+
+		for (i = 0; i < ns; i++) {
+			struct vo_sym s;
+
+			if (!vo_sym_at(d, n, e, i, &s) || !s.name[0])
+				continue;
+
+			printf("  %08x %c  %s\n", s.value,
+			       vo_typechar_elf_sec(d, n, e, &s), s.name);
+		}
+	}
+
+	if (Rflag && e->shoff) {
+		for (i = 0; i < e->shnum; i++) {
+			long sh = e->shoff + i * e->shentsize;
+			long symoff = 0, stroff = 0, j;
+			uint32_t ty, off, sz, link;
+
+			if (sh + VO_SHDRSZ > n)
+				break;
+
+			ty = vo_le32(d + sh + 4);
+
+			if (ty != 4) /* SHT_RELA */
+				continue;
+
+			off = vo_le32(d + sh + 16);
+			sz = vo_le32(d + sh + 20);
+			link = vo_le32(d + sh + 24);
+
+			/* resolve names through the RELA section's own linked
+			 * symbol table and that table's string table */
+			if (link > 0 && link < (uint32_t)e->shnum) {
+				long lsh = e->shoff + (long)link * e->shentsize;
+				uint32_t sl = vo_le32(d + lsh + 24);
+
+				symoff = (long)vo_le32(d + lsh + 16);
+
+				if (sl > 0 && sl < (uint32_t)e->shnum)
+					stroff = (long)vo_le32(d + e->shoff
+						 + (long)sl * e->shentsize + 16);
+			}
+
+			printf("\nrelocation section %s (%u entries):\n",
+			       elf_secname(d, n, e, i), sz / 12);
+
+			for (j = 0; j + 12 <= (long)sz; j += 12) {
+				uint32_t roff, rinfo, rsym, rtype;
+				int32_t radd;
+				const char *nm = "";
+
+				if ((long)off + j + 12 > n)
+					break;
+
+				roff = vo_le32(d + off + j);
+				rinfo = vo_le32(d + off + j + 4);
+				radd = (int32_t)vo_le32(d + off + j + 8);
+				rsym = rinfo >> 8;
+				rtype = rinfo & 0xff;
+
+				if (rsym && symoff && stroff) {
+					long se = symoff + (long)rsym * VO_ELFSYMSZ;
+
+					if (se + VO_ELFSYMSZ <= n) {
+						uint32_t stn = vo_le32(d + se);
+
+						if (stroff + (long)stn < n)
+							nm = (const char *)d + stroff + stn;
+					}
+				}
+
+				printf("  %08x  %-16s %s", roff, elf_reloc(rtype),
+				       nm);
+
+				if (radd)
+					printf(" + 0x%x", (uint32_t)radd);
+
+				putchar('\n');
+			}
+		}
+	}
+}
+
 static void
 dump_object(const unsigned char *d, long n, const char *file, const char *tag)
 {
@@ -98,8 +336,10 @@ dump_object(const unsigned char *d, long n, const char *file, const char *tag)
 	printf("\n%s%s%s%s:     file format %s\n", file, tag ? "(" : "",
 	       tag ? tag : "", tag ? ")" : "", vo_fmt_name(e.fmt));
 
-	if (e.fmt == VO_ELF32)
+	if (e.fmt == VO_ELF32) {
+		elf_dump(d, n, &e);
 		return;
+	}
 
 	if (Fflag) {
 		printf("\nexec header:\n");
@@ -289,8 +529,16 @@ main(int argc, char **argv)
 		else {
 			dump_object(d, n, argv[i], NULL);
 
-			if (Dflag)
-				disassemble(argv[i]);
+			if (Dflag) {
+				if (n >= 4 && d[0] == 0x7f && d[1] == 'E'
+				    && d[2] == 'L' && d[3] == 'F')
+					fprintf(stderr, "%s: %s: -d disassembles "
+						"a.out; ELF is not supported "
+						"(vax11-das is a.out only)\n",
+						Prog, argv[i]);
+				else
+					disassemble(argv[i]);
+			}
 		}
 
 		free(d);
