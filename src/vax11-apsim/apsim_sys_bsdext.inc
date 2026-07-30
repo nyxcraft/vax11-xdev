@@ -75,6 +75,36 @@
 
 			break;
 
+		case 240: { /* nanosleep(rqtp, rmtp) -- 32-bit timespec {time_t32 sec@0,
+				* long nsec@4}.  One number, one shape across universes:
+				* OpenBSD 2.7-5.8, NetBSD 1.2-5.x native, and NetBSD 6-10
+				* as compat_50_nanosleep (the pre-time64 path); modern
+				* NetBSD's 64-bit __nanosleep50 is the separate 430. */
+			uint32_t rq = sysarg(argbase, 0), rm = sysarg(argbase, 1);
+			struct timespec req, rem;
+			int rc;
+
+			if (!Knetbsd && !Kopenbsd) {
+				e = ENOSYS;
+				break;
+			}
+
+			req.tv_sec = (int32_t)r32(rq + 0);
+			req.tv_nsec = (int32_t)r32(rq + 4);
+
+			gil_block_enter();
+			rc = nanosleep(&req, &rem);
+			e = rc < 0 ? errno : 0;
+			gil_block_leave();
+
+			if (e && rm) { /* EINTR: report the remaining time */
+				w32(rm + 0, (uint32_t)rem.tv_sec);
+				w32(rm + 4, rem.tv_nsec);
+			}
+
+			break;
+		}
+
 		case 241: /* fdatasync(fd) [NetBSD] */
 			if (!Knetbsd) {
 				e = EINVAL;
