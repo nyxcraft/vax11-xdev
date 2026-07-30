@@ -690,7 +690,7 @@ do_syscall(uint32_t code, uint32_t argbase)
 		case 29: code = 125;     break; /* recvfrom     (obsd 29; apsim 29 = pause)     */
 		case 46: code = B44(46); break; /* sigaction    (obsd 46; apsim 46 = setgid)   */
 		case 48: code = B44(48); break; /* sigprocmask  (obsd 48; apsim 48 = ssig)      */
-		case 71: code = 93;      break; /* select       (obsd 71 5-arg == apsim's 93; 5.5+ 64-bit timeout: TODO) */
+		case 71: code = 93;      break; /* select (obsd 71 == apsim's 93; the 5.5+ 64-bit timeval timeout is read at case 93 under Kobsd64) */
 		case 99: code = 164;     break; /* getdents     (obsd 99; apsim getdirentries)  */
 		/* gettimeofday and the stat family carry a time-bearing struct whose
 		 * SHAPE changed at 5.5 (32- vs 64-bit time_t) -- so they go to a named
@@ -1204,8 +1204,12 @@ do_syscall(uint32_t code, uint32_t argbase)
 			}
 
 			if (tp && !Kv8) { /* Kv8 set tvp from the ms arg above */
+				/* timeval tv_usec sits after a 64-bit tv_sec (offset 8) for
+				 * the 64-bit-time selects -- NetBSD __select50 (417) and
+				 * OpenBSD 5.5+ (Kobsd64, remapped here from 71) -- else after
+				 * a 32-bit tv_sec (offset 4). */
 				tv.tv_sec = (int32_t)r32(tp + 0);
-				tv.tv_usec = (int32_t)r32(tp + (code == 417 ? 8 : 4));
+				tv.tv_usec = (int32_t)r32(tp + (code == 417 || Kobsd64 ? 8 : 4));
 				tvp = &tv;
 			}
 
