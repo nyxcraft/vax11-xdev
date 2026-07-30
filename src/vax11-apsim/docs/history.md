@@ -632,6 +632,9 @@ table rather than a log.
 
 | Area | Closed by |
 |---|---|
+| **Syscall dispatch refactor**: the per-universe remaps became data tables (`V8`/`Openbsd`/`Knetbsd`/`K44`/`Knet2`Remap` + `sremap_apply`), and `do_syscall`'s 7k-line switch was split into 14 topical `apsim_sys_*.inc` fragments (7990→880 lines; `cc -E -P` byte-identical) | `8daa152` `607c11a` |
+| **OpenBSD/vax universes** (`openbsd`/`openbsd64`): real 5.4 `/bin`+`/sbin` run — the 112/128-byte `struct stat` (`put_guest_stat_obsd32/64`), the 562-byte `statfs` + `getfsstat`/`statfs`/`fstatfs` at 62/63/64 (`df`), `__getcwd` 304 (`pwd`), `swapctl` 193, and `KERN_PROC` + 608-byte `kinfo_proc` (`ps`) | `ad78385` `85ca910` `c3c84da` `9d2f6e3` `ef85f19` |
+| **NetBSD/vax version universes** (`netbsdaout`/`netbsd15elf`/`netbsd`): the COMPAT_12/30 + `__stat50` stat shapes decoded by number; `nanosleep`(240) shared with OpenBSD | `1e56b3c` |
 | Softfloat property fuzzer (`make fuzz-fp`); signed-overflow UB converting the most negative longword in `vfp_to_long_ovf`/`hfp_to_long_ovf` | this commit |
 | ThreadSanitizer unblocked (`make check-tsan`); signal catcher no longer spoils `errno`; pending-signal flags made atomic across threads | this commit |
 | **Signals/threads — section closed and removed**: the tty-stop mirror split by scope, so a guest's blocked mask reaches the host as a per-thread mask rather than a process-wide SIG_IGN | this commit |

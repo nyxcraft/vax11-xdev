@@ -75,7 +75,9 @@ returned fd and call `dir_open` only when `S_ISDIR(st.st_mode)`.
 
 The global `int Dir42` selects the format: `0` = V7/4.1 fixed 16-byte records,
 `1` = 4.2+ variable `struct direct` in 512-byte blocks. `dir_build`
-(`apsim_io.c:dir_build`) branches on it per entry.
+(`apsim_io.c:dir_build`) branches on it per entry. A second global `int Dir44`
+selects a one-byte refinement of the 4.2 record (below), for the universes that
+use it.
 
 **V7 / 4.1 — fixed 16-byte record.** The classic `struct direct`:
 
@@ -133,6 +135,16 @@ that **a directory entry never straddles a `DIRBLKSIZ` boundary**, so a single
   buffer length is always a whole number of 512-byte blocks.
 - Records with `rl > DIRBLKSIZ` are skipped; inode 0 is rewritten to 1.
 
+**4.4 refinement (`Dir44`).** 4.4BSD (and NetBSD/OpenBSD after it) split the
+`u_short d_namlen` at offset 6 into two bytes: `d_type`@6 and `d_namlen`@7. The
+record is otherwise identical. When `Dir44` is set, `dir_build` writes
+`d_type = 0` (`DT_UNKNOWN` — filling it would mean a `stat` per entry, and 4.4's
+own `readdir(3)` does not rely on it) and `d_namlen`@7. Writing the 4.2 form to
+a 4.4 guest would put the name length in the `d_type` byte and leave `d_namlen`
+zero, so every name reads as empty — which is exactly what an OpenBSD `ls`
+showed before `Dir44` was set for it. `Dir44` is on for the k44/net2/netbsd/
+openbsd universes.
+
 **Empty directory.** If a directory produced no records at all, `dir_build`
 emits a single zeroed record — 16 bytes for V7, 512 for 4.2 — so a `read`
 returns a well-formed empty block rather than nothing. (Real directories always
@@ -176,13 +188,15 @@ valid for the life of the fd.
 - **Explicit** `APSIM_DIRFMT` (`apsim.c`): sets `DirfmtExplicit` and
   `Dir42 = (strstr("4.2") || strstr("4.3") || strchr('n'))` — i.e. any of
   `4.2`, `4.3`, or an `n` (NetBSD) selects the FFS format.
-- **Era default**, unless overridden: `Dir42 = (Kern >= 42)`. When the kernel
-  era is auto-detected (`apsim_load.c`, scanning the text for 4.2-only syscall
-  numbers), `Kern` is set to 42 or 41 and, if `!DirfmtExplicit`, `Dir42`
-  follows.
+- **Era default**, unless overridden: `Dir42 = (Kern >= 42) || Kopenbsd`. When
+  the kernel era is auto-detected (`apsim_load.c`, scanning the text for 4.2-only
+  syscall numbers), `Kern` is set to 42 or 41 and, if `!DirfmtExplicit`, `Dir42`
+  follows. `Dir44 = K44 || Knet2 || Knetbsd || Kopenbsd` — the universes whose
+  `dirent` splits `d_type` out of `d_namlen` (§1.3).
 
 The v7/3BSD/4.1 ABIs are indistinguishable in a static binary, so the only split
-that matters for the on-disk directory shape is `<= 4.1` vs `>= 4.2`.
+that matters for the on-disk directory shape is `<= 4.1` vs `>= 4.2`, plus the
+one-byte `Dir44` refinement on top of the 4.2 record.
 
 NetBSD's `__getdents30` (case 390) is unrelated to `Dir42`: it reads the host
 directory with `getdents64` on each call and re-encodes each entry into the
@@ -316,11 +330,15 @@ a guest's static `strerror`/`perror` table lines up.
 
 ---
 
-## 4. stat and statvfs
+## 4. stat, statfs, and statvfs
 
 The guest kernel would fill a `struct stat` in guest memory; apsim lays out the
-host's `struct stat` at the offsets the guest was compiled to read. There are
-three `stat` layouts (one per era) and one `statvfs`.
+host's `struct stat` at the offsets the guest was compiled to read. Because the
+layout is frozen per era and reused across generations of a lineage, there is one
+**shaped writer per layout**, and the syscall remap routes each `stat` number to
+the writer for that number's era (never juggling numbers to reach a layout — see
+[04 §3.2](04-syscalls.md)). §4.2–4.4 cover the three original layouts; §4.6 the
+later ones (4.4/COMPAT_30/OpenBSD); §4.7 the `statfs` family; §4.5 `statvfs`.
 
 ### 4.1 map_uid / map_gid
 
@@ -433,6 +451,38 @@ compat-numbered ones: `__statvfs190` (484), `__fstatvfs190` (485), and
 `__getvfsstat90` (483), which reports exactly one mount. `opendir(3)` gates on
 `__fstatvfs190` for `MNT_UNION`/NFS detection, so presenting real host free-space
 numbers under an `ffs` guise is enough to satisfy it.
+
+### 4.6 The later stat layouts (4.4, COMPAT_30, OpenBSD)
+
+The 4.2 layout was not the last. Four more shaped writers cover the eras the
+universe set now spans; each takes the same host `struct stat` and differs only
+in offsets and field widths, verified against that release's own `sys/stat.h` +
+`_types.h`:
+
+| writer | size | used by | shape notes |
+|---|---:|---|---|
+| `put_guest_stat44` | 96 | 4.4/Lite (also NetBSD COMPAT_12, 188-190) | 4-byte ino, `st_mode`@8, quad `st_size`/`st_blocks`, `st_blksize`@64 |
+| `put_guest_stat_nb30` | 100 | NetBSD COMPAT_30 (278-280 / 387-389) | `dev`@0, `mode`@4, quad `ino`@8, 32-bit-time 8-byte `timespec`s, `birthtim`@56, quad `size`@64 |
+| `put_guest_stat_obsd32` | 112 | OpenBSD 2.7-5.4 (291-293) | **not** 4.4's 96: OpenBSD widened `mode_t`/`nlink_t` to 32-bit and added `st_lspare0`@28, so `st_blksize` lands at 72, not 64 — the bug that left `ls` reading a zero block size and getting empty directories |
+| `put_guest_stat_obsd64` | 128 | OpenBSD 5.5-5.8 (`Kobsd64`; 38/40/53) | 64-bit `ino`/`time`/`off`/`blkcnt`; `mode`@0, `dev`@4, quad `ino`@8, `blksize`@96 |
+
+`put_guest_stat_obsd` is the dispatcher: `put_guest_stat_obsd64` under `Kobsd64`,
+else `put_guest_stat_obsd32`. The lesson recorded in the code: an OpenBSD struct
+is *not* a 4.4 struct just because it descends from one — the widths come from the
+release's own `_types.h`.
+
+### 4.7 statfs — the filesystem-stat family
+
+`df` and `mount` read a `struct statfs` (distinct from the newer `statvfs`).
+Two shaped writers, both fed from a host `statvfs`:
+
+- `put_guest_statfs44` (256 bytes, `MNAMELEN` 90) — 4.4BSD `statfs`, for `statfs`
+  (157) / `fstatfs` (158).
+- `put_guest_statfs_obsd` (562 bytes) — OpenBSD's much larger `statfs`: 64-bit
+  block/inode counts, no `f_type`, four `MNAMELEN`-90 name buffers, and a
+  160-byte `mount_info` union. OpenBSD moved the whole family onto numbers
+  **62/63/64** (`getfsstat`/`statfs`/`fstatfs`), which the OpenBSD remap routes
+  here; `getfsstat` reports exactly one mount (the guest root), returning count 1.
 
 ---
 
@@ -688,8 +738,9 @@ guest `shmid_ds` via `shmid_h2g`; `shmget` (sub-op 3) passes through.
 
 With the real-fork model, **every guest process is a host process**, so the
 guest's process table is exactly the set of live host processes running this same
-apsim binary. `ps` on a NetBSD guest works by synthesizing the `KERN_PROC2`
-sysctl from `/proc`.
+apsim binary. `ps` works by synthesizing the process-table sysctl from `/proc` —
+NetBSD reads `KERN_PROC2` (§8.2), OpenBSD the older `KERN_PROC` (§8.4), both fed
+by the one scanner (§8.1).
 
 ### 8.1 hostproc_scan
 
@@ -752,6 +803,22 @@ a null buffer with count 0) must report everything plus one element of padding,
 so `ps`'s buffer absorbs processes that appear between sizing and fetch. A
 companion `KERN_LWP` case (sub = 64) reports one LWP per process, because `ps`
 cross-checks the two and rejects a process whose LWP list is missing.
+
+### 8.4 kp_fill_obsd — OpenBSD's KERN_PROC
+
+OpenBSD `ps` uses the older `KERN_PROC` node (sub = 66), which returns the
+smaller `struct kinfo_proc` (`KP_OBSD_SZ` = 608, different offsets from NetBSD's
+`kinfo_proc2`). `apsim_io.c:kp_fill_obsd` marshals it — same `hostproc` source,
+same bounded-write discipline, a second layout: `p_pid`@108, `p_tdev`@212 (or
+`NODEV`), `p_stat`@304, `p_nice`@307, `p_comm`@312, and crucially `p_uvalid`@400
+set nonzero so `ps` trusts the following `p_uutime`/`p_ustime` timevals (else the
+`TIME` column stays blank). The case (`__sysctl` sub = 66, gated `Kopenbsd` since
+NetBSD reuses 66's neighbours differently) reuses the same `{op, arg, elemsz,
+count}` tail and `op` filter as `KERN_PROC2`. The scalar MIBs `ps` probes first
+(`KERN_ARND`, `KERN_CCPU`/`KERN_FSCALE`, `HW_PHYSMEM64`) are answered under both
+NetBSD and OpenBSD MIB numbers in the same case. This is what makes OpenBSD `ps
+-ax`/`aux`/`-lax` render; bare `ps` shows only its header, correctly, because
+apsim has no controlling tty for the default filter to match.
 
 ---
 

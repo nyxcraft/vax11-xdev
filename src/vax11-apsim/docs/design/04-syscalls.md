@@ -8,14 +8,22 @@ decoding and its safety bounds, the GIL discipline around blocking calls, the
 `fcntl` file-status-flag translation, and the errno/structure translators. It
 assumes you have read [00 — Overview](00-overview.md).
 
-The layer is two files:
+The layer is:
 
-- `apsim_syscall.c` (~5130 lines) — the `do_syscall` coordinator plus one
-  `case` per syscall number across every universe.
-- `apsim_io.c` (~1575 lines) — the kernel-side data translators (`syscall_ret`,
-  `errno_h2g`, `sysarg`, and the `stat`/`statvfs`/`sockaddr`/`termios`/IPC
-  structure converters). The heavy structure work is documented in
-  [08 — I/O and filesystem](08-io-filesystem.md); this document covers the
+- `apsim_syscall.c` (~880 lines) — the `do_syscall` coordinator: the calling
+  convention, the per-universe remap **tables** (§3), the ERESTART/restart
+  policy, and the `switch (code)` skeleton whose ~320 `case` bodies are
+  `#include`d from the topical fragments below.
+- `apsim_sys_*.inc` (14 files, ~7500 lines total) — the case bodies of
+  `do_syscall`'s switch, grouped by theme (`core`, `proc`, `ipc`, `socket`,
+  `fmeta`, `vm`, `kqueue`, `openbsd`, `lwp`, `ultrix`, `bsdext`, `at`,
+  `nbmodern`, `compat`). These are *not* standalone translation units: each is a
+  contiguous run of `case` labels that shares `do_syscall`'s frame, spliced back
+  into the one switch by the preprocessor (§2.2).
+- `apsim_io.c` (~2380 lines) — the kernel-side data translators (`syscall_ret`,
+  `errno_h2g`, `sysarg`, and the `stat`/`statfs`/`statvfs`/`sockaddr`/`termios`/
+  IPC/`kinfo_proc` structure converters). The heavy structure work is documented
+  in [08 — I/O and filesystem](08-io-filesystem.md); this document covers the
   entry points and the errno map.
 
 Sibling subsystems reached from here have their own documents:
@@ -152,26 +160,36 @@ call number, so a trace interleaves cleanly when several LWPs run.
 
 ### 2.2 The dispatch switch
 
-`do_syscall` traces the entry, then dispatches:
+`do_syscall` traces the entry, applies the active universe's remap table (§3),
+then dispatches:
 
 ```c
 void do_syscall(uint32_t code, uint32_t argbase)
 {
         int  e = 0;
         long rv = 0, rv2 = 0;
+        int  K44stat = 0, K44quad = 0;         /* shape flags a remap may set */
 
         if (code == 0) { code = r32(argbase); argbase += 4; }  /* indirect */
-
+        ...
         syscall_trace_enter(code);
+        if (Kv8)      code = sremap_apply(V8Remap, code, &K44stat, &K44quad);
+        if (Kopenbsd) code = sremap_apply(OpenbsdRemap, code, ...);
+        if (Knetbsd)  code = sremap_apply(KnetbsdRemap, code, ...);
+        if (K44) ...  code = sremap_apply(K44Remap, code, ...);   /* §3 */
 
         switch (code) {
-                case 4:  /* write */ ...  break;
-                case 3:  /* read  */ ...  break;
-                ...
+#include "apsim_sys_core.inc"     /* case 1 exit, 3 read, 4 write, ... */
+#include "apsim_sys_proc.inc"     /* signals, fork/wait/exec, pipe     */
+                ...                /* 12 more topical fragments         */
+#include "apsim_sys_compat.inc"   /* B44/NBSYS compat cluster + tail   */
                 default:
                         fprintf(stderr, "apsim: syscall %u unimplemented"
-                                        " -> EINVAL (pc=0x%08x)\n", code, R[PC]);
-                        e = EINVAL;      /* real kernel fails unused numbers */
+                                        " -> ENOSYS (pc=0x%08x)\n", code, R[PC]);
+                        e = ENOSYS;      /* what a real kernel returns for an
+                                          * unassigned number; a feature probe
+                                          * reads it as "call absent" and falls
+                                          * back, where EINVAL read as "bad args" */
                         break;
         }
 
@@ -179,12 +197,20 @@ void do_syscall(uint32_t code, uint32_t argbase)
 }
 ```
 
-The `switch` has roughly 240 cases spanning all universes. The `default`
-faults the way a real kernel fails an unassigned number: it reports `EINVAL` and
-logs the number and PC. Most cases fall through to the shared exit
-(`syscall_finish`); the exceptions are the *context-replacing* calls (§2.5),
-which install their own registers and `return` from `do_syscall` before ever
-reaching `finish`.
+The `switch` has ~320 top-level cases spanning all universes, their bodies
+`#include`d from the 14 topical `apsim_sys_*.inc` fragments in order. This is a
+**purely textual** split: the preprocessed translation unit is identical to the
+former single 7k-line switch — `cc -E -P` output is byte-for-byte the same — so
+every `break`/`return`/`goto`/`continue` still acts on `do_syscall`'s frame. A
+handler is edited in the fragment for its theme, never in `apsim_syscall.c`.
+
+The `default` faults the way a real kernel fails an unassigned number: it reports
+`ENOSYS` and logs the number and PC. (`ENOSYS`, not the older `EINVAL`: a program
+probing for a newer syscall must be able to tell "call absent, fall back to the
+old interface" from "call present, rejected my arguments" — `EINVAL` conflates
+the two.) Most cases fall through to the shared exit (`syscall_finish`); the
+exceptions are the *context-replacing* calls (§2.5), which install their own
+registers and `return` from `do_syscall` before ever reaching `finish`.
 
 ### 2.3 `syscall_finish` and the ERESTART model
 
@@ -365,81 +391,151 @@ universe flags.
 
 ### 3.1 Selecting the universe
 
-`VAX11_UNIVERSE` picks the era/ABI in `apsim.c`:
+The universes are defined once, in `../common/universes.tsv` — the single source
+of truth shared by `vax11-ld` (which stamps a universe's id as `__univ` in the
+binary), `vax11-apsim`, `vax11-as`, and `vax11-libc`. `make -C ../common`
+generates `universe.h` from it; `apsim.c` projects that table to a name → (`Kern`
+era, personality flag) map and resolves `VAX11_UNIVERSE` through it, accepting
+either a canonical name or a historical alias (`4.2bsd`, `reno`, `netbsd10`, …).
+An unrecognized value falls back to lenient substring matching.
 
-| `VAX11_UNIVERSE` | flags set | meaning |
+The universes and the flag each sets:
+
+| `VAX11_UNIVERSE` | flag → apsim global | meaning |
 |---|---|---|
-| unset / `auto` | `KernAuto = 1` | auto-detect per image at load |
-| `netbsd` / `nbsd` | `Knetbsd = 1`, `ForceNetbsd = 1` | NetBSD/VAX ABI, forced even for an a.out |
-| `svr2` / `sysv` / `s5` | `Ksys3 = 1`, `Ksvr2 = 1` | System V R2 = System III core + SysV IPC |
-| `sys3` / `iii` / `s3` | `Ksys3 = 1` | System III (AT&T/USG) |
-| `4.3` / `43` | `Kern = 43` | 4.3BSD |
-| `4.2` / `42` | `Kern = 42` | 4.2BSD |
-| `4.1` / `41` | `Kern = 41` | 4.1BSD (**default**) |
-| `3` | `Kern = 30` | 3BSD |
-| `v7` | `Kern = 7` | the V7-lineage ABI (on VAX: 32V) |
+| unset / `auto` | `KernAuto` | auto-detect per image at load |
+| `32v` (`v7`), `3bsd`, `bsd40/41/41c` | `Kern` = 7/30/41 | pre-4.2 BSD lineage (32V numbering, 16-byte dirent) |
+| `v8` / `v9` / `v10` | `Kv8` | Research UNIX 8th–10th Ed (Bell, 4.1-lineage + a few moved calls) |
+| `bsd42`, `ultrix` | `Kern` = 42 (`Kultrix`) | 4.2BSD; Ultrix-32 = 4.2 + DEC's own additions |
+| `bsd43`, `bsd43tahoe`, `net1` | `Kern` = 43 | 4.3BSD and its Tahoe/Net-1 variants |
+| `net2`, `bsd43reno` | `Knet2` | 4.3-Reno/Net-2: the 4.4 socket move without the 188-204 stat move |
+| `bsd44`, `bsd44lite1`, `bsd44lite2` | `K44` (`K44lite2`) | 4.4BSD: sockets down into 27-32, stat/lseek up into 188-204 |
+| `netbsdaout` / `netbsd15elf` / `netbsd` | `Knetbsd` | NetBSD/VAX 1.2 / 1.6-5.x / 6-10 (one flag; era decoded by syscall *number*) |
+| `openbsd` / `openbsdelf` | `Kopenbsd` | OpenBSD/VAX 2.7-5.4 (32-bit time_t) |
+| `openbsd64` | `Kopenbsd` + `Kobsd64` | OpenBSD/VAX 5.5-5.8 (64-bit time_t/ino_t: wider stat/timeval) |
+| `svr2` / `sysv` | `Ksys3` + `Ksvr2` | System V R2 = System III core + SysV IPC |
+| `sys3` | `Ksys3` | System III (AT&T/USG) |
 
-`Kern` (declared `int Kern = 41` in `apsim_io.c`) names the BSD era. The only
-ABI default it selects that is not already disambiguated by syscall number is
-the on-disk **directory format**: `Dir42 = (Kern >= 42)` unless `APSIM_DIRFMT`
-overrides it (the V7/4.1 16-byte record vs the 4.2 `struct direct`; see
-[08](08-io-filesystem.md)). v7/3bsd/4.1 share one indistinguishable a.out ABI,
-so the real split is ≤4.1 vs ≥4.2.
+`Kern` (declared `int Kern = 41` in `apsim_io.c`) names the BSD era for the
+pre-4.4 line; from 4.4 on, a dedicated flag (`Knet2`/`K44`/`Knetbsd`/`Kopenbsd`)
+governs. The one ABI default `Kern` still selects that is not disambiguated by
+syscall number is the on-disk **directory format**: `Dir42 = (Kern >= 42)` (the
+V7/4.1 16-byte record vs the 4.2 `struct direct`), and `Dir44` the 4.4 `d_type`
+split — both forced on for the k44/net2/netbsd/openbsd universes; see
+[08](08-io-filesystem.md).
 
 > **On the name `v7`.** There was no 7th Edition Unix for the VAX: V7 (1979) is
 > a PDP-11 system, and its VAX port was **UNIX/32V**, from which 3BSD in turn
-> derived. So `v7` here names an *ABI lineage* — the pre-4.2 syscall numbering
+> derived. So `v7`/`32v` names an *ABI lineage* — the pre-4.2 syscall numbering
 > and the 16-byte directory record — and not a population of binaries, which on
-> this architecture came from 32V. The label is kept because it is what the
-> era is universally called; it should not be read as a claim that VAX 7th
-> Edition binaries exist.
+> this architecture came from 32V.
 
-The loader (`apsim_load.c`) refines this per image:
+The loader (`apsim_load.c`) refines an `auto` selection per image:
 
-- an **ELF** image is always NetBSD: `Knetbsd = 1`.
-- an **a.out** is BSD unless `VAX11_UNIVERSE=netbsd` forced it: if `!ForceNetbsd`,
-  `Knetbsd = 0`.
-- under `auto`, `text_uses_42_syscall()` scans the text segment for 4.2-only
-  syscall numbers and sets `Kern = 42` or `41` accordingly.
+- an **ELF** image is NetBSD unless `Kopenbsd` was requested: `if (!Kopenbsd)
+  Knetbsd = 1` (both NetBSD/VAX and OpenBSD/VAX are EM_VAX; only the syscall ABI
+  and start protocol differ, so a forced OpenBSD universe keeps its identity).
+- an **a.out** is BSD unless `VAX11_UNIVERSE=netbsd` forced it (`!ForceNetbsd`
+  ⇒ `Knetbsd = 0`); NetBSD/OpenBSD a.out (1.2-1.5 / 2.7-5.3) is selected by name.
+- under `auto`, `text_uses_42_syscall()` scans the text for 4.2-only numbers and
+  sets `Kern = 42` or `41`.
 
-So `Knetbsd`, `Ksys3`, `Ksvr2`, and `Kern` are the four dials a case can read.
-`Ksvr2` implies `Ksys3` (SVR2 is the System III core plus IPC).
+So the dials a case can read are `Kern`, `Kv8`, `Knet2`, `K44` (+`K44lite2`),
+`Knetbsd`, `Kopenbsd` (+`Kobsd64`), `Kultrix`, `Ksys3` (+`Ksvr2`). A convenience
+predicate `Kvm = K44 || Knet2 || Knetbsd || Kopenbsd` names the universes that
+carry the 4.4-era VM/quad suite (mmap/munmap/mprotect/madvise/`__sysctl`/quad
+`lseek`), so a handler gates on it in one place instead of listing four flags.
 
-### 3.2 The number collisions
+### 3.2 The per-universe remap tables
 
-These are the concrete number reuses the switch has to resolve. Empty cells mean
-the number is unassigned (or `nosys`) in that universe and the case reports
-`EINVAL`.
+Universes that renumber calls do **not** each scatter `if (Kxxx)` blocks through
+the switch. Each such universe has one **data table** that maps its guest numbers
+to apsim's canonical handler numbers, applied by a single pass before the switch:
 
-| number | BSD (`Kern`) | System III (`Ksys3`) | System V R2 (`Ksvr2`) | NetBSD (`Knetbsd`) | case |
+```c
+enum { SR_QUAD = 1, SR_STAT = 2 };            /* shape flags a remap can set */
+struct sremap { uint16_t guest, canon, flags; };
+
+static uint32_t sremap_apply(const struct sremap *t, uint32_t code,
+                             int *stat44, int *quad) {
+        for (; t->guest; t++)
+                if (t->guest == code) {
+                        if (t->flags & SR_STAT) *stat44 = 1;
+                        if (t->flags & SR_QUAD) *quad = 1;
+                        return t->canon;
+                }
+        return code;                          /* unlisted: number passes through */
+}
+```
+
+The tables are `V8Remap`, `OpenbsdRemap`, `KnetbsdRemap`, `K44Remap`, and
+`Knet2Remap` (the last two share a `K44_SHARED` macro; they diverge only on the
+188-204 stat/lseek move that 4.4 has and Net/2 does not). `do_syscall` applies
+the one for the active universe, so by the time the switch runs, `code` is always
+canonical. Adding a universe is a table, not an edit to hundreds of cases, and a
+listed call can no longer fall through to an *older*-era handler by accident — the
+bug class that this refactor was built to kill.
+
+Three points of discipline:
+
+- **Number, not shape.** A remap entry moves a *number*; it never encodes a
+  struct layout. Where a call's *shape* varies by era, the entry routes to a
+  handler that bakes the layout in (see the shaped marshallers in
+  [08](08-io-filesystem.md)), optionally setting `SR_STAT`/`SR_QUAD` so the
+  canonical handler marshals the 96-byte stat or takes a quad length. A plain
+  number-alias is used only when the shape is identical in every era.
+- **Private canonical ranges.** When a universe has a call with *no* pre-existing
+  canonical handler, the table routes it to a synthetic code in a private range,
+  and the case is labelled with the same macro: `NBSYS(n) = 0x1000+n` (NetBSD),
+  `B44(n) = 0x2000+n` (a 4.4 call the earlier lineage lacked), `OBSD(n) =
+  0x3000+n` (an OpenBSD-shaped call). `NBSYS_COMPAT` (`= NBSYS(0)`) is the sink
+  for NetBSD `compat_*` stubs apsim declines, resolving to `ENOSYS`.
+- **One runtime pre-check.** The only condition a table can't express is 4.4BSD-
+  Lite2's split of `shmsys` out of number 171, handled just before `K44Remap`
+  is applied: `if (K44lite2 && code == 171) code = B44(171);`.
+
+### 3.3 The number collisions
+
+These are the concrete number reuses the tables and switch resolve. Empty cells
+mean the number is unassigned in that universe and the case reports `ENOSYS`.
+
+| number | BSD (`Kern`) | System III/V (`Ksys3`) | NetBSD (`Knetbsd`) | OpenBSD (`Kopenbsd`) | fragment |
 |---:|---|---|---|---|---|
-| 13 | `time` | `time` | `time` | **`fchdir`** | 535 |
-| 43 | `times` | `times` | `times` | **`getegid`** | 1122 |
-| 45 | — (nosys) | — | **`lock`/`plock`** | — | 1299 |
-| 49 | — | — | **`msgsys`** | — | 1480 |
-| 52 | — | — | **`shmsys`** | — | 1308 |
-| 53 | — | — | **`semsys`** | — | 1619 |
-| 57 | `symlink` | **`utssys`** | `utssys` | `symlink` | 2303 |
-| 62 | `fstat` (4.2 stat) | **`fcntl`** | `fcntl` | — (uses 440) | 1262 |
-| 63 | — (unused) | **`ulimit`** | `ulimit` | — | 1282 |
-| 25 | — | — | — | **`geteuid`** | 4660 |
-| 81 | `getpgrp(pid)` | — | — | **`getpgrp(void)`** | 881 |
-| 82 | `setpgrp(pid,pgrp)` | — | — | **`setpgid`** | 917 |
+| 13 | `time` | `time` | **`fchdir`** | **`fchdir`** | core |
+| 25 | — | — | **`geteuid`** | **`geteuid`** | nbmodern / (table→24) |
+| 43 | `times` | `times` | **`getegid`** | **`getegid`** (table→47) | proc |
+| 45 | — | **`lock`/`plock`** (SVR2) | — | — | ipc |
+| 49/52/53 | — | **`msgsys`/`shmsys`/`semsys`** (SVR2) | — | — | ipc |
+| 57 | `symlink` | **`utssys`** | `symlink` | `symlink` | fmeta |
+| 62 | `fstat` (4.2 stat) | **`fcntl`** | — (uses 440) | **`getfsstat`** (table→OBSD) | ipc / openbsd |
+| 63 | — | **`ulimit`** | — | **`statfs`** (table→OBSD) | ipc / openbsd |
+| 64 | `getpagesize` | — | `getpagesize` | **`fstatfs`** (table→OBSD) | core / openbsd |
+| 81/82 | `getpgrp(pid)`/`setpgrp` | — | **`getpgrp(void)`/`setpgid`** | same | proc |
+| 193 | — | — | — (getsockopt2) | **`swapctl`** | openbsd |
+| 240 | — | — | `nanosleep` (compat_50) | `nanosleep` | bsdext |
+| 304 | — | — | — | **`__getcwd`** (table→296) | (→compat) |
+
+The OpenBSD rows show why the renumbering needs the table: OpenBSD moved the whole
+`statfs` family onto **62/63/64** (apsim's canonical `fstat`/`ulimit`/
+`getpagesize`) and `__getcwd` to **304**, so without `OpenbsdRemap` sending them
+to the right handlers, `df` issued `getfsstat(62)`, hit the `fstat` case, and got
+`EBADF`. OpenBSD's own stat trio at 291/292/293 and `swapctl` at 193 are handled
+the same way.
 
 Beyond the collisions, NetBSD occupies a large block of **NetBSD-only numbers**
-that are simply not present in the BSD/SysV eras: the `__*50` time-widened calls
-(`__gettimeofday50` 418, `__nanosleep50` 430, `__clock_gettime50` 427,
-`__stat50`/`__fstat50`/`__lstat50` 439/440/441, `__wait450` 449), the `*at`
-family (457–471), the LWP calls (`_lwp_create` 309 … `_lwp_ctl` 325, park/unpark
-320/321/322/434/478), 64-bit `lseek` 199, `pread`/`pwrite` 173/174, `poll` 209,
-`kevent` 435/501, `__getcwd` 296, `pipe2` 453, `statvfs`/`getvfsstat` 483–486,
-and the native context/signal calls (`getcontext` 307, `setcontext` 308,
-`__sigaction_sigtramp` 340, `__sigprocmask14` 293, `__sigsuspend14` 294,
-`__sigaltstack14` 281). Each of these guards with `if (!Knetbsd) { e = EINVAL;
-break; }` at the top of the case, so a BSD a.out that stumbled onto the number
-gets the historically-correct "unassigned" failure.
+absent in the BSD/SysV eras: the `__*50` time-widened calls (`__gettimeofday50`
+418, `__nanosleep50` 430, `__clock_gettime50` 427, `__stat50`/`__fstat50`/
+`__lstat50` 439/440/441, `__wait450` 449), the `*at` family (457–471), the LWP
+calls (`_lwp_create` 309 … `_lwp_ctl` 325, park/unpark 320/321/322/434/478),
+64-bit `lseek` 199, `pread`/`pwrite` 173/174, `poll` 209, `kevent` 435/501,
+`__getcwd` 296, `pipe2` 453, `statvfs`/`getvfsstat` 483–486, and the native
+context/signal calls (`getcontext` 307, `setcontext` 308, `__sigaction_sigtramp`
+340, `__sigprocmask14` 293, `__sigsuspend14` 294, `__sigaltstack14` 281). Each
+guards with `if (!Knetbsd) { e = EINVAL; break; }` (or `ENOSYS`) at the top of
+the case, so a guest from another era that stumbled onto the number gets the
+historically-correct "unassigned" failure.
 
-### 3.3 How a case consults the universe — worked examples
+### 3.4 How a case consults the universe — worked examples
 
 The pattern is a guard at the top of the case that switches meaning. The `time`
 vs `fchdir` collision (case 13) shows why getting it wrong is not benign:
@@ -711,13 +807,25 @@ because `syscall_ret` calls `errno_h2g` (§1.4).
 
 The other converters, each detailed in [08](08-io-filesystem.md), are:
 
-- **stat** — three guest layouts fed by one host `struct stat`:
-  `put_guest_stat` (the 32-byte 4.1 layout, cases 18/28), `put_guest_stat42`
-  (the 64-byte 4.2 layout with 4-byte inode and `st_blocks`, cases 38/40/62),
-  and `put_guest_stat_nb` (the 124-byte NetBSD `stat` with 64-bit dev/ino/off,
-  cases 439/440/441/466).
-- **statvfs** — `put_guest_statvfs` builds NetBSD's 3268-byte `struct statvfs`
-  for the `__statvfs190`/`__fstatvfs190` calls (483–485).
+- **stat** — one host `struct stat` fed to a family of *shaped* writers, each
+  baking in one era's byte layout (the "route to a shaped handler, don't juggle
+  numbers" rule, §3.2). `put_guest_stat` (32-byte 4.1, cases 18/28),
+  `put_guest_stat42` (64-byte 4.2, cases 38/40/62), `put_guest_stat44` (96-byte
+  4.4/COMPAT_12, also NetBSD 188-190), `put_guest_stat_nb30` (100-byte NetBSD
+  COMPAT_30, 278-280/387-389), `put_guest_stat_nb` (124-byte NetBSD `__stat50`,
+  439-441/466), `put_guest_stat_obsd32` (112-byte OpenBSD 2.7-5.4) and
+  `put_guest_stat_obsd64` (128-byte OpenBSD 5.5+), dispatched by
+  `put_guest_stat_obsd` on `Kobsd64`. The 96/100/112/128 divergence is real —
+  OpenBSD widened `mode_t`/`nlink_t` and added a pad, so its 5.4 struct is *not*
+  4.4's despite sharing an ancestor (see [08](08-io-filesystem.md)).
+- **statfs / statvfs** — `put_guest_statfs44` (256-byte 4.4 `statfs`, 157/158),
+  `put_guest_statfs_obsd` (562-byte OpenBSD `statfs` for `getfsstat`/`statfs`/
+  `fstatfs` at 62/63/64), and `put_guest_statvfs` (NetBSD's 3268-byte `statvfs`
+  for `__statvfs190`/`__fstatvfs190`, 483–485).
+- **process table** — `kp2_fill` (NetBSD 680-byte `kinfo_proc2`, `KERN_PROC2`
+  sysctl) and `kp_fill_obsd` (OpenBSD 608-byte `kinfo_proc`, `KERN_PROC`), both
+  fed from one `hostproc_scan()` of the host `/proc`; this is what makes `ps`
+  work (see [08](08-io-filesystem.md)).
 - **sockaddr** — `sockaddr_g2h`/`sockaddr_h2g` translate between the guest
   `sockaddr` (with the 4.2 `{u16 family}` vs 4.3-Reno/NetBSD `{u8 len, u8
   family}` header ambiguity, resolved by `Knetbsd`) and the host form, and
@@ -744,7 +852,9 @@ cited section for the cross-cutting machinery.
   `ftruncate` (15/16/136/137/129/130), and the whole NetBSD `*at` family
   (457–471). Directory reads and the on-disk directory formats are
   [08](08-io-filesystem.md).
-- **stat family.** 18/28 (4.1), 38/40/62 (4.2), 439/440/441/466 (NetBSD) — §6.2.
+- **stat family.** 18/28 (4.1), 38/40/62 (4.2), 188-190/278-280/439-441 (NetBSD
+  COMPAT_12/30 and `__stat50`), 291-293 (OpenBSD 5.4), each routed to its shaped
+  writer — §6.2.
 - **Process lifecycle.** `fork`/`vfork` (2/66/282), `exec`/`execve` (11/59, via
   `do_execve` which gathers argv/envp out of the old image and rebuilds the
   stack), `exit` (1), `wait`/`wait3`/`__wait450` (7/84/449), `getpid` (20), the
@@ -773,10 +883,11 @@ cited section for the cross-cutting machinery.
 - **Time, clocks, and waiting.** `time` (13, BSD only), `gettimeofday`/
   `__gettimeofday50` (116/418), `times` (43, BSD only), `getitimer`/`setitimer`
   and their `__*50` forms (86/83/425/426), `getrusage`/`__getrusage50`
-  (117/445), `nanosleep`/`clock_gettime`/`clock_nanosleep` (430/427/477),
-  `select`/`__select50` (93/417), `poll` (209), `kevent` (435/501, with the
-  `EVFILT_*` machinery in [08](08-io-filesystem.md)). Several are honoured by
-  `APSIM_EPOCH`/`APSIM_DET` for deterministic runs.
+  (117/445), `nanosleep` (NetBSD/OpenBSD 32-bit-timespec `nanosleep` at 240,
+  NetBSD 64-bit `__nanosleep50` at 430), `clock_gettime`/`clock_nanosleep`
+  (427/477), `select`/`__select50` (93/417), `poll` (209), `kevent` (435/501,
+  with the `EVFILT_*` machinery in [08](08-io-filesystem.md)). Several are
+  honoured by `APSIM_EPOCH`/`APSIM_DET` for deterministic runs.
 - **NetBSD LWP threads.** `_lwp_create`/`_lwp_exit`/`_lwp_wait`/`_lwp_kill`/
   `_lwp_ctl`/`_lwp_self`/… (309/310/312/318/325/…) and the park/unpark
   primitives (320/321/322/434/478). These are the thread substrate and are
@@ -785,12 +896,20 @@ cited section for the cross-cutting machinery.
   (the number and the `struct reg` order match across the BSD lineage and
   NetBSD). The cooperative tracer channel and the `pt_wait` integration in
   `wait`/`__wait450` are [09 — ptrace](09-ptrace.md).
+- **Filesystem info and `sysctl`.** `statfs`/`fstatfs` (4.4 157/158; OpenBSD
+  63/64), `getfsstat` (OpenBSD 62) — each writing the era's shaped `statfs` — and
+  `__statvfs190`/`__fstatvfs190`/`__getvfsstat90` (483–485). `__sysctl` (202,
+  the `Kvm` universes) answers the `CTL_KERN`/`CTL_HW`/`CTL_VM` nodes a program
+  actually reads — `KERN_PROC`/`KERN_PROC2` (the process table behind `ps`, §6.2),
+  `HW_PHYSMEM`/`HW_NCPU`, `KERN_CLOCKRATE`/`KERN_FSCALE`/`KERN_CP_TIME`,
+  `KERN_ARND` — under both NetBSD and OpenBSD MIB numbers. `swapctl` (OpenBSD
+  193) reports "no swap".
 - **Miscellaneous.** `ioctl`/`stty`/`gtty` (54/31/32 via `do_tty`), `getrlimit`/
   `setrlimit` (144/145 and NetBSD 194/195), `getpriority`/`setpriority`
   (100/96), `gethostname` (87), `getgroups`/`setgroups` (79/80), `getpagesize`
   (64), `getdtablesize` (89), `sbrk`/`break` (17), `umask` (60), `sync`/`fsync`
-  (36/95), `pathconf`/`fpathconf`/`lpathconf` (191/192/499), `__getcwd` (296),
-  and the System III `utssys`/`ulimit` (57/63).
+  (36/95), `pathconf`/`fpathconf`/`lpathconf` (191/192/499), `__getcwd` (NetBSD
+  296, OpenBSD 304), and the System III `utssys`/`ulimit` (57/63).
 
 ---
 
@@ -802,17 +921,21 @@ cited section for the cross-cutting machinery.
   the real number in arg 0.
 - Results go back through `syscall_ret`: carry set + `R0 = errno_h2g(err)` on
   error, carry clear + `R0/R1 = rv/rv2` on success.
-- The coordinator is `syscall_trace_enter` → big `switch` → `syscall_finish`.
-  `finish` owns the ERESTART decision (`syscall_should_restart` /
-  `syscall_never_restarts`): a blocking `EINTR` is made invisible by backing
-  `R[PC]` to `ChmkPC` unless an interrupt-semantics handler is about to run or
-  the call is a never-restart one (select/poll/pause/sigpause/sigsuspend/kevent).
-  Context-replacing calls (exit, successful execve, fork, sigreturn, setcontext,
-  pipe) `return` before `finish`.
-- Universe flags `Knetbsd`/`Ksys3`/`Ksvr2`/`Kern` resolve number collisions
-  (13, 43, 57, 62, 63, 81, 82, 25, and the SVR2 IPC numbers 45/49/52/53) and
-  gate the NetBSD-only number block. They are chosen by `VAX11_UNIVERSE` and
-  refined at image load (ELF ⇒ NetBSD; a.out auto-scans for 4.2 syscalls).
+- The coordinator is `syscall_trace_enter` → per-universe `sremap_apply` → the
+  `switch` (whose ~320 case bodies are `#include`d from the 14 topical
+  `apsim_sys_*.inc` fragments) → `syscall_finish`. `finish` owns the ERESTART
+  decision (`syscall_should_restart` / `syscall_never_restarts`): a blocking
+  `EINTR` is made invisible by backing `R[PC]` to `ChmkPC` unless an
+  interrupt-semantics handler is about to run or the call is a never-restart one
+  (select/poll/pause/sigpause/sigsuspend/kevent). Context-replacing calls (exit,
+  successful execve, fork, sigreturn, setcontext, pipe) `return` before `finish`.
+- The universes come from `../common/universes.tsv` (→ `universe.h`, `__univ`).
+  Each renumbering universe has a **remap table** (`V8Remap`/`OpenbsdRemap`/
+  `KnetbsdRemap`/`K44Remap`/`Knet2Remap`) applied before the switch, so the
+  switch always sees a canonical number; the flags `Kern`/`Kv8`/`Knet2`/`K44`/
+  `Knetbsd`/`Kopenbsd`(+`Kobsd64`)/`Kultrix`/`Ksys3`(+`Ksvr2`) gate the shape and
+  era-only cases. They are chosen by `VAX11_UNIVERSE` and refined at image load
+  (ELF ⇒ NetBSD unless OpenBSD forced; a.out auto-scans for 4.2 syscalls).
 - Untrusted guest lengths are clamped to `GIOMAX` (16 MiB) before any
   guest-driven allocation; allocations are checked; `errno` is captured on the
   line after the host call; and the GIL is dropped

@@ -68,29 +68,35 @@ interleaving on `stderr`.
 ### 1.3 Era selection from `VAX11_UNIVERSE`
 
 `VAX11_UNIVERSE` chooses which guest universe the syscall/struct layer presents
-([04](04-syscalls.md)). The parse is substring-based and falls through to
-auto-detection when the variable is unset or contains `auto`:
+([04](04-syscalls.md)). `apsim.c` resolves it against `../common/universes.tsv`
+— the single source of truth (projected into `universe.h`) — first by canonical
+name, then by the table's aliases (`4.2bsd`, `reno`, `netbsd10`, `obsd`, …),
+setting `Kern` and the one personality flag the table records. Only an
+unrecognized value falls through to lenient substring matching (which is how a
+version-suffixed spelling like `openbsd-5.4` still lands). The full universe →
+flag mapping is [04 §3.1](04-syscalls.md); in outline:
 
-| `VAX11_UNIVERSE` matches | globals set | universe |
+| `VAX11_UNIVERSE` | globals set | universe |
 |---|---|---|
 | unset, or contains `auto` | `KernAuto = 1` | auto-detect per loaded image (§6) |
-| `netbsd` / `nbsd` | `Knetbsd = 1`, `ForceNetbsd = 1` | force NetBSD ABI even for an `a.out` (test probes) |
-| `svr2` / `sysv` / `system v` / `s5` | `Ksys3 = 1`, `Ksvr2 = 1` | System V R2 (System III core + SysV IPC) |
-| `sys3` / `iii` / `s3` | `Ksys3 = 1` | System III |
-| `4.3` / `43` | `Kern = 43` | 4.3BSD |
-| `4.2` / `42` | `Kern = 42` | 4.2BSD |
-| `4.1` / `41` | `Kern = 41` | 4.1BSD |
-| contains `3` | `Kern = 30` | 3BSD |
-| `v7` / `V7` | `Kern = 7` | the V7-lineage ABI (on VAX: 32V) |
+| `32v`/`3bsd`/`bsd40..41c` | `Kern = 7/30/41` | pre-4.2 BSD lineage |
+| `bsd42`/`bsd43`/`ultrix` | `Kern = 42/43` (`Kultrix`) | 4.2/4.3BSD; Ultrix |
+| `net2`/`bsd43reno` | `Knet2 = 1` | 4.3-Reno / Net-2 |
+| `bsd44`/`…lite1/2` | `K44 = 1` (`K44lite2`) | 4.4BSD |
+| `netbsd[aout|15elf]` | `Knetbsd = 1`, `ForceNetbsd = 1` | NetBSD/VAX (forced even for an a.out) |
+| `openbsd[elf]` / `openbsd64` | `Kopenbsd` (`+Kobsd64`) | OpenBSD/VAX 2.7-5.4 / 5.5-5.8 |
+| `v8`/`v9`/`v10` | `Kv8 = 1` | Research UNIX 8-10 |
+| `svr2` / `sys3` | `Ksys3` (`+Ksvr2`) | System III / System V R2 |
 
 `Kern` defaults to `41` (defined in `apsim_io.c`), `Guid`/`Ggid` to `1`
-(`apsim_signal.c`); `KernAuto`, `Knetbsd`, `Ksys3`, `Ksvr2`, `ForceNetbsd`,
-`Dir42`, `DirfmtExplicit` default to `0`.
+(`apsim_signal.c`); the personality flags, `KernAuto`, `ForceNetbsd`, `Dir42`,
+`Dir44`, `DirfmtExplicit` default to `0`.
 
 Directory format then follows: if `APSIM_DIRFMT` is set, `DirfmtExplicit = 1`
-and `Dir42` is derived from it (`4.2`/`4.3`/`n` → the FFS `struct direct`);
-otherwise `Dir42 = (Kern >= 42)`. Under `KernAuto` this is only a provisional
-default — the per-image scan (§6) refines both `Kern` and `Dir42` at load time.
+and `Dir42` is derived from it; otherwise `Dir42 = (Kern >= 42) || Kopenbsd` and
+`Dir44 = K44 || Knet2 || Knetbsd || Kopenbsd` ([08 §1](08-io-filesystem.md)).
+Under `KernAuto` the era is only a provisional default — the per-image scan (§6)
+refines `Kern` and `Dir42` at load time.
 
 ### 1.4 Subsystem initialisation, then the image
 
@@ -340,9 +346,12 @@ start = load_elf_obj(hostpath_s(interp), RTLD_BASE, 0, 0, 0);
 
 ### 3.5 Universe and the entry `+2`
 
-`load_elf` fixes the universe unconditionally — `Knetbsd = 1; KernAuto = 0;`
-(ELF/`EM_VAX` *is* the NetBSD universe) — and applies the same VAX entry
-convention as a.out (`return start + 2`), but
+`load_elf` fixes the universe for an ELF image — `if (!Kopenbsd) Knetbsd = 1;
+KernAuto = 0;`. ELF/`EM_VAX` defaults to the NetBSD universe, but OpenBSD/VAX is
+*also* `EM_VAX` (same ISA; only the syscall ABI and start protocol differ), so a
+requested `Kopenbsd` universe keeps its identity rather than being overwritten
+to NetBSD. It applies the same VAX entry convention as a.out (`return start +
+2`), but
 for a reason that bites harder here. Static `crt0` pads the mask slot with
 `nop;nop`, so entering at `+0` happened to work; `ld.elf_so`'s `_rtld_start`
 puts a genuine `.word 0` (a zero save mask) there, which as instructions is
@@ -643,8 +652,9 @@ runs inside `load_aout`, it re-fires on every `execve`, so each image in an
 
 Two paths short-circuit the a.out scan:
 
-- **ELF**: `load_elf` sets `Knetbsd = 1` and clears `KernAuto` — an ELF/`EM_VAX`
-  file is unambiguously the NetBSD universe, so no scan is needed.
+- **ELF**: `load_elf` sets `Knetbsd = 1` (unless `Kopenbsd` was requested — both
+  are `EM_VAX`, §3.5) and clears `KernAuto` — an ELF/`EM_VAX` file is a modern
+  universe (NetBSD or OpenBSD), so no a.out era scan is needed.
 - **`ForceNetbsd`** (`VAX11_UNIVERSE=netbsd`): the a.out probes in the test suite
   are built as `a.out` but must be run under the NetBSD ABI. `ForceNetbsd`
   keeps `Knetbsd` set across an `a.out` load — recall `load_image` otherwise

@@ -4,10 +4,13 @@
 little-endian LP64 Linux host: it interprets VAX *user*-mode instructions and
 translates the guest's `chmk` (change-mode-to-kernel) system calls into host
 system calls in the same process, resolving guest paths under a bundled root
-directory. It spans the `a.out` lineage — 32V and 3BSD through
-4.1/4.2/4.3 BSD, System III, and System V R2 — and statically- and
-dynamically-linked **ELF32** binaries from **NetBSD 10/vax**, which share the
-same instruction set and `chmk` ABI.
+directory. It spans the whole VAX Unix lineage — 32V and 3BSD through
+4.1/4.2/4.3 BSD, 4.3-Reno/Net-2, 4.4BSD, Research UNIX 8-10, System III and
+System V R2, Ultrix-32 — and the ELF32 descendants that share the instruction
+set and `chmk` ABI: **NetBSD/vax** (1.2 through 10, static and dynamically-linked
+via `ld.elf_so`) and **OpenBSD/vax** (2.7-5.8, all-static). The set of universes
+is defined once in [`../common/universes.tsv`](../common/universes.tsv) and shared
+with the assembler, linker, and libc.
 
 **Ultrix — works, across 1.0, 1.1, 1.2, 2.0, 3.0 and 4.5.** Ultrix-32 is 4.2BSD-lineage:
 the same `a.out`, the same instruction set, and a syscall interface that is 4.2
@@ -178,7 +181,7 @@ All configuration is by environment variable:
 |---|---|
 | `APSIM_ROOT`   | guest-root directory; guest absolute paths resolve under it |
 | `APSIM_ENV`    | guest environment, `\|`-separated (default `TERM`/`HOME`/`PATH`) |
-| `VAX11_UNIVERSE` | emulated-kernel universe: `auto` (default) `v7` `3bsd` `4.1` `4.2` `4.3` `sys3` `svr2` `netbsd` |
+| `VAX11_UNIVERSE` | emulated-kernel universe (any name/alias in [`universes.tsv`](../common/universes.tsv)): `auto` (default) `32v` `3bsd` `bsd41` `bsd42` `bsd43` `net2` `bsd44` `v8`…`v10` `sys3` `svr2` `ultrix` `netbsd`/`netbsdaout`/`netbsd15elf` `openbsd`/`openbsd64` |
 | `APSIM_DIRFMT` | directory `read()` format override: `16-byte` (V7/4.1) or `4.2` (FFS) |
 | `APSIM_UID` / `APSIM_GID` | guest credentials as the guest sees them (stat ownership, `getuid`); does **not** change host credentials |
 | `APSIM_NET`    | enable BSD sockets (`AF_UNIX` + `AF_INET`); off by default (real host network access) |
@@ -206,6 +209,12 @@ apsim runs real software end to end, not just probes:
   `ps`, `tar`/`gzip`/`bzip2`/`xz`/`pax`, `tail -f` (kqueue) — and the real
   multithreaded C++ **`gdb` 11**, which drives the ptrace channel to debug a
   target through `starti`/`stepi`/`continue`.
+- **OpenBSD 5.4/vax** — genuine (all-static) `/bin` and `/sbin`: `ls`/`ls -l`,
+  `cat`, `pwd`, `df`/`df -h`, `ps -ax`/`aux`, `sysctl`, `mount`, `expr`, `kill`,
+  `md5`/`sha256`/`cksum`, and the rest of the base userland that a user-mode
+  simulator can serve. OpenBSD renumbered its syscalls and reshaped its structs
+  (the 112-byte 5.4 `stat`, the 562-byte `statfs`, the 608-byte `kinfo_proc`),
+  all handled by its own remap table and shaped marshallers.
 
 Supporting all of that:
 
@@ -213,8 +222,10 @@ Supporting all of that:
   set, packed decimal (`cvtlp`/`editpc`/…), the vector instructions, and
   bit-exact softfloat floating point (F/D/G/H; no host FP is used).
 - **Universes** — the `a.out` eras (V7/3BSD/4.1/4.2/4.3, auto-detected by
-  scanning the image), System III and System V R2 (with SysV IPC), and NetBSD
-  (ELF).
+  scanning the image), 4.3-Reno/Net-2 and 4.4BSD, Research UNIX 8-10, System III
+  and System V R2 (with SysV IPC), Ultrix-32, and the ELF worlds NetBSD/vax and
+  OpenBSD/vax. Each renumbering universe is a data table applied before dispatch,
+  so a call can never fall through to an older era's handler by accident.
 - **Process model** — guest `fork`/`execve`/`wait` are real host operations, so
   the guest's process table *is* the live host processes; `shmat` shared memory
   and LWP threads share guest pages for free.
@@ -225,7 +236,7 @@ Supporting all of that:
   job control through a controlling pty.
 
 For the architecture behind these, see the
-**[design documentation](docs/design/00-overview.md)** (a 12-part set). For the
+**[design documentation](docs/design/00-overview.md)** (a 13-part set). For the
 development history and the bug hunts along the way, see
 **[docs/history.md](docs/history.md)**, which also carries the table of closed
 work by commit. For the limits that are settled — by-design boundaries,

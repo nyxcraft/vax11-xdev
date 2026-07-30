@@ -69,7 +69,11 @@ vintage binaries include `rm`, `dd` and `newfs`.
 | Ultrix-32 3.0 | `usr/include/syscall.h` | bitsavers `ultrix/3.0`, `Ultrix-32_3.0_supp.tap.gz`, subset `ULTBASE030` |
 | ULTRIX 4.0 | `usr/sys/h/syscall.h` | bitsavers `ultrix/4.0`, `Ultrix_4.0_Supported`; `/usr/include/syscall.h` is a symlink here too |
 | Ultrix-32 4.5 | `usr/sys/h/syscall.h` | `Ultrix_VAX_4.5.img` (fsck.technology), setld subsets `ULTBASE450`/`ULTBIN450`; `/usr/include/syscall.h` there is a dangling symlink |
-| NetBSD 10/vax | `usr/include/sys/syscall.h` | the rescue sets, `tests/netbsd/fetch-sets.sh` |
+| UNIX/32V | libc `.set` stubs | TUHS — the pre-4.1 VAX numbering (50 numbers) |
+| NetBSD/vax a.out (1.2) | `sys/kern/syscalls.master` | github NetBSD/src tag `netbsd-1-5` (keyed `netbsdaout`; stat ABI pinned to 1.2) |
+| NetBSD/vax 1.6-5.x | `sys/kern/syscalls.master` | github NetBSD/src tag `netbsd-5` (keyed `netbsd15elf`) |
+| NetBSD/vax 6-10 | `usr/include/sys/syscall.h` / `syscalls.master` | the rescue sets (`tests/netbsd/fetch-sets.sh`) / tag `netbsd-10` (keyed `netbsd`) |
+| OpenBSD/vax 2.7-5.8 | `sys/kern/syscalls.master` | mirror.planetunix.net `OpenBSD-archive` (the 5.8 named table; keyed `openbsd`) |
 
 Four formats, because the answer moved as UNIX did — `collect.py` reads all
 four:
@@ -166,10 +170,14 @@ before the switch, so `case`-counting reports it missing when it is not.
 
 ## Gaps
 
-No source on hand for **32V** or **System V R2**, both of which apsim has a
-universe for. Their numbers in the code rest on the reasoning recorded in
-`apsim_io.c` beside `Ksvr2` and in the syscall cases themselves, not on a
-vendor file that has been read. That is worth closing if either turns up.
+No source on hand for **System V R2**, which apsim has a universe for. Its
+numbers in the code rest on the reasoning recorded in `apsim_io.c` beside
+`Ksvr2` and in the syscall cases themselves, not on a vendor file that has been
+read. (32V, formerly listed here, now has its pre-4.1 numbering from TUHS.) The
+`openbsd`, `netbsdaout`, and `netbsd15elf` tables are reference-only — the
+universal libc does not build against them and apsim keys those universes on
+their personality flag, not a per-number table — so they are carried in
+`numbers.tsv` but not yet wired into `MANIFEST.tsv`'s checksummed provenance.
 
 ## The thing this table is for
 

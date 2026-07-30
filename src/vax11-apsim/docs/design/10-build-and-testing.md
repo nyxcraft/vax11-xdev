@@ -16,16 +16,22 @@ The units and their single shared header:
 
 ```
 OBJS = apsim.o apsim_core.o apsim_signal.o apsim_lwp.o apsim_io.o \
-       apsim_syscall.o apsim_call.o apsim_load.o
-HDRS = apsim.h  ../common/vaxisa.h  ../common/vaxfp.h \
-       ../common/instrs  ../common/instrs.esc
+       apsim_syscall.o apsim_call.o apsim_load.o apsim_loadparse.o
+HDRS = apsim.h apsim_loadparse.h ../common/universe.h ../common/vaxisa.h \
+       ../common/vaxfp.h  ../common/instrs  ../common/instrs.esc
+SYSINC = $(wildcard apsim_sys_*.inc)      # do_syscall's switch fragments
 ```
 
 `apsim_core.c` is the only unit that includes the ISA tables (`vaxisa.h`,
 `vaxfp.h`), so `Optab` and the softfloat helpers are a single instance; the
 other units get the shared interface through `apsim.h` alone. Each object
 depends on all of `HDRS`, so a change to any table or to the shared header
-rebuilds everything.
+rebuilds everything. `apsim_syscall.o` additionally depends on `SYSINC` — the
+14 `apsim_sys_*.inc` fragments whose `case` bodies it `#include`s (see
+[04 §2.2](04-syscalls.md)) — so editing a fragment rebuilds the switch. The
+universe set is generated: `../common/universe.h` comes from `universes.tsv` via
+`make -C ../common`, so a change there is picked up by ld, as, apsim, and libc
+alike.
 
 ## 2. Compiler flags, split by intent
 
@@ -107,8 +113,10 @@ apsim reads a set of `APSIM_*` environment variables at startup
 ([07](07-process-loading.md) has the full list); the ones relevant to
 development are:
 
-- `VAX11_UNIVERSE` — the guest era/universe (`auto`, `netbsd`, `svr2`,
-  `sys3`, `4.3`/`4.2`/`4.1`, `v7`). Auto-detects from the image when `auto`.
+- `VAX11_UNIVERSE` — the guest era/universe: any name or alias in
+  `../common/universes.tsv` (`auto`, `bsd42`/`bsd43`/`bsd44`, `net2`, `netbsd`
+  and its `netbsdaout`/`netbsd15elf` variants, `openbsd`/`openbsd64`, `ultrix`,
+  `svr2`, `sys3`, `32v`, `v8`…). Auto-detects from the image when `auto`.
 - `-s` / `APSIM_*` tracing — `-s` traces each syscall entry/exit; `-t` traces
   each instruction; `APSIM_TRACEDIR` redirects the trace to a per-pid file.
 - `APSIM_WATCH=<addr>` — report every guest write into `[addr, addr+4)`.
@@ -145,10 +153,14 @@ which would pass even when the emulator is wrong.
   build-flag tripwires (`arithovf`, `memrw`). Each instruction/syscall probe
   carries dozens of independently-checked assertions (≈600 total).
 - **`netbsd/rescue.sh`** — end-to-end: runs real NetBSD/4.xBSD rescue binaries
-  under apsim, and (opt-in `NBGDB=<root>`) a real gdb session driving an
-  inferior through `starti`/`stepi`/`continue` to exit — the strongest
-  integration test, exercising loading, syscalls, signals, LWPs, and the
-  ptrace channel together.
+  under apsim, including **dynamically-linked** ones (`dynamic echo` and a
+  `dynamic sh` pipeline through `ld.elf_so` + `libc.so`), and (opt-in
+  `NBGDB=<root>`) a real gdb session driving an inferior through
+  `starti`/`stepi`/`continue` to exit — the strongest integration test,
+  exercising static and dynamic loading, syscalls, signals, LWPs, and the ptrace
+  channel together. Real **OpenBSD/VAX 5.4** static binaries (`/bin`, `/sbin`)
+  are validated the same way when a base set is supplied — `ls`/`ls -l`, `pwd`,
+  `df`, `ps`, `sysctl`, `mount` all run under `VAX11_UNIVERSE=openbsd`.
 - **`opcov.sh`** — the opcode-coverage report. It runs `run.sh` with
   `APSIM_OPCOV` set (so every apsim invocation records the opcodes it executes
   in `OpcovHit[]`, dumped at exit by `opcov_dump`), then reports coverage

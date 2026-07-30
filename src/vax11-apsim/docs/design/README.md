@@ -1,11 +1,13 @@
 # apsim design documentation
 
 `apsim` (`vax11-apsim`) is a user-mode VAX simulator: it runs unmodified VAX
-Unix `a.out` and ELF binaries — from 32V and 3BSD through 4.1/4.2/4.3
-BSD, System III, System V R2, and NetBSD 10 — on a modern little-endian LP64
-Linux host, by interpreting VAX machine instructions and translating the
-guest's `chmk` (change-mode-to-kernel) system calls into host system calls in
-the same process.
+Unix `a.out` and ELF binaries — from 32V and 3BSD through 4.1/4.2/4.3 BSD,
+4.3-Reno/Net-2, 4.4BSD, Research UNIX 8-10, System III, System V R2, Ultrix-32,
+and the ELF descendants NetBSD/vax (1.2-10) and OpenBSD/vax (2.7-5.8) — on a
+modern little-endian LP64 Linux host, by interpreting VAX machine instructions
+and translating the guest's `chmk` (change-mode-to-kernel) system calls into
+host system calls in the same process. The universes are defined once in
+`../common/universes.tsv`, shared with the assembler, linker, and libc.
 
 This is not a full-machine simulator. There is no emulated MMU, no privileged
 processor state, no device model, and no separate guest kernel. apsim emulates

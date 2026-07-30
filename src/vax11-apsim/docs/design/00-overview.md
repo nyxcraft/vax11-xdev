@@ -85,14 +85,15 @@ The split is by subsystem, not by convenience:
 
 | unit | ~lines | responsibility | doc |
 |---|---:|---|---|
-| `apsim.c` | 170 | `main()`: option/env parsing, install signal handlers, load the image, build the initial stack, enter `exec()` | [07](07-process-loading.md) |
-| `apsim_core.c` | 3650 | the machine: guest memory (page table + accessors), the register file and condition codes, the fetch/decode/execute loop, all integer/CISC/control instruction implementations, and the scalar-FP and vector dispatch. Includes the ISA tables (`vaxisa.h`, `vaxfp.h`) — the only unit that does, so `Optab` is a single instance. | [01](01-guest-machine.md), [02](02-instruction-set.md), [03](03-floating-point-vector.md) |
-| `apsim_call.c` | 340 | the `calls`/`callg`/`ret` call-frame builder, integer condition-code helpers, packed-decimal primitives, and `editpc` | [02](02-instruction-set.md) |
-| `apsim_syscall.c` | 5200 | `do_syscall`: the `chmk` dispatcher and coordinator, one `case` per syscall number across all universes, plus the ERESTART/restart policy and syscall tracing | [04](04-syscalls.md) |
-| `apsim_io.c` | 1770 | the kernel-side data translators: guest path/string translation (`hostpath`) and identity mapping (`map_uid`/`map_gid`), directory snapshotting, errno mapping, sockets, `termios`, `stat`/`statvfs`, `execve` argument gathering, System V IPC structure conversion, `/proc` scanning, kqueue | [08](08-io-filesystem.md) |
-| `apsim_signal.c` | 1900 | guest identity/root/brk globals, signal delivery (both ABIs), the host-signal catcher + self-pipe, `sigcontext`/`sigreturn`, per-LWP signal state, the NetBSD native signal trampolines, the ptrace channel, and the `_lwp` park/unpark primitives | [05](05-signals.md), [09](09-ptrace.md) |
-| `apsim_lwp.c` | 610 | the global interpreter lock (GIL) and the LWP scheduler: one host thread per guest LWP, park/unpark/wait, LWP creation/exit, and per-LWP signal delivery (`deliver_signals`/`raise_fault`, over the signal state in `apsim_signal.c`) | [06](06-lwp-gil-threads.md), [05](05-signals.md) |
-| `apsim_load.c` | 520 | `a.out` and ELF image loading, guest-stack construction (argv/envp/auxv/`ps_strings`), and the era/universe scan | [07](07-process-loading.md) |
+| `apsim.c` | 265 | `main()`: option/env parsing, universe resolution (`../common/universes.tsv` → flags), install signal handlers, load the image, build the initial stack, enter `exec()` | [07](07-process-loading.md) |
+| `apsim_core.c` | 4880 | the machine: guest memory (page table + accessors), the register file and condition codes, the fetch/decode/execute loop, all integer/CISC/control instruction implementations, and the scalar-FP and vector dispatch. Includes the ISA tables (`vaxisa.h`, `vaxfp.h`) — the only unit that does, so `Optab` is a single instance. | [01](01-guest-machine.md), [02](02-instruction-set.md), [03](03-floating-point-vector.md) |
+| `apsim_call.c` | 370 | the `calls`/`callg`/`ret` call-frame builder, integer condition-code helpers, packed-decimal primitives, and `editpc` | [02](02-instruction-set.md) |
+| `apsim_syscall.c` | 880 | `do_syscall`: the `chmk` dispatcher and coordinator — calling convention, the per-universe remap tables, the ERESTART/restart policy, syscall tracing, and the `switch` skeleton | [04](04-syscalls.md) |
+| `apsim_sys_*.inc` | 7500 (14 files) | the case bodies of `do_syscall`'s switch, grouped by theme (core/proc/ipc/socket/fmeta/vm/kqueue/openbsd/lwp/ultrix/bsdext/at/nbmodern/compat) and `#include`d into it — a textual split, not separate units | [04](04-syscalls.md) |
+| `apsim_io.c` | 2380 | the kernel-side data translators: guest path/string translation (`hostpath`) and identity mapping (`map_uid`/`map_gid`), directory snapshotting, errno mapping, sockets, `termios`, the shaped `stat`/`statfs`/`statvfs`/`kinfo_proc` writers, `execve` argument gathering, System V IPC structure conversion, `/proc` scanning, kqueue | [08](08-io-filesystem.md) |
+| `apsim_signal.c` | 1960 | guest identity/root/brk globals, signal delivery (both ABIs), the host-signal catcher + self-pipe, `sigcontext`/`sigreturn`, per-LWP signal state, the NetBSD native signal trampolines, the ptrace channel, and the `_lwp` park/unpark primitives | [05](05-signals.md), [09](09-ptrace.md) |
+| `apsim_lwp.c` | 700 | the global interpreter lock (GIL) and the LWP scheduler: one host thread per guest LWP, park/unpark/wait, LWP creation/exit, and per-LWP signal delivery (`deliver_signals`/`raise_fault`, over the signal state in `apsim_signal.c`) | [06](06-lwp-gil-threads.md), [05](05-signals.md) |
+| `apsim_load.c` / `apsim_loadparse.c` | 470 / 150 | `a.out` and ELF image loading (incl. the NetBSD dynamic-linker path), guest-stack construction (argv/envp/auxv/`ps_strings`), and the era/universe scan; the bounds-checked ELF/`a.out` header parser is split into `apsim_loadparse.c` (fuzzed separately) | [07](07-process-loading.md) |
 
 Shared header `apsim.h` carries the host `#include`s, the guest-machine macros
 (register indices, page geometry, type widths), the cross-module struct types
@@ -141,11 +142,14 @@ points at the guest argument list. The coordinator (see [04](04-syscalls.md)):
 
 1. resolves an *indirect* syscall (`chmk $0` with the real number in arg 0);
 2. traces the entry if `-s`;
-3. dispatches through a ~240-case `switch` on the number. The **same number
-   means different calls in different guests** — e.g. 13 is `time` on historic
-   BSD but `fchdir` on NetBSD; 57 is `symlink` on BSD but `utssys` on System
-   III — so the cases consult the active universe (`Knetbsd`, `Ksys3`,
-   `Ksvr2`, `Kern`) to select behavior;
+3. normalizes the number through the active universe's **remap table** (so the
+   switch always sees apsim's canonical numbering), then dispatches through a
+   ~320-case `switch` whose case bodies are `#include`d from 14 topical
+   `apsim_sys_*.inc` fragments. The **same number means different calls in
+   different guests** — 13 is `time` on historic BSD but `fchdir` on NetBSD; 62
+   is `fstat` on 4.2 but `getfsstat` on OpenBSD — which the tables plus the
+   universe flags (`Knetbsd`, `Kopenbsd`, `K44`, `Knet2`, `Kv8`, `Ksys3`,
+   `Kern`, …) resolve;
 4. each case decodes its arguments with `sysarg`, performs the host call
    (dropping the GIL around anything that can block), translates any structures
    and the errno, and reports a result;
@@ -199,9 +203,14 @@ envp, and for NetBSD the auxv and `ps_strings`), seeds `R[SP]/R[FP]/R[AP]` and
   thread of control.
 - **GIL** — Global Interpreter Lock; the single lock host threads take turns
   holding so only one interprets guest code at a time.
-- **universe / era** — which guest OS ABI is in force (`Kern` = 7/30/41/42/43
-  for the BSD line, plus `Ksys3`, `Ksvr2`, `Knetbsd`), selecting syscall
-  meanings, the directory on-disk format, and other ABI details.
+- **universe / era** — which guest OS ABI is in force, defined in
+  `../common/universes.tsv` (the single source of truth shared with ld/as/libc;
+  ld stamps a universe's id as `__univ`). `Kern` = 7/30/41/42/43 names the pre-4.4
+  BSD era; from 4.4 on a dedicated flag governs — `Knet2` (Net/2, Reno), `K44`
+  (4.4/Lite1/Lite2), `Knetbsd` (NetBSD 1.2-10), `Kopenbsd`/`Kobsd64` (OpenBSD
+  2.7-5.8) — alongside `Kv8` (Research 8-10), `Kultrix`, `Ksys3`/`Ksvr2`. The
+  universe selects syscall meanings, the directory on-disk format, and struct
+  layouts.
 - **softfloat / `Vfp`/`Hfp`** — the bit-exact software VAX floating point;
   `Vfp` is the 64-bit-significand internal form used for F/D/G, `Hfp` the
   128-bit form for H. No host `float`/`double` is ever used in emulation.
