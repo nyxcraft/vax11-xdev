@@ -207,4 +207,17 @@ fi
 	&& bad stdbad "--std=nosuch was accepted" \
 	|| ok stdbad "an unknown --std= is refused"
 
+# ---- 15: the --std era boundary is 4.2BSD, not 3BSD --------------------
+# The "missing endif" check first shipped in 4.2BSD; 3BSD, 4.0 and 4.1 have
+# none, and neither do the AT&T lineages (System III/V, Research V8-V10) that
+# never merged it.  So a pre-4.2 or AT&T universe must ACCEPT an unterminated
+# conditional (as --std=sys3 does) and 4.2-and-later must reject it.  $tmp/in.c
+# is the unterminated conditional from test 14.
+"$CPP" --std=bsd41 "$tmp/in.c" >/dev/null 2>&1; pre=$?
+"$CPP" --std=svr2  "$tmp/in.c" >/dev/null 2>&1; att=$?
+"$CPP" --std=bsd42 "$tmp/in.c" >/dev/null 2>&1; post=$?
+{ [ "$pre" = 0 ] && [ "$att" = 0 ] && [ "$post" != 0 ]; } \
+	&& ok stdera "pre-4.2 (bsd41) and AT&T (svr2) relax; 4.2BSD keeps the check" \
+	|| bad stdera "bsd41=$pre svr2=$att bsd42=$post"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

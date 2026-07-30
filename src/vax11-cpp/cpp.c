@@ -220,12 +220,14 @@ STATIC struct symtab *uflloc;
 STATIC struct symtab *identloc; /* Sys 5r3 compatibility */
 /* --std=: which release's cpp this is being asked to be.  The only behaviour
  * it selects today is whether an unterminated conditional at end of input is
- * an error.  System III's cpp has no such check -- its end-of-input path tests
- * plvl for an unterminated macro call and nothing else -- and CSRG added the
- * check between 1980 and 1990.  It is a real improvement, so it stays on by
- * default and --std=sys3 turns it off for source that predates it.
+ * an error -- the "missing endif" check.  It first shipped in 4.2BSD (1983):
+ * every release before it (V7, 32V, 3BSD, 4.0, 4.1) has no such check, its
+ * end-of-input path testing only for an unterminated macro call, and neither
+ * do the AT&T lineages that never merged CSRG's addition -- System III, System
+ * V, and Research V8-V10.  The check is a real improvement, so it stays on by
+ * default and the pre-4.2 universes turn it off for source that predates it.
  */
-STATIC int std_eof_endif = 1;	/* 0 under --std=sys3/32v/v7 */
+STATIC int std_eof_endif = 1;	/* 0 under the pre-4.2BSD / AT&T universes */
 
 STATIC int trulvl;
 STATIC int flslvl;
@@ -1848,13 +1850,39 @@ main(int argc, char *argv[])
 				if (strncmp(argv[i], "--std=", 6) == 0) {
 					char *v = argv[i] + 6;
 
-					if (!strcmp(v, "sys3") || !strcmp(v, "sysiii")
-					    || !strcmp(v, "32v") || !strcmp(v, "v7"))
+					/* pre-4.2BSD and the AT&T lineages: no check */
+					if (!strcmp(v, "v7") || !strcmp(v, "32v")
+					    || !strcmp(v, "3bsd") || !strcmp(v, "bsd3")
+					    || !strcmp(v, "bsd40") || !strcmp(v, "4.0")
+					    || !strcmp(v, "4.0bsd")
+					    || !strcmp(v, "bsd41") || !strcmp(v, "bsd41c")
+					    || !strcmp(v, "4.1") || !strcmp(v, "4.1bsd")
+					    || !strcmp(v, "4.1c")
+					    || !strcmp(v, "v8") || !strcmp(v, "v9")
+					    || !strcmp(v, "v10")
+					    || !strcmp(v, "sys3") || !strcmp(v, "sysiii")
+					    || !strcmp(v, "svr2") || !strcmp(v, "svr3")
+					    || !strcmp(v, "sys5"))
 						std_eof_endif = 0;
-					else if (!strcmp(v, "bsd3") || !strcmp(v, "3bsd")
-						 || !strcmp(v, "4bsd")
-						 || !strncmp(v, "bsd4", 4)
-						 || !strncmp(v, "4.", 2))
+					/* 4.2BSD and everything after it: the check */
+					else if (!strcmp(v, "bsd42") || !strcmp(v, "4.2")
+						 || !strcmp(v, "4.2bsd")
+						 || !strcmp(v, "bsd43") || !strcmp(v, "4.3")
+						 || !strcmp(v, "4.3bsd")
+						 || !strcmp(v, "bsd43tahoe")
+						 || !strcmp(v, "tahoe")
+						 || !strcmp(v, "bsd43reno")
+						 || !strcmp(v, "reno")
+						 || !strcmp(v, "bsd43quasijarus")
+						 || !strcmp(v, "quasijarus")
+						 || !strcmp(v, "net1") || !strcmp(v, "net2")
+						 || !strcmp(v, "bsd44") || !strcmp(v, "4.4")
+						 || !strcmp(v, "4.4bsd")
+						 || !strcmp(v, "bsd44lite1")
+						 || !strcmp(v, "bsd44lite2")
+						 || !strcmp(v, "ultrix")
+						 || !strncmp(v, "netbsd", 6)
+						 || !strncmp(v, "openbsd", 7))
 						std_eof_endif = 1;
 					else {
 						pperror("unknown --std=%s", v);
