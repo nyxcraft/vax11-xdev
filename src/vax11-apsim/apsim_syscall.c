@@ -668,6 +668,39 @@ static const struct sremap KnetbsdRemap[] = {
 	{ 0, 0, 0 }
 };
 
+/* Calls 4.4 (and NetBSD, which inherited from here) share with Net/2 -- the
+ * socket low-cluster, the reinstated euid/egid, __getlogin, and the B44()
+ * handlers for numbers whose earlier meaning was unrelated.  Listed in both the
+ * K44 and Net/2 tables below (they diverge only on the entries after this). */
+#define K44_SHARED \
+	R(27,113), R(28,114), R(29,125), R(30,99), R(31,141), R(32,150), /* sockets */ \
+	R(25,24), R(43,47), R(49,NBSYS(49)), /* geteuid/getegid/getlogin */ \
+	R(13,B44(13)), R(34,B44(34)), R(35,B44(35)), R(45,B44(45)), R(46,B44(46)), \
+	R(48,B44(48)), R(52,B44(52)), R(53,B44(53)), R(111,B44(111)), R(148,B44(148)), \
+	R(155,B44(155)), R(157,B44(157)), R(158,B44(158)), R(161,B44(161)), \
+	R(7,B44(7)), R(56,B44(56)), R(65,B44(65)), \
+	R(171,52) /* shmsys (Lite1==SVR2 52); Lite2's 171 handled before the table */
+
+/* 4.4BSD.  The shared core plus the calls that moved UP to carry the 96-byte
+ * struct stat (188-190) and the quad length (200/201), and the reinstated
+ * rlimit/getdirentries numbers. */
+static const struct sremap K44Remap[] = {
+	K44_SHARED,
+	RS(188,38), RS(189,62), RS(190,40),   /* stat/fstat/lstat -> 96-byte */
+	RQ(200,129), RQ(201,130),             /* truncate/ftruncate quad     */
+	R(194,144), R(195,145), R(196,164),   /* get/setrlimit, getdirentries*/
+	{ 0, 0, 0 }
+};
+
+/* 4.3BSD-Net/2: the shared core, but it PREDATES the 188-204 move (stat/lseek/
+ * mmap keep their 4.3 numbers+shapes), and instead carries getkerninfo(63),
+ * the 6-arg 32-bit-offset mmap at 71, getdirentries(156) and async_daemon(160). */
+static const struct sremap Knet2Remap[] = {
+	K44_SHARED,
+	R(63, B44(63)), R(71, 197), R(156, 164), R(160, B44(160)),
+	{ 0, 0, 0 }
+};
+
 /* The session login name the guest sees (NetBSD __getlogin/__setlogin).  A real
  * kernel keeps this per session, set by login(1); apsim seeds it from the
  * environment -- APSIM_LOGIN, else LOGNAME/USER, else the host login name -- and
@@ -792,104 +825,14 @@ do_syscall(uint32_t code, uint32_t argbase)
 	 * through to the canonical switch unchanged -- 92 of the 137 entries.
 	 */
 
-	if (K44 || Knet2) {
-		switch (code) {
-			/* sockets: 4.4 put these where V7 kept alarm/fstat/pause/
-			 * utime/stty/gtty.  Same destinations NetBSD uses, because
-			 * NetBSD inherited the numbering from here.
-			 */
-			case 27: code = 113; break; /* recvmsg     */
-			case 28: code = 114; break; /* sendmsg     */
-			case 29: code = 125; break; /* recvfrom    */
-			case 30: code = 99;  break; /* accept      */
-			case 31: code = 141; break; /* getpeername */
-			case 32: code = 150; break; /* getsockname */
+	if (K44) {
+		if (K44lite2 && code == 171)
+			code = B44(171); /* Lite2 split shmsys out of 171 */
 
-			/* moved up to carry the 96-byte struct stat.  Same operation
-			 * as 38/40/62, different marshalling -- hence a flag rather
-			 * than three more cases.  Net/2 predates the move and keeps
-			 * all of these at their 4.3 numbers with the 4.3 shapes.
-			 */
-			case 188: if (Knet2) break; code = 38; K44stat = 1; break; /* stat  */
-			case 189: if (Knet2) break; code = 62; K44stat = 1; break; /* fstat */
-			case 190: if (Knet2) break; code = 40; K44stat = 1; break; /* lstat */
-
-			/* ...and these to carry a quad length where 129/130 took a
-			 * long.  Only the argument fetch differs.
-			 */
-			case 200: if (Knet2) break; code = 129; K44quad = 1; break; /* truncate  */
-			case 201: if (Knet2) break; code = 130; K44quad = 1; break; /* ftruncate */
-
-			/* Net/2 only.  getdirentries had not yet moved to 196, and
-			 * 156 is the number Ultrix spends on semget; getkerninfo is
-			 * 4.3-Reno's sysctl precursor, which 4.4 replaced outright.
-			 */
-			case 63:  /* getkerninfo (SysIII 63 = ulimit)   */
-			case 71:  /* mmap -- 6 args and a 32-bit offset */
-			case 156: /* getdirentries (Ultrix 156 = semget) */
-			case 160: /* async_daemon [NFS]                 */
-				if (!Knet2)
-					break;
-
-				/* 197's body reads addr/len/prot/flags/fd and
-				 * never the offset, so Net/2's six arguments
-				 * line up with it exactly. */
-				code = code == 63    ? B44(63)
-				       : code == 71  ? 197
-				       : code == 156 ? 164
-						     : B44(160);
-				break;
-
-			/* reinstated on numbers 4.3 had retired as "old".  apsim
-			 * keeps one uid and one gid, so the effective ids are the
-			 * real ones and these reach getuid/getgid.
-			 */
-			case 25: code = 24; break; /* geteuid (4.3 25 = old stime) */
-			case 43: code = 47; break; /* getegid (4.3 43 = times)     */
-
-			/* moved, unchanged in shape */
-			case 194: if (Knet2) break; code = 144; break; /* getrlimit */
-			case 195: if (Knet2) break; code = 145; break; /* setrlimit */
-			case 196: if (Knet2) break; code = 164; break; /* getdirentries -- 164 already
-						      * serves the snapshot with a
-						      * basep, the same contract */
-			case 49:  code = NBSYS(49); break; /* getlogin: the call
-							    * NetBSD kept at this
-							    * number is 4.4's */
-
-			/* Numbers whose earlier meaning is unrelated, and where
-			 * running the old handler would do something plausible and
-			 * wrong rather than fail -- 46 would call setgid() with
-			 * sigaction's arguments.  These go to synthetic codes so the
-			 * two meanings cannot be confused, and are implemented at
-			 * B44(n) below.
-			 */
-			case 13:  code = B44(13);  break; /* fchdir   (V7 13 = time)  */
-			case 34:  code = B44(34);  break; /* chflags  (V7 34 = nice)  */
-			case 35:  code = B44(35);  break; /* fchflags (V7 35 = ftime) */
-			case 45:  code = B44(45);  break; /* ktrace  (SVR2 45 = lock) */
-			case 46:  code = B44(46);  break; /* sigaction  (46 = setgid) */
-			case 48:  code = B44(48);  break; /* sigprocmask (48 = ssig)  */
-			case 52:  code = B44(52);  break; /* sigpending (52 = shmsys) */
-			case 53:  code = B44(53);  break; /* sigaltstack(53 = semsys) */
-			case 111: code = B44(111); break; /* sigsuspend (= sigpause)  */
-			case 148: code = B44(148); break; /* quotactl (= setquota)    */
-			case 155: code = B44(155); break; /* nfssvc   [Ultrix 155]    */
-			case 157: code = B44(157); break; /* statfs   [Ultrix 157]    */
-			case 158: code = B44(158); break; /* fstatfs  (= uname)       */
-			case 161: code = B44(161); break; /* getfh    (= lockf)       */
-			case 7:   code = B44(7);   break; /* wait4    (4.1 7 = wait)  */
-			case 56:  code = B44(56);  break; /* revoke   (4.1 56 = ?)    */
-			case 65:  code = B44(65);  break; /* msync    (4.3 65 = mremap) */
-
-			/* shmsys: Lite1 multiplexes it at 171, which is exactly the
-			 * SVR2 call apsim implements at 52.  Lite2 dropped 171 and
-			 * split it into shmat/shmctl/shmdt/shmget at 228-231, so
-			 * under Lite2 the number means nothing at all.
-			 */
-			case 171: code = K44lite2 ? B44(171) : 52; break;
-		}
+		code = sremap_apply(K44Remap, code, &K44stat, &K44quad);
 	}
+	else if (Knet2)
+		code = sremap_apply(Knet2Remap, code, &K44stat, &K44quad);
 
 	switch (code) {
 
