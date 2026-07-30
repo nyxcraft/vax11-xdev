@@ -469,7 +469,8 @@ void sig_pipe_init(void);
 void put_guest_stat(uint32_t dst, struct stat *st);
 void put_guest_stat42(uint32_t d, struct stat *st);
 void put_guest_stat_obsd64(uint32_t d, struct stat *st);
-void put_guest_stat_obsd(uint32_t d, struct stat *st); /* picks 96/128 by Kobsd64 */
+void put_guest_stat_obsd32(uint32_t d, struct stat *st);
+void put_guest_stat_obsd(uint32_t d, struct stat *st); /* picks 112/128 by Kobsd64 */
 void put_guest_stat_nb30(uint32_t d, struct stat *st); /* NetBSD COMPAT_30 (278-280) */
 void put_guest_stat44(uint32_t d, struct stat *st);
 void put_guest_statfs44(uint32_t d, const struct statvfs *sv);

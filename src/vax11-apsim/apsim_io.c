@@ -1406,16 +1406,47 @@ put_guest_stat_obsd64(uint32_t d, struct stat *st)
 	/* st_flags/st_gen/__st_birthtim left zero */
 }
 
+/* OpenBSD 2.7-5.4 struct stat (32-bit time_t): 112 bytes.  NOT 4.4's 96-byte
+ * layout -- OpenBSD widened mode_t/nlink_t to 32 bits and inserted st_lspare0
+ * after st_rdev, so every field from st_nlink on sits at a different offset
+ * (from OpenBSD 5.4 sys/sys/stat.h + _types.h: dev/ino/mode/nlink/uid/gid =
+ * u32, time_t = i32, off_t/blkcnt = i64).  st_mode still lands at 8 by
+ * coincidence -- which is why stat() "worked" while st_blksize (here 72, in
+ * 4.4 64) read back zero and starved opendir()'s read buffer. */
+void
+put_guest_stat_obsd32(uint32_t d, struct stat *st)
+{
+	int i;
+
+	for (i = 0; i < 112; i += 4)
+		w32(d + i, 0);
+	w32(d + 0,  (uint32_t)st->st_dev);
+	w32(d + 4,  (uint32_t)st->st_ino);
+	w32(d + 8,  st->st_mode);
+	w32(d + 12, st->st_nlink);
+	w32(d + 16, st->st_uid);
+	w32(d + 20, st->st_gid);
+	w32(d + 24, (uint32_t)st->st_rdev);
+	/* st_lspare0 @28 stays zero */
+	w32(d + 32, (uint32_t)st->st_atime);	 /* st_atim {sec@32, nsec@36} */
+	w32(d + 40, (uint32_t)st->st_mtime);	 /* st_mtim {sec@40, nsec@44} */
+	w32(d + 48, (uint32_t)st->st_ctime);	 /* st_ctim {sec@48, nsec@52} */
+	w32(d + 56, (uint32_t)st->st_size);	 /* off_t, quad */
+	w32(d + 64, (uint32_t)((st->st_size + 511) / 512)); /* st_blocks, quad */
+	w32(d + 72, st->st_blksize ? (uint32_t)st->st_blksize : 1024);
+	/* st_flags@76, st_gen@80, st_lspare1@84, __st_birthtim@88, st_qspare@96 zero */
+}
+
 /* The OpenBSD stat shaped-writer: pick the layout by era, not by a remapped
- * syscall number.  2.7-5.4's struct stat is byte-identical to 4.4's 96-byte
- * one; 5.5+ (Kobsd64) is the 128-byte 64-bit-time layout above. */
+ * syscall number.  2.7-5.4 is the 112-byte 32-bit-time layout above; 5.5+
+ * (Kobsd64) is the 128-byte 64-bit-time layout. */
 void
 put_guest_stat_obsd(uint32_t d, struct stat *st)
 {
 	if (Kobsd64)
 		put_guest_stat_obsd64(d, st);
 	else
-		put_guest_stat44(d, st);
+		put_guest_stat_obsd32(d, st);
 }
 
 /* 4.4BSD struct statfs, for statfs(157)/fstatfs(158).  256 bytes with
