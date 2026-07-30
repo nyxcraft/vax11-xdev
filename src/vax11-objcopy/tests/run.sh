@@ -1,7 +1,7 @@
 #!/bin/sh
 here=$(cd "$(dirname "$0")" && pwd); BIN="$here/../../../bin"
 OC="$BIN/vax11-objcopy" OD="$BIN/vax11-objdump" NM="$BIN/vax11-nm"
-AS="$BIN/vax11-as" DAS="$BIN/vax11-das"
+AS="$BIN/vax11-as" DAS="$BIN/vax11-das" ST="$BIN/vax11-strip"
 fail=0; tmp=$(mktemp -d) || exit 1; trap 'rm -rf "$tmp"' EXIT
 ok()  { printf '%-11s ok    %s\n' "$1" "$2"; }
 bad() { printf '%-11s FAIL  %s\n' "$1" "$2"; fail=1; }
@@ -130,6 +130,31 @@ if command -v readelf >/dev/null 2>&1; then
 	else
 		printf '%-11s skip  no pc-relative record in the fixture\n' addend
 	fi
+fi
+
+# ---- 11: ELF input -- -S removes the symbol table, matching vax11-strip -
+# $tmp/e.elf was produced above.  Editing an ELF means removing whole sections,
+# not rewriting an a.out header, and -S must produce exactly what vax11-strip
+# does, since the two share vaxelfstrip.h.
+"$OC" -S "$tmp/e.elf" "$tmp/e_S.elf"
+ns=$("$NM" "$tmp/e_S.elf" 2>/dev/null | wc -l)
+cp "$tmp/e.elf" "$tmp/e_strip.elf"; "$ST" "$tmp/e_strip.elf"
+{ [ "$ns" = 0 ] && cmp -s "$tmp/e_S.elf" "$tmp/e_strip.elf"; } \
+	&& ok elf-strip "-S stripped the ELF, byte-identical to vax11-strip" \
+	|| bad elf-strip "syms=$ns, or differs from vax11-strip"
+
+# ---- 12: -g on ELF keeps the symbol table (debug sections only) ---------
+"$OC" -g "$tmp/e.elf" "$tmp/e_g.elf"
+ng=$("$NM" "$tmp/e_g.elf" 2>/dev/null | wc -l)
+[ "$ng" -gt 0 ] && ok elf-g "-g keeps the symbol table on ELF" || bad elf-g "syms=$ng"
+
+# ---- 13: the host readelf still accepts the stripped ELF ----------------
+if command -v readelf >/dev/null 2>&1; then
+	readelf -a "$tmp/e_S.elf" >/dev/null 2>"$tmp/re"
+	[ ! -s "$tmp/re" ] && ok elf-valid "readelf accepts the stripped ELF, no warnings" \
+			   || bad elf-valid "readelf: $(head -1 "$tmp/re")"
+else
+	printf '%-11s skip  no host readelf\n' elf-valid
 fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

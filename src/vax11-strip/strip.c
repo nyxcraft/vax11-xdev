@@ -4,17 +4,22 @@
  *
  * usage: vax11-strip [-d] [-x] file ...
  *          -d  discard only the debugger entries, keep the symbols
- *          -x  discard local symbols, keep the globals
+ *          -x  discard local symbols, keep the globals (a.out only)
  *
- * Stripping is not truncation.  a_syms and the relocation sizes are part of the
- * header, and the text/data that follow are located by them; a stripped file
- * whose header still claims 400 bytes of symbols sends every reader past the
- * end.  So the header is rewritten as the bytes are dropped, and the two a.out
- * flavours differ in where those fields live -- System III spends bytes 2..3 on
- * a_stamp where BSD's magic is four bytes wide.
+ * For a.out, stripping is not truncation.  a_syms and the relocation sizes are
+ * part of the header, and the text/data that follow are located by them; a
+ * stripped file whose header still claims 400 bytes of symbols sends every
+ * reader past the end.  So the header is rewritten as the bytes are dropped,
+ * and the two a.out flavours differ in where those fields live -- System III
+ * spends bytes 2..3 on a_stamp where BSD's magic is four bytes wide.  A 0413
+ * object keeps its 1024-byte text offset: that is a load-time promise about
+ * page alignment, not a consequence of what follows the header.
  *
- * A 0413 object keeps its 1024-byte text offset: that is a load-time promise
- * about page alignment, not a consequence of what follows the header.
+ * For ELF, stripping means removing whole sections -- the static symbol table
+ * (.symtab/.strtab) and the debug sections -- and rebuilding the section header
+ * table around the gap; the loaded image, and so the program headers, are left
+ * exactly where they were.  That code is shared with vax11-objcopy in
+ * vaxelfstrip.h so the two agree.
  */
 #include <sys/stat.h>
 #include <errno.h>
@@ -25,6 +30,7 @@
 #include <unistd.h>
 
 #include "vaxobj.h"
+#include "vaxelfstrip.h"
 
 static const char *Prog = "vax11-strip";
 static int Dflag, Xflag;
@@ -49,6 +55,27 @@ ple32(unsigned char *p, uint32_t v)
 	p[1] = (unsigned char)(v >> 8);
 	p[2] = (unsigned char)(v >> 16);
 	p[3] = (unsigned char)(v >> 24);
+}
+
+/* Write `out' over `path' atomically, preserving the file's mode. */
+static void
+write_inplace(const char *path, const unsigned char *out, long outn, int mode)
+{
+	char tmp[1200];
+	FILE *o;
+
+	snprintf(tmp, sizeof tmp, "%s.strip.tmp", path);
+	o = fopen(tmp, "wb");
+
+	if (!o)
+		die("%s: %s", tmp, strerror(errno));
+
+	fwrite(out, 1, (size_t)outn, o);
+	fclose(o);
+	chmod(tmp, mode);
+
+	if (rename(tmp, path) != 0)
+		die("%s: %s", path, strerror(errno));
 }
 
 /* Keep this symbol?  -d keeps everything but debugger entries; -x keeps only
@@ -91,10 +118,41 @@ strip_one(const char *path)
 
 	fclose(f);
 
-	if (!vo_detect(d, n, &e) || e.fmt == VO_ELF32) {
-		fprintf(stderr, "%s: %s: %s\n", Prog, path,
-			e.fmt == VO_ELF32 ? "ELF32 -- not handled yet"
-					  : "not a VAX object");
+	if (!vo_detect(d, n, &e)) {
+		fprintf(stderr, "%s: %s: not a VAX object\n", Prog, path);
+		free(d);
+		return;
+	}
+
+	/* ELF is edited by removing whole sections, not by rewriting an a.out
+	 * header.  The default drops the symbol table and any debug sections;
+	 * -d drops only the debug sections (keeping .symtab).  -x -- keep the
+	 * globals -- would mean rebuilding .symtab, which is not done here. */
+	if (e.fmt == VO_ELF32) {
+		unsigned char *eo;
+		long eon;
+		int r;
+
+		if (Xflag) {
+			fprintf(stderr, "%s: %s: -x is not supported for ELF; "
+				"use plain strip (all symbols) or -d (debug "
+				"only)\n", Prog, path);
+			free(d);
+			return;
+		}
+
+		r = ves_strip(d, n, &e, Dflag ? VES_DEBUG : (VES_SYMBOLS | VES_DEBUG),
+			      &eo, &eon);
+
+		if (r < 0)
+			fprintf(stderr, "%s: %s: cannot strip this ELF\n", Prog,
+				path);
+		else if (r > 0) {
+			write_inplace(path, eo, eon, (int)(sb.st_mode & 07777));
+			free(eo);
+		}
+		/* r == 0: nothing to remove; leave the file and its mtime alone */
+
 		free(d);
 		return;
 	}
@@ -173,23 +231,7 @@ strip_one(const char *path)
 	ple32(out + 24, 0);
 	ple32(out + 28, 0);
 
-	{
-		char tmp[1200];
-		FILE *o;
-
-		snprintf(tmp, sizeof tmp, "%s.strip.tmp", path);
-		o = fopen(tmp, "wb");
-
-		if (!o)
-			die("%s: %s", tmp, strerror(errno));
-
-		fwrite(out, 1, (size_t)outn, o);
-		fclose(o);
-		chmod(tmp, sb.st_mode & 07777);
-
-		if (rename(tmp, path) != 0)
-			die("%s: %s", path, strerror(errno));
-	}
+	write_inplace(path, out, outn, (int)(sb.st_mode & 07777));
 
 	free(out);
 	free(syms);

@@ -1,65 +1,44 @@
-# vax11-nm
-
-Lists the symbols in a VAX object, or in every member of an archive, whichever
-personality built it.
-
-    vax11-nm [-agnoprux] file ...
-
-## Two a.out formats that look identical
-
-Both headers are 32 bytes. Both begin `0407`, `0410` or `0413`. What differs is
-everything after:
-
-| | BSD (4.0BSD–4.3BSD, Ultrix) | System III / V7 lineage |
-|---|---|---|
-| magic | a 4-byte `int`, so bytes 2–3 are **zero** | a 2-byte `short`, then `a_stamp` |
-| symbol entry | **12** bytes | **16** bytes |
-| the name | an index into a string table | **inside the entry**, 8 bytes |
-| string table | after the symbols, first longword is its length | none at all |
-
-Reading one as the other does not fail. It walks the table at the wrong stride
-and reads names out of a string table that is not there, which produces
-plausible garbage. So `vo_detect()` tests the stamp *and* checks that the
-symbol table divides by the stride and fits inside the file — and refuses when
-neither reading works, rather than picking one.
-
-No System III VAX object survives in any tree here — that distribution's
-shipped libraries are PDP-11 — so the test suite builds one by hand from its
-own `<a.out.h>`. It is the only way that path gets exercised.
-
-## Archives
-
-Every archive personality `vax11-ar` reads, `nm` walks, tagging each symbol
-with the member that defines it. The symbol directory itself is skipped: it is
-`ranlib`'s index, not a member with symbols of its own.
-
-    make check
-
-Nine checks, including all four archive layouts and the hand-built System III
-object.
-
----
-
 # vax11-strip
 
-Removes the symbol table and relocation, in place.
+Remove the symbol table (and, for a.out, the relocation) from a VAX object,
+whichever personality wrote it, in place.
 
     vax11-strip [-d] [-x] file ...
-      -d  discard only the debugger entries
-      -x  discard local symbols, keep the globals
+      -d  discard only the debug information, keep the symbol table
+      -x  discard local symbols, keep the globals (a.out only)
 
-**Stripping is not truncation.** `a_syms`, `a_trsize` and `a_drsize` are part
-of the header and everything after the text is found through them; a file whose
-header still claims 400 bytes of symbols sends every reader past the end. The
-header is rewritten as the bytes are dropped, and the test decodes it
-independently to require that `a_syms` is zero *and* the file is exactly
-text+data long.
+With no options it removes everything a finished program does not need to run.
 
-`-x` is the interesting mode: it rebuilds the string table, so every surviving
-BSD entry has to be renumbered into it. An entry still pointing into the old
-table usually lands on a valid string — just the wrong one — so the test checks
-the names that come back, not merely that names come back. System III entries
-need none of this, because the name travels inside the entry.
+**a.out — a header poke, not a truncation.** `a_syms`, `a_trsize` and `a_drsize`
+are header fields, and everything after the text+data image is found through
+them; the full strip zeroes those three and truncates at the end of data, so the
+symbol table, string table and relocation fall off together. Because it never
+reads a symbol it strips both a.out flavours (inline-name and string-table)
+identically. A `0413` object keeps its 1024-byte text offset, and an
+already-stripped file is left untouched.
 
-A `0413` object keeps its 1024-byte text offset: that is a load-time promise
-about page alignment, not a consequence of what follows the header.
+**ELF — remove whole sections, move nothing loaded.** The static
+`.symtab`/`.strtab` and the debug sections go and the section header table is
+rebuilt around the gap, but nothing allocated is dropped or moved — the dynamic
+`.dynsym`/`.dynstr` and `.rela.*` a shared object needs at run time all stay, and
+the program headers are left exactly where they were. So a stripped binary is
+smaller, symbol-free, and still runs — verified by running one under apsim. This
+ELF removal is the same code `vax11-objcopy -S` uses (`../common/vaxelfstrip.h`),
+so the two are byte-identical.
+
+## Documentation
+
+- **[User guide](docs/user-guide.md)** — the modes, what each removes for a.out
+  vs ELF, what it reads, and examples.
+- **[Design](docs/design.md)** — the a.out header rewrite and `-x` string-table
+  renumber, the ELF section surgery and its "never move a loaded byte" rule, the
+  shared-with-objcopy code, the option provenance, and how it is tested.
+
+## Build and test
+
+    make          # builds ../../bin/vax11-strip
+    make check    # 12 checks: both a.out personalities, -x/-d, and ELF --
+                  # stripped in place, readelf-clean, and run under apsim
+
+Format detection and the header fields come from the shared `../common/vaxobj.h`;
+the ELF section removal is `../common/vaxelfstrip.h`, shared with `vax11-objcopy`.

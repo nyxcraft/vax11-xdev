@@ -4,7 +4,7 @@ include ../common/config.mk
 CFLAGS = $(OPT) $(COMPAT) -I$(COMMON)
 TARGET = $(BIN)/vax11-strip
 
-DEPS = strip.c $(COMMON)/vaxobj.h
+DEPS = strip.c $(COMMON)/vaxobj.h $(COMMON)/vaxelfstrip.h
 
 all: $(TARGET)
 

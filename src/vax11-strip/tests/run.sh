@@ -3,6 +3,7 @@
 here=$(cd "$(dirname "$0")" && pwd)
 BIN="$here/../../../bin"
 ST="$BIN/vax11-strip" NM="$BIN/vax11-nm" AS="$BIN/vax11-as" DAS="$BIN/vax11-das"
+OC="$BIN/vax11-objcopy" APSIM="$BIN/vax11-apsim"
 fail=0
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
@@ -100,6 +101,70 @@ n=$("$NM" "$tmp/sys3.o" 2>/dev/null | wc -l)
 cp "$tmp/a.o" "$tmp/c.o"; "$ST" "$tmp/c.o"
 cmp -s "$tmp/a.o" "$tmp/c.o" && ok twice "an already-stripped file is left alone" \
 			     || bad twice "the file changed on a second strip"
+
+# ---- 8: -d keeps the symbols, dropping only debugger entries ------------
+# The fixture has no STAB entries, so -d must keep every symbol: the point is
+# that -d is not the full strip.
+cp "$tmp/s.o" "$tmp/dd.o"; "$ST" -d "$tmp/dd.o"
+nb=$("$NM" "$tmp/s.o" | wc -l); na=$("$NM" "$tmp/dd.o" 2>/dev/null | wc -l)
+{ [ "$na" = "$nb" ] && [ "$na" -gt 0 ]; } \
+	&& ok debug "-d kept all $na symbols (no debug entries to drop)" \
+	|| bad debug "before $nb, after $na"
+
+# ---- 9: ELF -- strip removes the symbol table, output stays valid -------
+# Built here by converting the a.out fixture to ELF, so the check needs no
+# external binary.  strip removes .symtab/.strtab (and the now-orphaned
+# relocation) and rebuilds the section table; nm must find nothing and the host
+# readelf must still accept the result.
+"$OC" -O elf32-vax "$tmp/s.o" "$tmp/e.elf" 2>/dev/null
+cp "$tmp/e.elf" "$tmp/es.elf"; "$ST" "$tmp/es.elf"
+ns=$("$NM" "$tmp/es.elf" 2>/dev/null | wc -l)
+gone=$(readelf -SW "$tmp/es.elf" 2>/dev/null | grep -cE '\.symtab|\.strtab')
+if command -v readelf >/dev/null 2>&1; then
+	readelf -a "$tmp/es.elf" >/dev/null 2>"$tmp/re"
+	{ [ "$ns" = 0 ] && [ "$gone" = 0 ] && [ ! -s "$tmp/re" ]; } \
+		&& ok elf "symbol table removed, section table rebuilt, readelf clean" \
+		|| bad elf "syms=$ns symtab/strtab=$gone readelf=$(wc -l <"$tmp/re" 2>/dev/null)"
+else
+	{ [ "$ns" = 0 ] && [ "$gone" = 0 ]; } \
+		&& ok elf "symbol table removed, section table rebuilt" || bad elf "syms=$ns"
+fi
+
+# ---- 10: -d on ELF keeps the symbol table (debug only) ------------------
+cp "$tmp/e.elf" "$tmp/ed.elf"; "$ST" -d "$tmp/ed.elf"
+nd=$("$NM" "$tmp/ed.elf" 2>/dev/null | wc -l)
+[ "$nd" -gt 0 ] && ok elf-d "-d keeps the symbol table on ELF" || bad elf-d "syms=$nd"
+
+# ---- 11: -x is refused on ELF, and the file is left untouched -----------
+cp "$tmp/e.elf" "$tmp/ex.elf"
+err=$("$ST" -x "$tmp/ex.elf" 2>&1)
+{ echo "$err" | grep -q 'not supported for ELF' && cmp -s "$tmp/e.elf" "$tmp/ex.elf"; } \
+	&& ok elf-x "-x refused on ELF, file unchanged" || bad elf-x "[$err]"
+
+# ---- 12: a real linked ELF strips cleanly and still runs ----------------
+# The conv-ELF above is relocatable; this is the linked-executable path, where
+# the dynamic .dynsym/.dynstr/.rela.* are allocated and must survive.  When the
+# NetBSD sets and apsim are present, the stripped binary is also run under apsim
+# and its output compared to the original -- the proof that the loaded image is
+# untouched.
+E="$here/../../vax11-apsim/tests/netbsd/nbsets/root/bin/cat"
+R="$here/../../vax11-apsim/tests/netbsd/nbsets/root"
+if [ -f "$E" ]; then
+	cp "$E" "$tmp/cat"; "$ST" "$tmp/cat"
+	rs=$("$NM" "$tmp/cat" 2>/dev/null | wc -l)
+	sm=$(stat -c%s "$E"); st=$(stat -c%s "$tmp/cat")
+	run=skip
+	if [ -x "$APSIM" ] && [ -f "$R/libexec/ld.elf_so" ] && [ -f "$R/etc/shells" ]; then
+		a=$(APSIM_ROOT="$R" timeout 20 "$APSIM" "$E" /etc/shells 2>/dev/null)
+		b=$(APSIM_ROOT="$R" timeout 20 "$APSIM" "$tmp/cat" /etc/shells 2>/dev/null)
+		{ [ -n "$a" ] && [ "$a" = "$b" ]; } && run=yes || run=no
+	fi
+	{ [ "$rs" = 0 ] && [ "$st" -lt "$sm" ] && [ "$run" != no ]; } \
+		&& ok elf-real "real binary: symbols gone, $sm->$st bytes, runs under apsim ($run)" \
+		|| bad elf-real "syms=$rs size $sm->$st run=$run"
+else
+	printf '%-11s skip  no NetBSD sets fetched\n' elf-real
+fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"
 exit $fail

@@ -4,7 +4,7 @@ include ../common/config.mk
 CFLAGS = $(OPT) $(COMPAT) -I$(COMMON)
 TARGET = $(BIN)/vax11-objcopy
 
-DEPS = objcopy.c $(COMMON)/vaxobj.h $(COMMON)/vaxar.h
+DEPS = objcopy.c $(COMMON)/vaxobj.h $(COMMON)/vaxar.h $(COMMON)/vaxelfw.h $(COMMON)/vaxelfstrip.h
 
 all: $(TARGET)
 

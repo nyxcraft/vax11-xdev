@@ -2,10 +2,13 @@
  * vax11-objcopy -- copy a VAX object, optionally into the other personality.
  *
  * usage: vax11-objcopy [-O FORMAT] [-S] [-g] [-j SEG] in [out]
- *          -O a.out-bsd | a.out-sys3 | binary
- *          -S  drop the symbol table and relocation
- *          -g  drop only the debugger entries
+ *          -O a.out-bsd | a.out-sys3 | elf32-vax | binary
+ *          -S  drop the symbol table and relocation (ELF: .symtab + debug)
+ *          -g  drop only the debugger entries (ELF: the debug sections)
  *          -j text | data     write just that segment, raw
+ *
+ * For an ELF input only -S and -g apply, and they remove whole sections rather
+ * than rewriting an a.out header -- the same code vax11-strip uses (vaxelfstrip.h).
  *
  * The interesting operation is -O between the two a.out flavours, because they
  * disagree about the two things an object is mostly made of:
@@ -30,6 +33,7 @@
 
 #include "vaxobj.h"
 #include "vaxelfw.h"
+#include "vaxelfstrip.h"
 
 static const char *Prog = "vax11-objcopy";
 static int Sflag, Gflag;
@@ -130,8 +134,52 @@ main(int argc, char **argv)
 	if (!vo_detect(d, n, &e))
 		die("%s: not a VAX object", in);
 
-	if (e.fmt == VO_ELF32)
-		die("%s: ELF32 -- not handled yet", in);
+	/* ELF input is edited by removing whole sections: -S drops the symbol
+	 * table and the debug sections, -g drops only the debug sections.  The
+	 * a.out-shaped conversions below (-O, -j) do not apply to it.  The
+	 * removal is shared with vax11-strip in vaxelfstrip.h. */
+	if (e.fmt == VO_ELF32) {
+		unsigned char *eo = d;
+		long eon = n;
+		int allocd = 0;
+		char tmp[1200];
+		FILE *o;
+
+		if (Ofmt || Jseg)
+			die("%s: ELF input: only -S and -g are supported", in);
+
+		if (Sflag || Gflag) {
+			int r = ves_strip(d, n, &e,
+					  Sflag ? (VES_SYMBOLS | VES_DEBUG)
+						: VES_DEBUG, &eo, &eon);
+
+			if (r < 0)
+				die("%s: cannot strip this ELF", in);
+
+			if (r == 0)
+				eo = d, eon = n; /* nothing to remove: copy through */
+			else
+				allocd = 1;
+		}
+
+		snprintf(tmp, sizeof tmp, "%s.objcopy.tmp", dst);
+
+		if (!(o = fopen(tmp, "wb")))
+			die("%s: %s", tmp, strerror(errno));
+
+		fwrite(eo, 1, (size_t)eon, o);
+		fclose(o);
+		chmod(tmp, sb.st_mode & 07777);
+
+		if (rename(tmp, dst) != 0)
+			die("%s: %s", dst, strerror(errno));
+
+		if (allocd)
+			free(eo);
+
+		free(d);
+		return 0;
+	}
 
 	/* -j and -O binary both mean "just the bytes", which needs no header at
 	 * all and so short-circuits everything below. */
