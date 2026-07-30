@@ -242,7 +242,7 @@
 				break;
 			}
 
-			if (top == 1 && sub == 81) { /* CTL_KERN.KERN_ARND -> random bytes (stack guard) */
+			if (top == 1 && (sub == 81 || (Kopenbsd && sub == 37))) { /* CTL_KERN.KERN_ARND -> random bytes (stack guard); OpenBSD numbers it 37 */
 				for (i = 0; oldp && i < want; i++) {
 					sctl_seed = sctl_seed * 1103515245u + 12345u;
 					wb(oldp + i, (sctl_seed >> 16) & 0xff);
@@ -274,7 +274,7 @@
 				break;
 			}
 
-			if (top == 6 && (sub == 13 || sub == 14)) { /* ..._PHYSMEM64/USERMEM64 */
+			if (top == 6 && (sub == 13 || sub == 14 || (Kopenbsd && sub == 19))) { /* ..._PHYSMEM64/USERMEM64; OpenBSD HW_PHYSMEM64 = 19 */
 				if (oldp && want >= 8) {
 					w32(oldp, 64u * 1024 * 1024);
 					w32(oldp + 4, 0);
@@ -481,9 +481,13 @@
 			 * floating divide-by-zero became the fault the VAX requires.
 			 * NetBSD's values: FSCALE = 1<<FSHIFT = 2048, and ccpu is
 			 * exp(-1/20) in that scale = 0.95122942 * 2048 = 1948. */
-			if (top == 1 && (sub == 49 || sub == 50)) {
+			if (top == 1 && (sub == 49 || sub == 50 ||
+			    (Kopenbsd && (sub == 45 || sub == 46)))) {
+				/* OpenBSD numbers these FSCALE 46 / CCPU 45 */
+				int fscale = (sub == 49 || sub == 46);
+
 				if (oldp && want >= 4)
-					w32(oldp, sub == 49 ? 2048 : 1948);
+					w32(oldp, fscale ? 2048 : 1948);
 
 				if (oldlenp)
 					w32(oldlenp, 4);
@@ -584,6 +588,80 @@
 				/* sizing call: pad by one entry, as the kernel
 				* does, so ps's buffer absorbs new arrivals
 				*/
+
+				rv = 0;
+				break;
+			}
+
+			if (top == 1 && sub == 66) { /* KERN_PROC (OpenBSD): {op, arg, elemsz, count}
+							* -- the older struct kinfo_proc (608B); NetBSD
+							* uses KERN_PROC2(47) instead, so gate to OpenBSD
+							* and reply empty elsewhere.
+							*/
+				uint32_t op = nlen >= 3 ? r32(namep + 8) : 0;
+				uint32_t arg = nlen >= 4 ? r32(namep + 12) : 0;
+				uint32_t esz = nlen >= 5 ? r32(namep + 16) : KP_OBSD_SZ;
+				uint32_t cnt = nlen >= 6 ? r32(namep + 20) : ~0u;
+				static struct hostproc hp[128];
+				int n, k, m = 0;
+
+				if (!Kopenbsd) {
+					if (oldlenp)
+						w32(oldlenp, 0);
+
+					rv = 0;
+					break;
+				}
+
+				if (esz == 0 || esz > 4096) {
+					e = EINVAL;
+					break;
+				}
+
+				n = hostproc_scan(hp, 128);
+
+				for (k = 0; k < n; k++) {
+					struct hostproc *h = &hp[k];
+					int keep = 1;
+
+					switch (op) {
+						case 1:
+							keep = ((uint32_t)h->pid == arg);
+							break; /* PID */
+						case 2:
+							keep = ((uint32_t)h->pgrp == arg);
+							break; /* PGRP */
+						case 3:
+							keep = ((uint32_t)h->sess == arg);
+							break; /* SESSION */
+						case 4:
+							keep = (arg == 0xffffffffu) ? (h->tty == 0)
+											: ((uint32_t)h->tty == arg);
+							break; /* TTY; NODEV */
+						case 5:
+						case 6:
+							keep = (arg == (uint32_t)Guid);
+							break; /* UID/RUID */
+						default:
+							break; /* ALL / KTHREAD */
+					}
+
+					if (!keep)
+						continue;
+
+					if (oldp && (uint32_t)(m + 1) * esz <= want && (!cnt || (uint32_t)m < cnt))
+						kp_fill_obsd(oldp + (uint32_t)m * esz, h, esz);
+
+					m++;
+				}
+
+				if (oldp && cnt && (uint32_t)m > cnt)
+					m = cnt;
+
+				/* sizing call (NULL buffer) reports one extra entry's
+				 * worth, as the kernel pads for late arrivals */
+				if (oldlenp)
+					w32(oldlenp, (uint32_t)m * esz + (oldp ? 0 : esz));
 
 				rv = 0;
 				break;

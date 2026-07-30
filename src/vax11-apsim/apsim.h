@@ -172,6 +172,7 @@ union semun_h {
 #define KQ_MAX 8
 #define KQEV_MAX 32
 #define KP2_SZ 680	   /* struct kinfo_proc2 size (KERN_PROC2) */
+#define KP_OBSD_SZ 608	   /* OpenBSD struct kinfo_proc size (KERN_PROC) */
 #define NB_STATVFS_SZ 3268 /* struct statvfs90 size */
 #define UL_FS_DATA_SZ 2560 /* Ultrix struct fs_data; its header pins the size */
 
@@ -455,6 +456,7 @@ void install_signal_handlers(void);
 void iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long int n);
 void ipcperm_g2h(uint32_t g, struct ipc_perm *p);
 void kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz);
+void kp_fill_obsd(uint32_t g, const struct hostproc *h, uint32_t elemsz);
 void lwp_fork_child_reset(void);
 void lwp_main_init(void);
 void lwp_poke(struct glwp *t);

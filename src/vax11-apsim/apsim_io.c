@@ -2271,3 +2271,110 @@ kp2_fill(uint32_t g, const struct hostproc *h, uint32_t elemsz)
 	KP2W(644, Ggid); /* p_svuid / p_svgid */
 #undef KP2W
 }
+
+/* OpenBSD KERN_PROC (1.66) hands back struct kinfo_proc, 608 bytes -- an older,
+ * smaller layout than NetBSD's kinfo_proc2 above, with different offsets (from
+ * OpenBSD 5.4 sys/sysctl.h; VAX 4-byte packing).  Same host source (hostproc),
+ * just a second marshaller.  ps reads p_uvalid to decide whether the u* time
+ * fields count, so it must be set or the TIME column stays blank. */
+void
+kp_fill_obsd(uint32_t g, const struct hostproc *h, uint32_t elemsz)
+{
+	uint32_t i;
+	long hz = sysconf(_SC_CLK_TCK);
+	static char zeros[KP_OBSD_SZ];
+
+	for (i = 0; i < elemsz; i += sizeof zeros)
+		guest_write(g + i, zeros, elemsz - i < sizeof zeros ? elemsz - i : sizeof zeros);
+
+#define KPW(off, v)                          \
+	do {                                 \
+		if ((off) + 4 <= elemsz)     \
+			w32(g + (off), (v)); \
+	}                                    \
+	while (0)
+
+	KPW(96,  h->tty ? 0x01 : 0);		    /* p_eflag: EPROC_CTTY  */
+	KPW(104, (h->tty ? 0x00000002 : 0) | 0x80); /* p_flag: P_CONTROLT|P_SINTR */
+	KPW(108, h->pid);
+	KPW(112, h->ppid);
+	KPW(116, h->sess);			    /* p_sid   */
+	KPW(120, h->pgrp);			    /* p__pgid */
+	KPW(124, h->tty ? h->pgrp : 0);		    /* p_tpgid */
+	KPW(128, Guid);				    /* p_uid   */
+	KPW(132, Guid);				    /* p_ruid  */
+	KPW(136, Ggid);				    /* p_gid   */
+	KPW(140, Ggid);				    /* p_rgid  */
+	KPW(144, Ggid);				    /* p_groups[0] */
+
+	if (208 + 2 <= elemsz)
+		w16(g + 208, 1);		    /* p_ngroups */
+
+	KPW(212, h->tty ? (uint32_t)h->tty : 0xffffffffu); /* p_tdev; NODEV if none */
+	KPW(220, hz > 0 ? (uint32_t)((h->utime + h->stime) / hz) : 0); /* p_rtime_sec */
+
+	if (304 < elemsz) {
+		unsigned char st;
+
+		switch (h->st) { /* SIDL..: R->onproc S/D/I->sleep T->stop Z->dead */
+			case 'R':
+				st = 7;
+				break;
+
+			case 'T':
+			case 't':
+				st = 4;
+				break;
+
+			case 'Z':
+				st = 5;
+				break;
+
+			default:
+				st = 3;
+				break;
+		}
+
+		wb(g + 304, st); /* p_stat */
+	}
+
+	if (307 < elemsz)
+		wb(g + 307, 20); /* p_nice = NZERO (else ps flags '<') */
+
+	if (312 < elemsz) {
+		uint32_t cl = (uint32_t)strlen(h->comm);
+
+		if (cl > 23)
+			cl = 23; /* KI_MAXCOMLEN-1 */
+
+		guest_write(g + 312, h->comm, cl);
+	}
+
+	if (400 + 4 <= elemsz) { /* p_uvalid + the u* timevals */
+		long bt = (long)time(0);
+		FILE *uf = fopen("/proc/uptime", "r");
+		double up = 0;
+
+		if (uf) {
+			if (fscanf(uf, "%lf", &up) != 1)
+				up = 0;
+
+			fclose(uf);
+		}
+
+		bt -= (long)up;
+		w32(g + 400, 1); /* p_uvalid (int64; low word nonzero) */
+		KPW(408, (uint32_t)(bt + (hz > 0 ? (long)(h->starttime / hz) : 0))); /* p_ustart_sec */
+		KPW(416, hz > 0 ? (uint32_t)(h->utime / hz) : 0);		 /* p_uutime_sec */
+		KPW(420, hz > 0 ? (uint32_t)((h->utime % hz) * (1000000 / hz)) : 0);
+		KPW(424, hz > 0 ? (uint32_t)(h->stime / hz) : 0);		 /* p_ustime_sec */
+		KPW(428, hz > 0 ? (uint32_t)((h->stime % hz) * (1000000 / hz)) : 0);
+	}
+
+	KPW(560, Guid); /* p_svuid */
+	KPW(564, Ggid); /* p_svgid */
+
+	if (568 < elemsz)
+		guest_write(g + 568, "native", 7); /* p_emul */
+#undef KPW
+}
