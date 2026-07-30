@@ -1,6 +1,6 @@
 #!/bin/sh
 here=$(cd "$(dirname "$0")" && pwd); BIN="$here/../../../bin"
-ED="$BIN/vax11-editobj" AS="$BIN/vax11-as" RO="$BIN/vax11-objread" DAS="$BIN/vax11-das"
+ED="$BIN/vax11-objedit" AS="$BIN/vax11-as" RO="$BIN/vax11-objread" DAS="$BIN/vax11-das"
 fail=0; tmp=$(mktemp -d) || exit 1; trap 'rm -rf "$tmp"' EXIT
 ok()  { printf '%-11s ok    %s\n' "$1" "$2"; }
 bad() { printf '%-11s FAIL  %s\n' "$1" "$2"; fail=1; }
@@ -74,6 +74,47 @@ if [ -f "$E" ]; then
 		|| bad elfguard "the ELF header was damaged"
 else
 	printf '%-11s skip  no NetBSD sets fetched\n' elf
+fi
+
+# ---- 8: --show does not require write permission -------------------------
+# It only reads, so a read-only file (a system binary, or anything not owned)
+# must still be inspectable -- no other reader here needs write access.
+cp "$tmp/s.o" "$tmp/ro.o"; chmod a-w "$tmp/ro.o"
+"$ED" --show "$tmp/ro.o" | grep -q 'a.out-bsd' \
+	&& ok showro "--show reads a read-only file" || bad showro "--show needs write access"
+chmod u+w "$tmp/ro.o"
+
+# ---- 9: a field that cannot apply is an error, not a silent no-op --------
+# --machine is an ELF field; on an a.out it cannot apply, and -- like the
+# a_stamp refusal -- that must be a nonzero exit so a script notices.
+cp "$tmp/s.o" "$tmp/x.o"
+"$ED" --machine 3 "$tmp/x.o" >/dev/null 2>&1 \
+	&& bad xflag "--machine on a.out returned success" \
+	|| ok xflag "--machine on a.out is reported and exits nonzero"
+
+# ---- 10: --entry touches only its own four bytes ------------------------
+# The premise is a poke: nothing outside the field may change.  a_entry is at
+# file offset 20..23, i.e. cmp's 1-based bytes 21..24.
+cp "$tmp/s.o" "$tmp/p.o"; "$ED" --entry 0x7fffffff "$tmp/p.o"
+diffs=$(cmp -l "$tmp/s.o" "$tmp/p.o" 2>/dev/null | awk '{print $1}' | tr '\n' ' ')
+outside=$(echo "$diffs" | tr ' ' '\n' | awk 'NF && ($1<21 || $1>24)' | tr '\n' ' ')
+{ [ -n "$diffs" ] && [ -z "$outside" ]; } \
+	&& ok poke "only the a_entry bytes changed ($diffs)" \
+	|| bad poke "changed a byte outside the field: [$outside]"
+
+# ---- 11: ELF edits read back through the host readelf -------------------
+# readelf reads the same bytes with no idea how they got there -- the strongest
+# witness that the field offsets are right.
+if [ -f "$E" ] && command -v readelf >/dev/null 2>&1; then
+	cp "$E" "$tmp/re.elf"; chmod u+w "$tmp/re.elf"
+	"$ED" --type 3 --machine 8 --entry 0x4321 "$tmp/re.elf" 2>/dev/null
+	o=$(readelf -hW "$tmp/re.elf" 2>/dev/null)
+	{ echo "$o" | grep -q 'DYN' && echo "$o" | grep -qi 'MIPS' \
+	  && echo "$o" | grep -q '0x4321'; } \
+		&& ok elfread "e_type/e_machine/e_entry read back by host readelf" \
+		|| bad elfread "readelf did not see the edits"
+else
+	printf '%-11s skip  no NetBSD sets fetched\n' elfread
 fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

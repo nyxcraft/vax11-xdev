@@ -1,10 +1,10 @@
 /*
- * vax11-editobj -- change header fields in place, in whichever personality the
+ * vax11-objedit -- change header fields in place, in whichever personality the
  * file is.
  *
- * usage: vax11-editobj [--entry N] [--magic N] [--stamp N]
+ * usage: vax11-objedit [--entry N] [--magic N] [--stamp N]
  *                      [--machine N] [--type N] [--osabi N] file ...
- *        vax11-editobj --show file ...
+ *        vax11-objedit --show file ...
  *
  * The premise, from elfedit, is that some header fields can be changed without
  * touching anything else: the byte is in a known place, nothing is computed
@@ -28,6 +28,12 @@
  * That distinction is the whole reason this is a separate tool from objcopy
  * rather than a flag on it: everything here is a poke, and a poke that would
  * relocate the file is not one.
+ *
+ * --show only reads, so it opens the file read-only and works on a file it may
+ * not write.  A field asked for that does not belong to the file's format
+ * (--machine on an a.out, --magic on an ELF) is reported and skipped, and makes
+ * the exit status nonzero -- a requested edit that did not happen is not a
+ * success -- while any applicable edits in the same run are still applied.
  */
 #include <sys/stat.h>
 #include <errno.h>
@@ -37,7 +43,7 @@
 
 #include "vaxobj.h"
 
-static const char *Prog = "vax11-editobj";
+static const char *Prog = "vax11-objedit";
 static long Entry = -1, Magic = -1, Stamp = -1, Machine = -1, Etype = -1, Osabi = -1;
 static int Show;
 
@@ -65,9 +71,12 @@ edit(const char *path)
 	unsigned char *d;
 	struct vo_exec e;
 	long n;
-	int dirty = 0;
+	int dirty = 0, badflag = 0;
 
-	if (stat(path, &sb) != 0 || !(f = fopen(path, "r+b"))) {
+	/* --show only reads, so open read-only for it -- otherwise a read-only
+	 * file (a system binary, or anything not owned) could not be inspected,
+	 * which no other reader here requires. */
+	if (stat(path, &sb) != 0 || !(f = fopen(path, Show ? "rb" : "r+b"))) {
 		fprintf(stderr, "%s: %s: %s\n", Prog, path, strerror(errno));
 		return 1;
 	}
@@ -118,9 +127,11 @@ edit(const char *path)
 		if (Entry >= 0)
 			ple32(d + 24, (uint32_t)Entry), dirty = 1;
 
-		if (Magic >= 0 || Stamp >= 0)
+		if (Magic >= 0 || Stamp >= 0) {
 			fprintf(stderr, "%s: %s: --magic and --stamp are a.out "
 				"fields; ELF has neither\n", Prog, path);
+			badflag = 1; /* a requested edit could not be applied */
+		}
 	}
 	else {
 		if (Magic >= 0) {
@@ -177,9 +188,11 @@ edit(const char *path)
 		if (Entry >= 0)
 			ple32(d + 20, (uint32_t)Entry), dirty = 1;
 
-		if (Machine >= 0 || Etype >= 0 || Osabi >= 0)
+		if (Machine >= 0 || Etype >= 0 || Osabi >= 0) {
 			fprintf(stderr, "%s: %s: --machine, --type and --osabi "
 				"are ELF fields\n", Prog, path);
+			badflag = 1; /* a requested edit could not be applied */
+		}
 	}
 
 	if (dirty) {
@@ -195,7 +208,7 @@ edit(const char *path)
 
 	fclose(f);
 	free(d);
-	return 0;
+	return badflag; /* nonzero if a cross-format field was asked for and skipped */
 }
 
 int
