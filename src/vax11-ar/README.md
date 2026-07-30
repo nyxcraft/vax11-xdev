@@ -12,12 +12,13 @@ different things.
     vax11-ar -i archive                 # identify the format and stop
 
 The classic `ar` key is the first word with modifiers glued on (`tv`, `xo`,
-`rc`); a leading `-` is tolerated. Operations: **r** replace/create, **q**
+`rcs`); a leading `-` is tolerated. Operations: **r** replace/merge, **q**
 quick-append, **d** delete, **m** move, **t** table, **p** print, **x** extract.
-Modifiers: **v** verbose, **o** restore mtime on extract, **a/b/i** position for
-`m`, **T** truncate long names instead of `#1/` (bsd-extended); **c/u/l/n/s** are
-accepted for command-line compatibility (see options, below). `-i` and `-f` are
-this tool's own, not classic keys.
+Modifiers: **v** verbose, **o** restore mtime on extract, **u** (with `r`)
+replace only if the file is newer, **s** (re)build the symbol table, **a/b/i**
+position new members relative to a name (for `r` and `m`), **T** truncate long
+names instead of `#1/` (bsd-extended); **c/l/n** are accepted for compatibility
+and do nothing. `-i` and `-f` are this tool's own, not classic keys.
 
 The format is **detected**, never declared. Every one of them is identifiable
 from its first bytes, so making the caller say would only create a way to be
@@ -98,7 +99,7 @@ been built on the PDP-11 side.) V7 is the same story: PDP-11, declined.
 
     make check
 
-Thirteen checks, all building their own archives so nothing depends on a vintage
+Sixteen checks, all building their own archives so nothing depends on a vintage
 tree being present. Several use the **host's** `ar(1)` as an independent witness:
 GNU `ar` writes the System V layout with a `//` string table (a path this tool
 reads but never itself produces), and it reads back the `#1/` bsd-extended and
@@ -115,18 +116,28 @@ trees (32V 17, 3BSD 163) GNU `ar` cannot read at all. Ultrix 4.5's `libc.a`
 lists the same 511 members, and an independent walk of 3BSD's `libI77.a`
 accounts for all 60888 bytes across 23 members.
 
+## The symbol table is ranlib's, and `ar` drives it
+
+`ar s` (and `ar rs`) rebuild the archive's index by running **`vax11-ranlib`** on
+the result — in whatever format the archive is, `__.SYMDEF` for the BSD forms and
+the big-endian `/` member for the SysV forms. This is the division of labour
+every one of these universes used, just wired the way round that suits a
+cross-toolchain: BSD historically had `ranlib` shell out to `ar` to splice in
+`__.SYMDEF`; here `ar` calls `ranlib`, which is where the object-symbol/`nlist`
+knowledge already lives. `ar` looks for a `vax11-ranlib` next to its own binary,
+then on `PATH`. Without `s`, a modifying op leaves no index (as GNU `ar` and BSD
+`ar` both do — you then run `ranlib`).
+
+`r` **merges**: it replaces a same-named member in place (under `u`, only if the
+file is newer), keeps the rest, and installs the new members at the `a`/`b`/`i`
+position or at the end — the classic walk-replace-install, expressed as one
+member list so every format merges identically. Verified against a real 276-member
+4.2BSD `libc.a`: replacing a member in place and re-indexing leaves the other 275
+byte-for-byte and the host `ar` reads the result unchanged.
+
 ## What is not here yet
 
-- **`r` replaces the whole archive**, it does not merge into an existing one:
-  `ar r lib.a a.o b.o` writes a fresh `lib.a`, so the `u` (update-only) modifier
-  has nothing to compare against and is accepted as a no-op. `q` (append to an
-  existing archive) and `d` (delete from one) *do* edit in place. Merge-`r` is
-  the main missing write mode.
-- **The symbol table is `ranlib`'s job, not `ar`'s.** `__.SYMDEF` / `/` are
-  recognised and skipped on read but never generated, so the `s` modifier is
-  accepted and does nothing — faithful to the BSD lineage (where `ranlib`
-  builds `__.SYMDEF`) but not to System V R2 or GNU/elftoolchain `ar`, where a
-  modifying op refreshes the `/` index itself. `vax11-ranlib` writes the table.
-- **`d`/`q` on the SysV formats are refused**, not half-done: their leading
-  string/symbol front-matter would need rebuilding, which belongs with the
-  symbol-table work above.
+- **`d`/`q` on the SysV formats are refused**, not half-done: quick-append and a
+  raw-slice delete would falsify the `//` string table and `/` index up front.
+  A SysV `d` is available the long way — `r` the members you want to a fresh
+  archive — and `rs` rebuilds the index. (`d`/`q` on the BSD forms edit in place.)

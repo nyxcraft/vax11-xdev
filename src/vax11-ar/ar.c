@@ -24,15 +24,20 @@
 #include <time.h>
 #include <unistd.h>
 #include <utime.h>
+#include <sys/wait.h>
 
 #include "vaxar.h"
 
 static const char *Prog = "vax11-ar";
+static const char *ArgV0 = "vax11-ar"; /* to find vax11-ranlib beside us */
 static int Verbose;
 static int Preserve; /* -o: restore each extracted file's modification time */
 static int Trunc;    /* -T: truncate a long name to 15 chars instead of "#1/"
 		      * (the BSD Net/2..4.4 meaning; GNU's thin-archive -T is a
 		      * different feature and is not emulated) */
+static int Update;   /* -u: for r, replace a member only if the file is newer */
+static int Mksym;    /* -s: (re)build the symbol table -- done by vax11-ranlib,
+		      * the way BSD's ranlib and ar have always split the work */
 
 static void
 die(const char *fmt, ...)
@@ -669,10 +674,13 @@ put_data(FILE *out, FILE *in, long size, const char *name)
 		fputc('\0', out);
 }
 
-/* The ASCII header again, but with the name supplied rather than derived, so
- * System V can pass "/17" and 4.4BSD can pass "#1/23". */
+/* The 60-byte ASCII header from explicit fields, so a caller can pass a derived
+ * name ("/17", "#1/23") and a member's own metadata regardless of whether it
+ * came from a stat or from an existing archive.  Fields are blank-padded and
+ * NOT NUL-terminated, so they are laid into a space-filled buffer with memcpy. */
 static void
-put_ascii_hdr(FILE *out, const char *name, struct stat *sb, long size)
+put_hdr_f(FILE *out, const char *name, long date, int uid, int gid,
+	  int mode, long size)
 {
 	char h[AR_HDRSZ];
 	char t[32];
@@ -681,18 +689,25 @@ put_ascii_hdr(FILE *out, const char *name, struct stat *sb, long size)
 
 	memset(h, ' ', AR_HDRSZ);
 	memcpy(h + ARH_NAME, name, nl > AR_NAMELEN ? AR_NAMELEN : nl);
-	n = snprintf(t, sizeof t, "%ld", (long)sb->st_mtime);
+	n = snprintf(t, sizeof t, "%ld", date);
 	memcpy(h + ARH_DATE, t, (size_t)n);
-	n = snprintf(t, sizeof t, "%u", (unsigned)sb->st_uid);
+	n = snprintf(t, sizeof t, "%u", (unsigned)uid);
 	memcpy(h + ARH_UID, t, (size_t)n);
-	n = snprintf(t, sizeof t, "%u", (unsigned)sb->st_gid);
+	n = snprintf(t, sizeof t, "%u", (unsigned)gid);
 	memcpy(h + ARH_GID, t, (size_t)n);
-	n = snprintf(t, sizeof t, "%o", (unsigned)(sb->st_mode & 07777));
+	n = snprintf(t, sizeof t, "%o", (unsigned)(mode & 07777));
 	memcpy(h + ARH_MODE, t, (size_t)n);
 	n = snprintf(t, sizeof t, "%ld", size);
 	memcpy(h + ARH_SIZE, t, (size_t)n);
 	memcpy(h + ARH_FMAG, AR_FMAG, 2);
 	fwrite(h, 1, AR_HDRSZ, out);
+}
+
+static void
+put_ascii_hdr(FILE *out, const char *name, struct stat *sb, long size)
+{
+	put_hdr_f(out, name, (long)sb->st_mtime, (int)sb->st_uid,
+		  (int)sb->st_gid, (int)sb->st_mode, size);
 }
 
 static const char *
@@ -746,151 +761,64 @@ put_bsdext(FILE *out, const char *path, struct stat *sb, FILE *in)
 	}
 }
 
+/* A member in memory: either a slice of an existing archive (data points into
+ * the file image, owned == NULL) or a file just read in (owned != NULL).  The
+ * whole write side works from an array of these, so create and merge share one
+ * code path and every format is produced the same way. */
+struct amemb {
+	char		name[256]; /* the undecorated member name */
+	long		date;
+	int		uid, gid, mode;
+	const unsigned char *data; /* payload only -- no header, no "#1/" prefix */
+	long		size;
+	unsigned char  *owned;	   /* free() this if non-NULL (a file read in) */
+};
+
 static void
-cmd_create_sysv(const char *arch, int argc, char **argv)
+amemb_read_file(struct amemb *m, const char *path)
 {
-	FILE *out;
-	long *stroff = NULL;
-	char *strtab = NULL;
-	long strlen_ = 0;
-	int i;
+	struct stat sb;
+	FILE *in = fopen(path, "rb");
+	long left;
 
-	/* Pass one: every name over 15 characters goes in the "//" member, and
-	 * its header carries "/<offset>" instead.  15 and not 16 because System
-	 * V terminates the name with a "/" inside the same 16 columns. */
-	stroff = calloc((size_t)argc ? (size_t)argc : 1, sizeof *stroff);
+	if (!in || fstat(fileno(in), &sb) != 0)
+		die("%s: %s", path, strerror(errno));
 
-	if (!stroff)
+	snprintf(m->name, sizeof m->name, "%s", basename_of(path));
+	m->date = (long)sb.st_mtime;
+	m->uid = (int)sb.st_uid;
+	m->gid = (int)sb.st_gid;
+	m->mode = (int)sb.st_mode;
+	m->size = (long)sb.st_size;
+	m->owned = malloc((size_t)(m->size ? m->size : 1));
+
+	if (!m->owned)
 		die("out of memory");
 
-	for (i = 0; i < argc; i++) {
-		const char *b = basename_of(argv[i]);
-		size_t nl = strlen(b);
+	m->data = m->owned;
 
-		stroff[i] = -1;
+	for (left = m->size; left > 0; ) {
+		size_t got = fread(m->owned + (m->size - left), 1, (size_t)left, in);
 
-		if (nl > AR_NAMELEN - 1) {
-			char *t = realloc(strtab, (size_t)strlen_ + nl + 2);
+		if (got == 0)
+			die("%s: short read", path);
 
-			if (!t)
-				die("out of memory");
-
-			strtab = t;
-			stroff[i] = strlen_;
-			memcpy(strtab + strlen_, b, nl);
-			strlen_ += (long)nl;
-			strtab[strlen_++] = '/';
-			strtab[strlen_++] = '\n';
-		}
+		left -= (long)got;
 	}
 
-	out = fopen(arch, "wb");
-
-	if (!out)
-		die("%s: %s", arch, strerror(errno));
-
-	fwrite(AR_MAGIC, 1, AR_SMAGIC, out);
-
-	if (strlen_) {
-		struct stat z;
-
-		memset(&z, 0, sizeof z);
-		put_ascii_hdr(out, AR_SYSV_STR, &z, strlen_);
-		fwrite(strtab, 1, (size_t)strlen_, out);
-
-		if (strlen_ & 1)
-			fputc('\n', out);
-	}
-
-	for (i = 0; i < argc; i++) {
-		struct stat sb;
-		FILE *in = fopen(argv[i], "rb");
-		char nm[24];
-
-		if (!in || stat(argv[i], &sb) != 0)
-			die("%s: %s", argv[i], strerror(errno));
-
-		if (stroff[i] >= 0)
-			snprintf(nm, sizeof nm, "/%ld", stroff[i]);
-		else
-			snprintf(nm, sizeof nm, "%s/", basename_of(argv[i]));
-
-		put_ascii_hdr(out, nm, &sb, (long)sb.st_size);
-		put_data(out, in, (long)sb.st_size, argv[i]);
-		fclose(in);
-
-		if (Verbose)
-			printf("a - %s\n", argv[i]);
-	}
-
-	free(stroff);
-	free(strtab);
-	fclose(out);
+	fclose(in);
 }
 
+/* Write a whole archive from the member array, in the requested format.  This
+ * is the one place bytes are laid down, so create and merge agree by
+ * construction, and every format is produced here rather than in three separate
+ * writers.  It reproduces exactly what the streaming writers emitted; the
+ * regression suite and the host-ar cross-checks hold it to that. */
 static void
-cmd_create_sysv1(const char *arch, int argc, char **argv)
+write_archive(const char *arch, enum ar_fmt fmt, struct amemb *m, int n)
 {
 	FILE *out = fopen(arch, "wb");
-	unsigned char h[AR_S1_HDRSZ];
 	int i;
-
-	if (!out)
-		die("%s: %s", arch, strerror(errno));
-
-	/* The archive header: magic, a name field, the date, and the size of the
-	 * symbol directory -- zero here, because ar does not build one.  That is
-	 * ranlib's job in every one of these formats. */
-	memset(h, 0, sizeof h);
-	memcpy(h, AR_SYSV1MAG, AR_SYSV1MAGZ);
-	pbe32(h + 20, (uint32_t)time(NULL));
-	pbe32(h + 24, 0);
-	fwrite(h, 1, sizeof h, out);
-
-	for (i = 0; i < argc; i++) {
-		struct stat sb;
-		FILE *in = fopen(argv[i], "rb");
-		unsigned char mh[AR_S1_MEMSZ];
-		const char *b = basename_of(argv[i]);
-
-		if (!in || stat(argv[i], &sb) != 0)
-			die("%s: %s", argv[i], strerror(errno));
-
-		memset(mh, 0, sizeof mh);
-		strncpy((char *)mh, b, AR_S1_NAMLEN - 1);
-		pbe32(mh + 16, (uint32_t)sb.st_mtime);
-		pbe32(mh + 20, (uint32_t)sb.st_uid);
-		pbe32(mh + 24, (uint32_t)sb.st_gid);
-		pbe32(mh + 28, (uint32_t)sb.st_mode);
-		pbe32(mh + 32, (uint32_t)sb.st_size);
-		fwrite(mh, 1, sizeof mh, out);
-		put_data(out, in, (long)sb.st_size, argv[i]);
-		fclose(in);
-
-		if (Verbose)
-			printf("a - %s\n", argv[i]);
-	}
-
-	fclose(out);
-}
-
-static void
-cmd_create(const char *arch, enum ar_fmt fmt, int argc, char **argv)
-{
-	FILE *out;
-	int i;
-
-	if (fmt == AR_SYSV) {
-		cmd_create_sysv(arch, argc, argv);
-		return;
-	}
-
-	if (fmt == AR_SYSV1) {
-		cmd_create_sysv1(arch, argc, argv);
-		return;
-	}
-
-	out = fopen(arch, "wb");
 
 	if (!out)
 		die("%s: %s", arch, strerror(errno));
@@ -900,31 +828,170 @@ cmd_create(const char *arch, enum ar_fmt fmt, int argc, char **argv)
 
 		ple32(mg, AR_OLD_MAGIC);
 		fwrite(mg, 1, 4, out);
+
+		for (i = 0; i < n; i++) {
+			unsigned char h[AR_OLD_HDRSZ];
+
+			memset(h, 0, sizeof h);
+			strncpy((char *)h, m[i].name, AR_OLD_NAMELEN);
+			ple32(h + 16, (uint32_t)m[i].date);
+			h[20] = (unsigned char)m[i].uid;
+			h[21] = (unsigned char)m[i].gid;
+			ple32(h + 24, (uint32_t)m[i].mode); /* full mode, as put_old did */
+			ple32(h + 28, (uint32_t)m[i].size);
+			fwrite(h, 1, sizeof h, out);
+			fwrite(m[i].data, 1, (size_t)m[i].size, out);
+
+			if (m[i].size & 1)
+				fputc('\0', out);
+		}
+
+		fclose(out);
+		return;
 	}
-	else
-		fwrite(AR_MAGIC, 1, AR_SMAGIC, out);
+
+	if (fmt == AR_SYSV1) {
+		unsigned char h[AR_S1_HDRSZ];
+
+		memset(h, 0, sizeof h);
+		memcpy(h, AR_SYSV1MAG, AR_SYSV1MAGZ);
+		pbe32(h + 20, (uint32_t)time(NULL));
+		pbe32(h + 24, 0); /* no symbol directory -- vax11-ranlib fills it */
+		fwrite(h, 1, sizeof h, out);
+
+		for (i = 0; i < n; i++) {
+			unsigned char mh[AR_S1_MEMSZ];
+
+			memset(mh, 0, sizeof mh);
+			strncpy((char *)mh, m[i].name, AR_S1_NAMLEN - 1);
+			pbe32(mh + 16, (uint32_t)m[i].date);
+			pbe32(mh + 20, (uint32_t)m[i].uid);
+			pbe32(mh + 24, (uint32_t)m[i].gid);
+			pbe32(mh + 28, (uint32_t)m[i].mode);
+			pbe32(mh + 32, (uint32_t)m[i].size);
+			fwrite(mh, 1, sizeof mh, out);
+			fwrite(m[i].data, 1, (size_t)m[i].size, out);
+
+			if (m[i].size & 1)
+				fputc('\0', out);
+		}
+
+		fclose(out);
+		return;
+	}
+
+	/* the portable family */
+	fwrite(AR_MAGIC, 1, AR_SMAGIC, out);
+
+	if (fmt == AR_SYSV) {
+		/* the "//" string table, holding every name over 15 chars, comes
+		 * first so a "/<offset>" name can point into it. */
+		char *strtab = NULL;
+		long slen = 0;
+
+		for (i = 0; i < n; i++)
+			if (strlen(m[i].name) > AR_NAMELEN - 1) {
+				size_t nl = strlen(m[i].name);
+				char *t = realloc(strtab, (size_t)slen + nl + 2);
+
+				if (!t)
+					die("out of memory");
+
+				strtab = t;
+				memcpy(strtab + slen, m[i].name, nl);
+				slen += (long)nl;
+				strtab[slen++] = '/';
+				strtab[slen++] = '\n';
+			}
+
+		if (slen) {
+			put_hdr_f(out, AR_SYSV_STR, 0, 0, 0, 0, slen);
+			fwrite(strtab, 1, (size_t)slen, out);
+
+			if (slen & 1)
+				fputc('\n', out);
+		}
+
+		free(strtab);
+	}
+
+	{
+		long soff = 0; /* running "//" offset, in member order */
+
+		for (i = 0; i < n; i++) {
+			const char *nm = m[i].name;
+			size_t nl = strlen(nm);
+			long total = m[i].size;
+
+			if (fmt == AR_SYSV) {
+				char dn[24];
+
+				if (nl > AR_NAMELEN - 1) {
+					snprintf(dn, sizeof dn, "/%ld", soff);
+					soff += (long)nl + 2; /* name + "/\n" */
+				}
+				else
+					snprintf(dn, sizeof dn, "%s/", nm);
+
+				put_hdr_f(out, dn, m[i].date, m[i].uid, m[i].gid,
+					  m[i].mode, m[i].size);
+			}
+			else if (fmt == AR_BSDEXT && !((nl <= AR_NAMELEN
+				 && !strchr(nm, ' ')) || Trunc)) {
+				char tag[24];
+
+				total = (long)nl + m[i].size; /* "#1/" counts the name */
+				snprintf(tag, sizeof tag, "%s%zu", AR_EFMT1, nl);
+				put_hdr_f(out, tag, m[i].date, m[i].uid, m[i].gid,
+					  m[i].mode, total);
+				fwrite(nm, 1, nl, out);
+			}
+			else {
+				char tn[AR_NAMELEN + 1];
+
+				if (fmt == AR_BSDEXT && Trunc
+				    && (nl > AR_NAMELEN - 1 || strchr(nm, ' '))) {
+					memcpy(tn, nm, AR_NAMELEN - 1);
+					tn[AR_NAMELEN - 1] = 0;
+					nm = tn;
+				}
+
+				put_hdr_f(out, nm, m[i].date, m[i].uid, m[i].gid,
+					  m[i].mode, m[i].size);
+			}
+
+			fwrite(m[i].data, 1, (size_t)m[i].size, out);
+
+			if (total & 1)
+				fputc('\0', out);
+		}
+	}
+
+	fclose(out);
+}
+
+static void
+cmd_create(const char *arch, enum ar_fmt fmt, int argc, char **argv)
+{
+	struct amemb *m = calloc((size_t)(argc ? argc : 1), sizeof *m);
+	int i;
+
+	if (!m)
+		die("out of memory");
 
 	for (i = 0; i < argc; i++) {
-		struct stat sb;
-		FILE *in = fopen(argv[i], "rb");
-
-		if (!in || stat(argv[i], &sb) != 0)
-			die("%s: %s", argv[i], strerror(errno));
-
-		if (fmt == AR_OLD)
-			put_old(out, argv[i], &sb, in);
-		else if (fmt == AR_BSDEXT)
-			put_bsdext(out, argv[i], &sb, in);
-		else
-			put_portable(out, argv[i], &sb, in);
-
-		fclose(in);
+		amemb_read_file(&m[i], argv[i]);
 
 		if (Verbose)
 			printf("a - %s\n", argv[i]);
 	}
 
-	fclose(out);
+	write_archive(arch, fmt, m, argc);
+
+	for (i = 0; i < argc; i++)
+		free(m[i].owned);
+
+	free(m);
 }
 
 /* ar m[abi]: reorder members in place.  A member is a contiguous byte range --
@@ -1227,18 +1294,209 @@ cmd_qappend(const char *arch, enum ar_fmt wfmt, int argc, char **argv)
 	fclose(out);
 }
 
+/* Rebuild the archive's symbol table by running vax11-ranlib on it, in whatever
+ * format the archive is already written.  This is the split every one of these
+ * universes used: the symbol/nlist knowledge lives in ranlib, and ar drives it
+ * -- BSD had ranlib shell out to `ar' to insert __.SYMDEF; here it goes the
+ * other way, ar calling ranlib, but the division of labour is the same.  We
+ * prefer a vax11-ranlib sitting next to this binary, then fall back to PATH. */
+static void
+run_ranlib(const char *arch)
+{
+	const char *slash = strrchr(ArgV0, '/');
+	char path[4096];
+	pid_t pid;
+	int st;
+
+	if (slash)
+		snprintf(path, sizeof path, "%.*s/vax11-ranlib",
+			 (int)(slash - ArgV0), ArgV0);
+
+	pid = fork();
+
+	if (pid < 0)
+		die("fork: %s", strerror(errno));
+
+	if (pid == 0) {
+		if (slash)
+			execl(path, "vax11-ranlib", arch, (char *)NULL);
+
+		execlp("vax11-ranlib", "vax11-ranlib", arch, (char *)NULL);
+		fprintf(stderr, "%s: cannot run vax11-ranlib: %s\n",
+			Prog, strerror(errno));
+		_exit(127);
+	}
+
+	while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
+		;
+
+	if (!WIFEXITED(st) || WEXITSTATUS(st) != 0)
+		die("vax11-ranlib failed on %s", arch);
+}
+
+/* ar r: replace named members in place and add the rest, merging into the
+ * existing archive rather than starting over.  Classic ar's algorithm: walk the
+ * members, replace one whose name matches a requested file (under -u, only if
+ * the file is newer), keep the rest, then install the still-unplaced files at
+ * the position (a/b/i posname) or at the end.  The whole thing is expressed as
+ * a member list handed to write_archive, so every format merges the same way;
+ * the stale symbol table is dropped and rebuilt by -s (run_ranlib). */
+static void
+cmd_replace(const char *arch, enum ar_fmt wfmt, char posmod, const char *posname,
+	    int argc, char **argv)
+{
+	FILE *f = fopen(arch, "rb");
+	enum ar_fmt fmt;
+	unsigned char *buf;
+	long fsz, pos, stlen;
+	char *st;
+	struct ar_member mm;
+	struct amemb *cur, *neu, *fin;
+	int ncur = 0, nneu = 0, nfin = 0, cap, i, k, posidx = -1;
+
+	if (!f) { /* nothing there yet: r == create */
+		cmd_create(arch, wfmt, argc, argv);
+
+		if (Mksym)
+			run_ranlib(arch);
+
+		return;
+	}
+
+	fmt = detect(f);
+
+	if (fmt == AR_UNKNOWN)
+		die("%s: not an archive", arch);
+
+	fseek(f, 0, SEEK_END);
+	fsz = ftell(f);
+	rewind(f);
+	buf = malloc((size_t)(fsz ? fsz : 1));
+
+	if (!buf || fread(buf, 1, (size_t)fsz, f) != (size_t)fsz)
+		die("%s: read", arch);
+
+	pos = ar_first(f, &fmt);
+	st = load_strtab(f, fmt, pos, &stlen);
+
+	/* an upper bound on member count: the smallest a member can be is its
+	 * header (the old 32-byte one) with no data, so fsz/AR_OLD_HDRSZ can never
+	 * be exceeded; add the new files and a little slack. */
+	cap = argc + (int)(fsz / AR_OLD_HDRSZ) + 16;
+	cur = calloc((size_t)cap, sizeof *cur);
+	neu = calloc((size_t)(argc ? argc : 1), sizeof *neu);
+	fin = calloc((size_t)cap, sizeof *fin);
+
+	if (!cur || !neu || !fin)
+		die("out of memory");
+
+	/* existing members, minus the housekeeping toc: a merge invalidates it,
+	 * and -s rebuilds it afterward. */
+	while (read_member(f, fmt, pos, &mm, st, stlen)) {
+		pos = mm.next;
+
+		if (mm.is_symtab || mm.is_strtab)
+			continue;
+
+		if (ncur >= cap)
+			die("%s: too many members", arch);
+
+		snprintf(cur[ncur].name, sizeof cur[ncur].name, "%s", mm.name);
+		cur[ncur].date = mm.date;
+		cur[ncur].uid = mm.uid;
+		cur[ncur].gid = mm.gid;
+		cur[ncur].mode = mm.mode;
+		cur[ncur].data = buf + mm.offset; /* points into the file image */
+		cur[ncur].size = mm.size;
+		cur[ncur].owned = NULL;
+		ncur++;
+	}
+
+	fclose(f);
+
+	for (k = 0; k < argc; k++) { /* replace-in-place, or set aside as new */
+		struct amemb nm;
+		int found = -1;
+
+		amemb_read_file(&nm, argv[k]);
+
+		for (i = 0; i < ncur; i++)
+			if (!strcmp(cur[i].name, nm.name)) {
+				found = i;
+				break;
+			}
+
+		if (found >= 0) {
+			if (Update && nm.date <= cur[found].date) {
+				free(nm.owned); /* -u: existing is newer, keep it */
+				continue;
+			}
+
+			free(cur[found].owned); /* was NULL for an existing slice */
+			cur[found] = nm;	/* replace, keeping its position */
+
+			if (Verbose)
+				printf("r - %s\n", nm.name);
+		}
+		else {
+			neu[nneu++] = nm;
+
+			if (Verbose)
+				printf("a - %s\n", nm.name);
+		}
+	}
+
+	if (posname && posmod) /* where the new members go, if positioned */
+		for (i = 0; i < ncur; i++)
+			if (!strcmp(cur[i].name, posname)) {
+				posidx = i;
+				break;
+			}
+
+	for (i = 0; i < ncur; i++) { /* splice: existing order, new set inserted */
+		if (i == posidx && (posmod == 'b' || posmod == 'i'))
+			for (k = 0; k < nneu; k++)
+				fin[nfin++] = neu[k];
+
+		fin[nfin++] = cur[i];
+
+		if (i == posidx && posmod == 'a')
+			for (k = 0; k < nneu; k++)
+				fin[nfin++] = neu[k];
+	}
+
+	if (posidx < 0) /* no position (or posname absent): new members go last */
+		for (k = 0; k < nneu; k++)
+			fin[nfin++] = neu[k];
+
+	write_archive(arch, fmt, fin, nfin);
+
+	if (Mksym)
+		run_ranlib(arch);
+
+	for (i = 0; i < nfin; i++)
+		free(fin[i].owned); /* frees the replaced + new file buffers */
+
+	free(buf);
+	free(st);
+	free(cur);
+	free(neu);
+	free(fin);
+}
+
 static void
 usage(void)
 {
 	fprintf(stderr,
 		"usage: %s d|t|p|x [vo] archive [member ...]\n"
-		"       %s r|q [vcuT] [-f FORMAT] archive file ...\n"
+		"       %s r[abi]|q [vcusT] [-f FORMAT] [posname] archive file ...\n"
 		"       %s m[abi] [v] [posname] archive member ...\n"
 		"       %s -i archive          identify the format and stop\n"
-		"       ops: r replace/create  q quick-append  d delete  m move\n"
+		"       ops: r replace/merge  q quick-append  d delete  m move\n"
 		"            t table  p print  x extract\n"
-		"       mods: v verbose  o restore mtime (x)  c/u/l/n/s accepted\n"
-		"             T truncate long names instead of \"#1/\" (bsd-extended)\n"
+		"       mods: v verbose  o restore mtime (x)  u replace-if-newer (r)\n"
+		"             s build symbol table (via vax11-ranlib)  a/b/i position\n"
+		"             T truncate long names instead of \"#1/\"  c/l/n accepted\n"
 		"       FORMAT: old-vax bsd-portable bsd-extended sysv-portable sysv1\n",
 		Prog, Prog, Prog, Prog);
 	exit(2);
@@ -1252,6 +1510,9 @@ main(int argc, char **argv)
 	char op = 0, posmod = 0;
 	FILE *f;
 	int i = 1;
+
+	if (argc > 0)
+		ArgV0 = argv[0];
 
 	if (argc < 3)
 		usage();
@@ -1301,13 +1562,18 @@ main(int argc, char **argv)
 				Verbose = 1;
 				break;
 
+			case 'u':
+				Update = 1; /* r: replace only if the file is newer */
+				break;
+
+			case 's':
+				Mksym = 1; /* (re)build the symtab via vax11-ranlib */
+				break;
+
 			/* Recognised for command-line compatibility with the vintage
 			 * ar(1)s but with nothing to do here: c (create) -- r/q create
-			 * already; u (update) -- this ar rewrites whole archives, so a
-			 * replace is unconditional; l (local temp dir); n (no-op even on
-			 * the originals); s (write a symbol table) -- that is
-			 * vax11-ranlib's job in this toolchain, kept separate as BSD does. */
-			case 'c': case 'u': case 'l': case 'n': case 's':
+			 * already; l (local temp dir); n (no-op even on the originals). */
+			case 'c': case 'l': case 'n':
 			case '-':
 				break;
 
@@ -1340,10 +1606,12 @@ main(int argc, char **argv)
 		i++;
 	}
 
-	if (op == 'm') {
+	{
 		const char *posname = NULL;
 
-		if (posmod) {		/* `ar ma posname archive member ...' */
+		/* m and r take an optional position: `ar ma posname arch member'.
+		 * (q always appends; d/t/p/x take no position.) */
+		if ((op == 'm' || op == 'r') && posmod) {
 			if (i >= argc)
 				usage();
 
@@ -1354,27 +1622,33 @@ main(int argc, char **argv)
 			usage();
 
 		arch = argv[i++];
-		cmd_move(arch, posmod, posname, argc - i, argv + i);
-		return 0;
-	}
 
-	if (i >= argc)
-		usage();
+		if (op == 'm') {
+			cmd_move(arch, posmod, posname, argc - i, argv + i);
+			return 0;
+		}
 
-	arch = argv[i++];
-
-	if (op == 'r') {
-		cmd_create(arch, wfmt, argc - i, argv + i);
-		return 0;
+		if (op == 'r') {
+			cmd_replace(arch, wfmt, posmod, posname, argc - i, argv + i);
+			return 0;
+		}
 	}
 
 	if (op == 'q') {
 		cmd_qappend(arch, wfmt, argc - i, argv + i);
+
+		if (Mksym)
+			run_ranlib(arch);
+
 		return 0;
 	}
 
 	if (op == 'd') {
 		cmd_delete(arch, argc - i, argv + i);
+
+		if (Mksym)
+			run_ranlib(arch);
+
 		return 0;
 	}
 

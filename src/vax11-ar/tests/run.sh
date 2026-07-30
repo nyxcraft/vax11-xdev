@@ -150,5 +150,46 @@ after=$("$AR" t "$tmp/sv.a" | tr '\n' ' ')
 	&& ok sysvsafe "d/q refuse the sysv index rather than falsify it" \
 	|| bad sysvsafe "sysv archive changed: [$before] -> [$after]"
 
+# ---- 14: r MERGES -- replaces a member in place and appends the new ones -----
+"$AR" r "$tmp/m.a" "$tmp/one.o" "$tmp/two.o" "$tmp/three.o"
+printf 'beta rewritten longer\n' > "$tmp/two.o"      # new, different content
+printf 'delta\n'                > "$tmp/four.o"       # brand new member
+"$AR" r "$tmp/m.a" "$tmp/two.o" "$tmp/four.o"
+got=$("$AR" t "$tmp/m.a" | tr '\n' ' ')
+mkdir -p "$tmp/mx" && (cd "$tmp/mx" && "$AR" x ../m.a)
+if [ "$got" = "one.o two.o three.o four.o " ] \
+   && cmp -s "$tmp/two.o" "$tmp/mx/two.o" \
+   && cmp -s "$tmp/one.o" "$tmp/mx/one.o"; then
+	ok merge "two.o replaced in place, four.o appended, one.o untouched"
+else
+	bad merge "listed [$got]"
+fi
+
+# ---- 15: r a posname inserts new members after posname ---------------------
+printf 'epsilon\n' > "$tmp/five.o"
+"$AR" ra one.o "$tmp/m.a" "$tmp/five.o"
+got=$("$AR" t "$tmp/m.a" | tr '\n' ' ')
+[ "$got" = "one.o five.o two.o three.o four.o " ] \
+	&& ok position "ra placed the new member right after one.o" \
+	|| bad position "listed [$got]"
+
+# ---- 16: r s builds the symbol table by calling vax11-ranlib ---------------
+RL="$here/../../../bin/vax11-ranlib"
+if [ -x "$RL" ]; then
+	"$AR" rs "$tmp/s.a" "$tmp/one.o" "$tmp/two.o"
+	# ar t hides the toc, so look for __.SYMDEF in the bytes, and confirm the
+	# user members still list; a plain r leaves no toc.
+	"$AR" r "$tmp/plain.a" "$tmp/one.o" "$tmp/two.o"
+	if od -c "$tmp/s.a" | head -1 | grep -q 'S   Y   M' \
+	   && ! od -c "$tmp/plain.a" | head -1 | grep -q 'S   Y   M' \
+	   && [ "$("$AR" t "$tmp/s.a" | tr '\n' ' ')" = "one.o two.o " ]; then
+		ok symtab "rs built __.SYMDEF via ranlib; plain r left none"
+	else
+		bad symtab "rs did not produce a symbol table"
+	fi
+else
+	printf '%-10s skip  vax11-ranlib not built (make -C ../vax11-ranlib)\n' symtab
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"
 exit $fail
