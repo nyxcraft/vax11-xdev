@@ -72,6 +72,10 @@ OBJS = apsim.o apsim_core.o apsim_signal.o apsim_lwp.o apsim_io.o \
 HDRS = apsim.h apsim_loadparse.h $(COMMON)/universe.h $(COMMON)/vaxisa.h $(COMMON)/vaxfp.h \
        $(COMMON)/instrs $(COMMON)/instrs.esc
 
+# do_syscall()'s switch is split into topical #included fragments (see the head
+# of apsim_syscall.c); a fragment edit must rebuild that object.
+SYSINC = $(wildcard apsim_sys_*.inc)
+
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
@@ -80,6 +84,8 @@ $(TARGET): $(OBJS)
 
 %.o: %.c $(HDRS)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+apsim_syscall.o: $(SYSINC)
 
 clean:
 	rm -f $(TARGET) $(OBJS)
