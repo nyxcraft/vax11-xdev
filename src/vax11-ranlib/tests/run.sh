@@ -78,12 +78,17 @@ import struct, sys
 d = open(sys.argv[1], 'rb').read()
 assert d[:8] == b'!<arch>\n'
 assert d[8:8+9] == b'__.SYMDEF', d[8:8+16]
+assert d[8+40:8+48].split()[0] == b'100644', d[8+40:8+48]  # 4.x ranlib toc mode
 size = int(d[8+48:8+58].split()[0])
 b = d[68:68+size]
 tab = struct.unpack_from('<I', b, 0)[0]
 assert tab % 8 == 0 and tab // 8 == 3, tab
 strsz = struct.unpack_from('<I', b, 4+tab)[0]
 strs = b[8+tab:8+tab+strsz]
+# vendor-faithful: the SYMDEF string table has no reserved byte 0, so the first
+# symbol's name sits at offset 0 (ran_strx==0) and byte 0 is a real name char.
+assert struct.unpack_from('<I', b, 4)[0] == 0, 'first ran_strx must be 0'
+assert strs[0] != 0, 'string byte 0 is a name, not a reserved NUL'
 want = {'_alpha': 's1.o', '_shared': 's1.o', '_beta': 's2.o'}
 for i in range(tab//8):
     strx, off = struct.unpack_from('<II', b, 4+i*8)
@@ -97,6 +102,7 @@ python3 - "$tmp/sysv-portable.a" <<'PY' && ok sysv-layout "big-endian entry coun
 import struct, sys
 d = open(sys.argv[1], 'rb').read()
 assert d[8:8+1] == b'/' and d[8+1:8+2] == b' ', d[8:8+16]
+assert d[8+40:8+48].split()[0] == b'0', d[8+40:8+48]  # SysV armap mode is 0
 size = int(d[8+48:8+58].split()[0])
 b = d[68:68+size]
 n = struct.unpack_from('>I', b, 0)[0]
@@ -114,10 +120,10 @@ python3 - "$tmp/sysv1.a" <<'PY' && ok sysv1-layout "ar_syms delimits a headerles
 import struct, sys
 d = open(sys.argv[1], 'rb').read()
 assert d[:4] == b'<ar>'
-syms = struct.unpack_from('>I', d, 24)[0]
-assert syms == 3 * 12, syms
+syms = struct.unpack_from('>I', d, 24)[0]     # ar_syms is an ENTRY COUNT (5.0 ar.h)
+assert syms == 3, syms
 want = {'_alpha': 's1.o', '_shared': 's1.o', '_beta': 's2.o'}
-for i in range(syms // 12):
+for i in range(syms):
     e = d[28+i*12:28+(i+1)*12]
     nm = e[:8].rstrip(b' ').decode()
     off = struct.unpack_from('>I', e, 8)[0]

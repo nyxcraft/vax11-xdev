@@ -27,7 +27,7 @@ exists solely for writing, where there is a real choice.
 |---|---|---|---|---|
 | `old-vax` | 32V, System III, 3BSD | `0177545` as a 4-byte int | 32-byte C struct, binary | none (ld scans members) |
 | `bsd-portable` | 4.0BSD–4.3BSD (Tahoe, Net/1, Reno, Quasijarus), Research UNIX 8–10, **every Ultrix** | `!<arch>\n` | 60-byte ASCII, names truncated | `__.SYMDEF` (separate `ranlib`) |
-| `bsd-extended` | Net/2, 4.4BSD (Lite1/Lite2), **NetBSD/vax a.out** (1.2–1.5) | `!<arch>\n` | portable + `#1/` long names | `__.SYMDEF`, or `__.SYMDEF SORTED` at Lite2/NetBSD |
+| `bsd-extended` | Net/2, 4.4BSD (Lite1/Lite2), **NetBSD/vax a.out** (1.2–1.5) | `!<arch>\n` | portable + `#1/` long names | `__.SYMDEF` (`__.SYMDEF SORTED` on NetBSD; Lite2 still plain) |
 | `sysv-portable` | System V R2, **NetBSD/vax ELF** (1.6–10), **OpenBSD/vax** (2.7–5.8) | `!<arch>\n` | portable + `/` names, `//` table | `/` member, **big-endian** counts/offsets |
 | `sysv1` | System V R1 | `<ar>` | transitional, `<ar>`-header up front | header-embedded |
 

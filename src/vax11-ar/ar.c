@@ -344,10 +344,11 @@ ar_first(FILE *f, enum ar_fmt *fmt)
 		 * after the archive header, and ar_syms is the only thing that
 		 * says how long it is.  Walking without skipping it reads the
 		 * first symbol's name as a member name, which is exactly what
-		 * it looks like -- eight plausible characters. */
+		 * it looks like -- eight plausible characters.  ar_syms is an
+		 * ENTRY COUNT (AT&T 5.0 ar.h), each entry a fixed 12 bytes. */
 		if (fseek(f, 0, SEEK_SET) == 0
 		    && fread(ah, 1, sizeof ah, f) == sizeof ah)
-			return AR_S1_HDRSZ + (long)be32(ah + 24);
+			return AR_S1_HDRSZ + (long)be32(ah + 24) * AR_S1_SYMSZ;
 
 		return AR_S1_HDRSZ;
 	}

@@ -204,7 +204,7 @@ scan_member(const unsigned char *d, long dataoff, long size, long memoff)
 static unsigned char *
 build_bsd(long *lenp, long dirsize_guess)
 {
-	long i, strsz = 1, pos, tabsz = Nsym * 8;
+	long i, strsz = 0, pos, tabsz = Nsym * 8;
 	unsigned char *b;
 
 	for (i = 0; i < Nsym; i++)
@@ -222,9 +222,13 @@ build_bsd(long *lenp, long dirsize_guess)
 	pos += 4;
 
 	{
-		long sp = 1; /* offset 0 is unused, as in a.out string tables */
-
-		b[pos] = 0;
+		/* The SYMDEF string table is self-contained: its size word precedes
+		 * it and byte 0 is a real name byte -- the first symbol's, with
+		 * ran_strx = 0.  (This is NOT an a.out string table, whose byte 0 is
+		 * a reserved length; getting the two confused shifts every ran_strx
+		 * by one and grows the table a byte, harmless to ld but not the bytes
+		 * 4.2..4.4BSD ranlib wrote.) */
+		long sp = 0;
 
 		for (i = 0; i < Nsym; i++) {
 			size_t l = strlen(Syms[i].name) + 1;
@@ -272,7 +276,8 @@ build_sysv(long *lenp, long dirsize_guess)
 }
 
 /* System V R1: {name[8] blank-padded, offset[4] big-endian} per symbol, sitting
- * immediately after the archive header, whose ar_syms field gives the size. */
+ * immediately after the archive header, whose ar_syms field gives the entry
+ * count (5.0 ar.h: "number of ar_sym entries"), each entry a fixed 12 bytes. */
 static unsigned char *
 build_sysv1(long *lenp)
 {
@@ -320,7 +325,7 @@ dir_len(enum ar_fmt fmt)
 	if (fmt == AR_SYSV)
 		return 4 + Nsym * 4 + strsz;
 
-	return 4 + Nsym * 8 + 4 + strsz + 1; /* BSD: +1 for the unused byte 0 */
+	return 4 + Nsym * 8 + 4 + strsz; /* BSD: no reserved byte 0 (see build_bsd) */
 }
 
 static enum ar_fmt
@@ -461,9 +466,11 @@ do_archive(const char *path)
 		die("%s: not an archive", path);
 
 	/* sysv1 keeps its directory headerless, right after the archive header;
-	 * ar_syms is what says how far past it the first member starts. */
+	 * ar_syms is a COUNT of {name[8],ptr[4]} entries (AT&T's own 5.0 ar.h:
+	 * "number of ar_sym entries"), so the first member is that many 12-byte
+	 * entries past the header. */
 	first = (fmt == AR_OLD)	    ? 4
-		: (fmt == AR_SYSV1) ? AR_S1_HDRSZ + (long)be32(d + 24)
+		: (fmt == AR_SYSV1) ? AR_S1_HDRSZ + (long)be32(d + 24) * AR_S1_SYMSZ
 				    : AR_SMAGIC;
 
 	for (i = 0; i < Nsym; i++)
@@ -530,6 +537,14 @@ do_archive(const char *path)
 	if (!out)
 		die("%s: %s", tmp, strerror(errno));
 
+	/* Note on the AR_OLD case: 32V, 3BSD, and System III shipped NO ranlib,
+	 * and their `ld' parses EVERY member as an object -- it would hit the
+	 * __.SYMDEF written here, fail its magic-number check, and abort the link.
+	 * So an old-format index is meaningful only to a 4.x-or-later `ld' that
+	 * knows to skip __.SYMDEF (as pre-4.0 archives kept under 4BSD's usr/old
+	 * were), never to a genuine 32V/3BSD/System III one.  We still build it --
+	 * it is what makes the reader's inline-name symbol path testable and it is
+	 * a real historical artifact -- but that is the caveat. */
 	if (fmt == AR_OLD) {
 		unsigned char mg[4];
 
@@ -540,7 +555,7 @@ do_archive(const char *path)
 		unsigned char h[AR_S1_HDRSZ];
 
 		memcpy(h, d, AR_S1_HDRSZ); /* keep the name and date fields */
-		pbe32(h + 24, (uint32_t)dirlen); /* ar_syms: the directory size */
+		pbe32(h + 24, (uint32_t)Nsym); /* ar_syms: the ENTRY COUNT, not bytes */
 		fwrite(h, 1, sizeof h, out);
 	}
 	else
@@ -569,7 +584,14 @@ do_archive(const char *path)
 		memcpy(h + ARH_DATE, t, (size_t)k);
 		memcpy(h + ARH_UID, "0", 1);
 		memcpy(h + ARH_GID, "0", 1);
-		memcpy(h + ARH_MODE, "644", 3);
+		/* The toc member's mode, matching what each lineage's own tool
+		 * stamped: 4.x ranlib wrote the full 0100644 for __.SYMDEF, SysV
+		 * ar wrote a bare 0 for the "/" armap. */
+		{
+			const char *md = (fmt == AR_SYSV) ? "0" : "100644";
+
+			memcpy(h + ARH_MODE, md, strlen(md));
+		}
 		k = snprintf(t, sizeof t, "%ld", dirlen);
 		memcpy(h + ARH_SIZE, t, (size_t)k);
 		memcpy(h + ARH_FMAG, AR_FMAG, 2);

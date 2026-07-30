@@ -15,8 +15,9 @@
  *                UNIX 8-10, and every Ultrix.  The `!<arch>' form; long names
  *                truncated; symtab `__.SYMDEF' (built by ranlib, not ar).
  *   AR_BSDEXT    Net/2, 4.4BSD (Lite1/Lite2), NetBSD/vax a.out.  Portable, plus
- *                `#1/' for names over 16; symtab `__.SYMDEF' or, from Lite2/
- *                NetBSD, `__.SYMDEF SORTED'.
+ *                `#1/' for names over 16; symtab `__.SYMDEF' (the sorted variant
+ *                `__.SYMDEF SORTED' is NetBSD/OpenBSD, post-4.4-Lite -- Lite2
+ *                itself still wrote plain `__.SYMDEF').
  *   AR_SYSV1     System V R1.  The transitional `<ar>' magic.
  *   AR_SYSV      System V R2, NetBSD/vax ELF, and all OpenBSD/vax (GNU binutils).
  *                Portable, plus `/' names, a `//' string table, and a `/' symbol
@@ -78,14 +79,15 @@ enum ar_fmt {
 
 #define AR_EFMT1 "#1/" /* 4.4BSD long-name prefix */
 
-/* System V R1, the "<ar>" form.  Documented nowhere in the distributions here,
- * but laid out completely in AT&T's own nmake (cmd/make/archive.c), which
- * carries readers for every format and calls this one "UNIX 5.0".  A fixed
- * archive header once at the front, then a member header per member, and every
- * 4-byte field goes through sgetl()/sputl() -- AT&T's machine-independent
- * accessors, which is to say BIG-endian, not the VAX's own order.  That is the
- * detail to get right: this is the one format here whose integers are not
- * written in the byte order of the machine that wrote them. */
+/* System V R1, the "<ar>" form.  Defined exactly in AT&T's own 5.0 archive
+ * header (SVR2's src/cmd/sgs/unix_conv/common/5.0.ar.h, with the converter
+ * arcv.c beside it): a fixed archive header once at the front, then a member
+ * header per member, and every 4-byte field goes through sgetl()/sputl() --
+ * AT&T's machine-independent accessors, which is to say BIG-endian, not the
+ * VAX's own order.  That is one detail to get right: this is the one format
+ * here whose integers are not in the byte order of the machine that wrote them.
+ * The other is ar_syms: that header confirms it is the ENTRY COUNT ("number of
+ * ar_sym entries"), NOT a byte size -- each entry a fixed 12 bytes. */
 #define AR_S1_HDRSZ  28 /* magic[4] name[16] date[4] syms[4] */
 #define AR_S1_MEMSZ  36 /* name[16] date[4] uid[4] gid[4] mode[4] size[4] */
 #define AR_S1_SYMSZ  12 /* sym_name[8] sym_ptr[4] */
