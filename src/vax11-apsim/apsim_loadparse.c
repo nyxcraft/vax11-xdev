@@ -58,10 +58,24 @@ parse_aout(const unsigned char *b, size_t len, struct aout_image *o)
 	o->bss	 = rd32le(b + 12);
 	o->entry = rd32le(b + 20);
 
-	if (o->magic != OMAGIC && o->magic != NMAGIC && o->magic != ZMAGIC)
-		return LOAD_E_MAGIC;
+	{
+		uint32_t mag;
 
-	o->toff = (o->magic == ZMAGIC) ? 1024 : 32;
+		if (aout_midmag(o->magic, &mag)) {
+			/* NetBSD/OpenBSD: the header maps as the first bytes of the
+			 * text segment (toff 0), so the image loads at 0x1000 with
+			 * page 0 unmapped; a_text already counts the header. */
+			o->magic = mag;
+			o->midtag = 1;
+			o->txtaddr = 4096;	/* AOUT_LDPGSZ, VAX a.out page */
+			o->toff = 0;
+		} else if (o->magic == OMAGIC || o->magic == NMAGIC
+			   || o->magic == ZMAGIC) {
+			o->toff = (o->magic == ZMAGIC) ? 1024 : 32;
+		} else {
+			return LOAD_E_MAGIC;
+		}
+	}
 
 	/* text + data must lie within the file after the header (64-bit so the
 	 * attacker-controlled 32-bit sizes cannot wrap the comparison). */

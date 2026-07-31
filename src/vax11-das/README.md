@@ -18,7 +18,10 @@ G/H floating and the vector unit included — and the `-a` output round-trips:
 - **Every era's object format.** das reads both symbol-table shapes — the pre-4.0
   (32V/System III/3BSD) 16-byte **inline-name** nlist and the 4.0BSD+
   **string-table** nlist — so it disassembles the native output of every universe
-  `vax11-ld` now targets. (Both archive formats too: modern `!<arch>` and the
+  `vax11-ld` now targets, including NetBSD/OpenBSD's **`MID_VAX`-tagged** a.out
+  (a big-endian midmag first word, the header mapped as the head of the text
+  segment at `0x1000`), which it decodes and normalises to its 0-based model like
+  a system-space kernel. (Both archive formats too: modern `!<arch>` and the
   pre-4.0 `0177545` binary form.)
 - **The fix this pass made.** das told the two symbol formats apart by asking
   "does the file end right after the symtab" — true for a bare object, false for
@@ -42,10 +45,11 @@ G/H floating and the vector unit included — and the `-a` output round-trips:
 ## Build and test
 
     make          # builds ../../bin/vax11-das
-    make check    # 8 checks: the as->das->as roundtrip, symbol/instruction
+    make check    # 9 checks: the as->das->as roundtrip, symbol/instruction
                   # decode, the pre-4.0 inline symtab (bare and archived),
-                  # disassembling ld's native output across 32v..bsd43, and
-                  # ELF32-VAX (relocatable, linked/stripped, and a segment gap)
+                  # disassembling ld's native output across 32v..bsd43,
+                  # ELF32-VAX (relocatable, linked/stripped, and a segment gap),
+                  # and the NetBSD/OpenBSD MID_VAX-tagged a.out
 
 The whole tool is `das.c`; the instruction set is the shared
 `../common/vaxisa.h`, and the on-disk layout `../common/a.out.h`.

@@ -90,6 +90,18 @@ symmetric: ld takes **both** input nlist shapes — the pre-4.0 inline-name form
 and the 4.x string table — and `--std=E` tells it which data-page rounding the
 inputs were assembled from (an input property, distinct from the runtime era).
 
+**NetBSD/OpenBSD a.out is a fourth native shape.** Their pre-ELF eras
+(`netbsdaout`, `openbsd`) did not use the plain `0413` above: the machine id and
+flags are packed into a **big-endian** first longword (`htobe32(MID_VAX<<16 |
+ZMAGIC)`), and — unlike classic ZMAGIC's 1024-byte file hole — the 32-byte header
+maps as the head of the text segment, so the whole image loads at `0x1000` (page
+0 unmapped, the null-pointer trap) with the entry just past the header. ld lays
+these out from a `0x1020` text base and rounds to the 4K VAX a.out page; the
+MID-aware magic decoder is shared in `vaxobj.h`, so every reader here takes it.
+Only these two a.out eras get it — the ELF eras (`netbsd15elf`/`netbsd`,
+`openbsdelf`/`openbsd64`) go through `elf_link()` and never reach the a.out
+writer.
+
 ---
 
 ## 4. `-r`, relocatable output
@@ -154,7 +166,10 @@ the source says. A linker can get every symbol right and still emit an image tha
 faults. The suite covers: the three output magics and the universe's **native**
 format (magic + symtab shape) run per era; **`oldin`** (ld reads a pre-4.0
 inline-name input symtab); **`elfout`** (an ELF-universe link is ELF and runs);
-**`alluniv`** (all 26 universes link the same objects and run); the failures that
+**`midtag`** (openbsd/netbsdaout emit a `MID_VAX`-tagged a.out — first word `00
+96 01 0b`, `_start` at `0x1020` — that runs) and **`midtag-read`** (das and
+objread decode it back); **`alluniv`** (all 26 universes link the same objects
+and run); the failures that
 *look* like successes — an undefined symbol **stops** the link, a member that
 satisfies nothing **stays out**, a corrupt `__.SYMDEF` is **rejected** with the
 scan still linking; and the full dynamic path (shared objects, PLT/GOT, the four
@@ -173,8 +188,15 @@ relocs, the hash table, copy relocations, and `ld.elf_so` itself).
   format. Do not tie the intermediate object format to the environment.
 - **a.out relocation adds; ELF RELA writes.** Do not read a RELA addend from the
   bytes.
-- **The one gap:** the NetBSD/OpenBSD *a.out* variants (MID-tagged QMAGIC) are
-  not reproduced — their ELF form is the modern path, and a MID-tagged magic
-  would need MID-aware magic checks across `vaxobj.h`, apsim, das and nm. apsim
-  loads the plain `0413` these universes emit, so it runs; it is not byte-native
-  on real NetBSD/OpenBSD hardware.
+- **NetBSD/OpenBSD a.out is MID-tagged.** `--universe=openbsd` and
+  `--universe=netbsdaout` (the pre-ELF eras) emit a real `MID_VAX`-tagged a.out,
+  not the plain `0413` the classic eras use: the machine id and flags pack into
+  a **big-endian** first longword (`htobe32(MID_VAX<<16 | ZMAGIC)`), the 32-byte
+  header maps as the head of the text segment, and the image loads at `0x1000`
+  (page 0 unmapped) — the layout the kernel's `N_TXTADDR`/`N_DATADDR` compute.
+  The MID-aware magic lives in `vaxobj.h` (`vo_midmag`), so nm/objdump/strip/
+  size read it; apsim, das and objread decode it too. It is verified by the
+  **round-trip** — `apsim` loads what ld writes and runs it — because there is no
+  real NetBSD-1.x/OpenBSD-a.out VAX binary here to byte-diff against; fidelity
+  rests on the shipped `exec_aout.h` and that round-trip. ld emits ZMAGIC (the
+  header's well-specified demand-load form), not the deprecated QMAGIC.

@@ -454,12 +454,19 @@ aout_dump(const unsigned char *d, long n, const struct vo_exec *e)
 		 * right is the entire ambiguity between these two formats, and
 		 * a tool that shows only its own answer cannot help you check
 		 * it -- which is the reason this tool exists. */
+		uint32_t mmag = 0;
+
 		printf("  bytes 0-3 %02x %02x %02x %02x\n", d[0], d[1], d[2], d[3]);
 		printf("            as a 4-byte magic: 0%o%s\n", vo_le32(d),
 		       vo_badmag(vo_le32(d)) ? "  (not a magic)" : "");
 		printf("            as 2-byte magic + a_stamp: 0%o, 0x%04x%s\n",
 		       vo_le16(d), vo_le16(d + 2),
 		       vo_badmag(vo_le16(d)) ? "  (not a magic)" : "");
+		/* The third reading, when the first two fail: NetBSD/OpenBSD pack
+		 * the machine id and flags into a big-endian first longword. */
+		if (vo_midmag(vo_le32(d), &mmag, NULL))
+			printf("            as MID-tagged midmag: MID_VAX (0x%x), magic 0%o\n",
+			       VO_MID_VAX, mmag);
 		printf("  read as   %s\n", vo_fmt_name(e->fmt));
 		printf("  a_text    %-10u a_data  %u\n", e->text, e->data);
 		printf("  a_bss     %-10u a_syms  %u\n", e->bss, e->syms);

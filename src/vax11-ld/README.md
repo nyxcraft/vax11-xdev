@@ -20,8 +20,9 @@ nlist shapes) and **ELF32-VAX**, and writes the target universe's native format.
   and carry the era only as the `__univ` value ld stamps (the one `vax11-libc`
   dispatches on it at run time); `--universe=ERA` then converts the *executable*
   to that era's native a.out — magic, data page, and symbol shape — so
-  `--universe=32v` yields a real 32V `0410` binary. Era names resolve through the
-  shared table, so every alias the toolchain takes works here.
+  `--universe=32v` yields a real 32V `0410` binary, and `--universe=openbsd` a
+  real `MID_VAX`-tagged one (text at `0x1000`, the header mapped in). Era names
+  resolve through the shared table, so every alias the toolchain takes works here.
 - **ELF, static and dynamic.** Static ELF32-VAX links to an `ET_EXEC`; and the
   full dynamic path is implemented — `-shared`/`-soname`/`-dynamic-linker`,
   `PT_DYNAMIC`, a symbol hash, `.got`/`.plt`, the four VAX dynamic relocations,

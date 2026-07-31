@@ -178,4 +178,15 @@ else
 	ok elfgap "skipped (no python3 to build the fixture)"
 fi
 
+# ---- 9: NetBSD/OpenBSD MID-tagged a.out -----------------------------------
+# The pre-ELF NetBSD/OpenBSD format packs MID_VAX into a BIG-ENDIAN first word
+# and maps the 32-byte header as the head of the text segment (image at 0x1000).
+# das must decode the midmag, normalize that load base to its 0-based model, and
+# still label symbols and resolve the pc-relative call across the header.
+"$LD" --universe=openbsd -o "$tmp/mt" -e start "$tmp/s.o" 2>/dev/null
+{ "$DAS" "$tmp/mt" 2>/dev/null | grep -q '^start:' \
+  && "$DAS" "$tmp/mt" 2>/dev/null | grep -q 'calls	\$0,_gfun'; } \
+	&& ok midtag "das decodes a MID_VAX-tagged image and resolves its call" \
+	|| bad midtag "MID-tagged a.out not read"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

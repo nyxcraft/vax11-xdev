@@ -42,7 +42,42 @@ const char *load_strerror(enum load_err e);
 struct aout_image {
 	uint32_t magic, text, data, bss, entry;
 	uint32_t toff; /* file offset of the text image (32, or 1024 for ZMAGIC) */
+
+	/* NetBSD/OpenBSD MID-tagged a.out: the machine id is packed into the
+	 * first longword, the 32-byte header maps as the head of the text
+	 * segment (toff 0, a_text counts it), and the image loads at txtaddr
+	 * (0x1000, page 0 unmapped) rather than 0. */
+	uint32_t txtaddr; /* VA the text segment loads at (0, or 0x1000 midtag) */
+	int	 midtag;
 };
+
+/* NetBSD/OpenBSD stamp the machine id and flags into the first longword:
+ * htobe32(flags<<26 | mid<<16 | magic).  Read little-endian (as apsim reads
+ * the file) that word has its high 16 bits SET, where a classic magic leaves
+ * them zero -- exactly the discriminator the kernel's N_GETMAGIC uses.  Decode
+ * the big-endian value and accept it only for a real magic with a nonzero mid.
+ * Returns 1 and stores the magic when the word is MID-tagged. */
+static inline int
+aout_midmag(uint32_t le, uint32_t *magic)
+{
+	uint32_t be, mg, md;
+
+	if (!(le & 0xffff0000u))
+		return 0;
+
+	be = ((le & 0xffu) << 24) | ((le & 0xff00u) << 8)
+	     | ((le >> 8) & 0xff00u) | ((le >> 24) & 0xffu);
+	mg = be & 0xffffu;
+	md = (be >> 16) & 0x3ffu;
+
+	if (!md || (mg != 0407 && mg != 0410 && mg != 0413 && mg != 0314))
+		return 0;
+
+	if (magic)
+		*magic = mg;
+
+	return 1;
+}
 
 enum load_err parse_aout(const unsigned char *b, size_t len, struct aout_image *out);
 

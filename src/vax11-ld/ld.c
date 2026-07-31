@@ -130,6 +130,7 @@ static int	   Shared;	/* -shared: emit ET_DYN, not an executable */
 static uint32_t Omagic = 0407;
 static int	Magic_explicit;	/* -N/-n/-z given: keep it, do not derive from era */
 static int	Sys3syms;	/* emit 8-char inline-name symbols (pre-flexnames era) */
+static int	Midtag;		/* NetBSD/OpenBSD a.out era: MID_VAX-tagged, text at 0x1000 */
 
 /* The VAX page is 512 bytes, and that is what decides the data address for
  * NMAGIC and ZMAGIC -- not the host's page size, which is a different number on
@@ -2256,6 +2257,18 @@ main(int argc, char **argv)
 		else					/* 4.0BSD and everything after */
 			Omagic = 0413;
 		Sys3syms = (Universe < UNIV_BSD40);
+
+		/* NetBSD 1.2-1.5 and OpenBSD 2.7-5.3 shipped a.out on the VAX,
+		 * but not the plain 0413 above: the machine id (MID_VAX) and the
+		 * flags are packed into the first longword (htobe32(mid<<16|magic))
+		 * and the 32-byte header maps as the head of the text segment, so
+		 * the image loads at VO_AOUT_LDPGSZ (0x1000, page 0 unmapped)
+		 * rather than 0.  Their ELF eras (netbsd15elf/netbsd, openbsdelf/
+		 * openbsd64) take the elf_link() path instead and never reach here. */
+		Midtag = (Universe == UNIV_NETBSDAOUT || Universe == UNIV_OPENBSD);
+
+		if (Midtag)
+			Tbase = VO_AOUT_LDPGSZ + VO_EXECSZ; /* header at 0x1000, text at 0x1020 */
 	}
 
 	/* One format per link.  Mixing them would need a converter in the
@@ -2286,10 +2299,14 @@ main(int argc, char **argv)
 		 * did; an NMAGIC page is 1024 only for 3BSD (Univ_round 0x3FF),
 		 * else the 512-byte VAX page -- which is also the default when no
 		 * era was selected.  apsim's loader rounds by the identical rule. */
-		uint32_t page = (Omagic == 0413) ? 1024u
+		uint32_t page = Midtag ? (uint32_t)VO_AOUT_LDPGSZ
+			      : (Omagic == 0413) ? 1024u
 			      : (Universe >= 0 && Univ_round != 0x1FF) ? 1024u
 			      : (uint32_t)VAX_NBPG;
 
+		/* Midtag: Tbase is 0x1020, so rounding Tbase+Tsize up to 0x1000
+		 * lands data at 0x1000 + roundup(header+text) -- the header-in-page
+		 * layout the kernel's N_DATADDR computes, with no special case here. */
 		Dstart = (Omagic == 0407) ? Tbase + Tsize
 					  : (Tbase + Tsize + page - 1) & ~(page - 1u);
 	}
@@ -2598,8 +2615,27 @@ main(int argc, char **argv)
 		 * The data VA (Dstart) is already that same rounded value, so this
 		 * only pads the text in the file and records the padded a_text;
 		 * NMAGIC/OMAGIC keep the actual size. */
-		uint32_t a_text = (Omagic == 0413) ? ((Tsize + 1023u) & ~1023u) : Tsize;
-		ple32(h, Omagic);
+		/* Midtag counts the 32-byte header into the text segment and rounds
+		 * to the 4K VAX a.out page; classic ZMAGIC rounds the text alone to
+		 * 1024; NMAGIC/OMAGIC keep the actual size. */
+		uint32_t a_text = Midtag
+			? ((VO_EXECSZ + Tsize + (VO_AOUT_LDPGSZ - 1u)) & ~(uint32_t)(VO_AOUT_LDPGSZ - 1u))
+			: (Omagic == 0413) ? ((Tsize + 1023u) & ~1023u) : Tsize;
+
+		/* The first longword is either a plain magic (little-endian) or, for
+		 * NetBSD/OpenBSD, htobe32(MID_VAX<<16 | magic) -- a big-endian word
+		 * whose high bytes carry the machine id, which is what dates the file
+		 * as one of theirs. */
+		if (Midtag) {
+			uint32_t mm = ((uint32_t)VO_MID_VAX << 16) | Omagic;
+
+			h[0] = (unsigned char)(mm >> 24);
+			h[1] = (unsigned char)(mm >> 16);
+			h[2] = (unsigned char)(mm >> 8);
+			h[3] = (unsigned char)mm;
+		} else
+			ple32(h, Omagic);
+
 		ple32(h + 4, a_text);
 		ple32(h + 8, Dsize);
 		ple32(h + 12, Bsize);
@@ -2615,10 +2651,11 @@ main(int argc, char **argv)
 
 		fwrite(h, 1, sizeof h, out);
 
-		/* ZMAGIC puts the text at file offset 1024 so a page of the
-		 * file maps to a page of memory; the header sits in the hole
-		 * ahead of it. */
-		if (Omagic == 0413) {
+		/* Classic ZMAGIC puts the text at file offset 1024 so a page of
+		 * the file maps to a page of memory; the header sits in the hole
+		 * ahead of it.  Midtag instead maps the header itself (text follows
+		 * it directly at file offset 32), so there is no hole. */
+		if (Omagic == 0413 && !Midtag) {
 			long pad = 1024 - (long)sizeof h;
 
 			while (pad-- > 0)
@@ -2627,7 +2664,9 @@ main(int argc, char **argv)
 
 		fwrite(text, 1, (size_t)Tsize, out);
 		{
-			long tp = (long)a_text - (long)Tsize; /* ZMAGIC text pad */
+			/* Pad the text segment to a_text.  Midtag's a_text counts the
+			 * header, so its pad is a_text - header - text. */
+			long tp = (long)a_text - (Midtag ? (long)VO_EXECSZ : 0) - (long)Tsize;
 
 			while (tp-- > 0)
 				fputc(0, out);

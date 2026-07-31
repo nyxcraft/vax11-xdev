@@ -43,6 +43,25 @@ static int w8(long off){
 	return F[off];
 }
 
+#define QMAGIC 0314	/* NetBSD/OpenBSD "compact" demand-load magic */
+#define MIDTAG_TXTADDR 0x1000	/* VAX a.out page: MID-tagged text loads here */
+
+/* NetBSD/OpenBSD a.out stamp the machine id into the first longword:
+ * htobe32(flags<<26 | mid<<16 | magic).  Read little-endian (w32) that word has
+ * its high 16 bits SET, where a classic magic leaves them zero; decode the
+ * big-endian value and accept only a real magic with a nonzero mid.  Returns 1
+ * and stores the decoded magic when the word at `base' is MID-tagged. */
+static int midmag(long base, uint32_t *magp){
+	uint32_t le=w32(base), be, mg, md;
+	if(!(le & 0xffff0000u)) return 0;
+	be = (uint32_t)(F[base]&0xff)<<24 | (uint32_t)(F[base+1]&0xff)<<16
+	   | (uint32_t)(F[base+2]&0xff)<<8 | (uint32_t)(F[base+3]&0xff);
+	mg = be & 0xffffu; md = (be>>16) & 0x3ffu;
+	if(!md || (mg!=OMAGIC && mg!=NMAGIC && mg!=ZMAGIC && mg!=QMAGIC)) return 0;
+	if(magp) *magp = mg;
+	return 1;
+}
+
 /* ---- symbols -------------------------------------------------------------
  * VAX nlist names are string-table based (n_strx into a separate string
  * table), unlike PDP-11's inline 8-char names -- so each symbol carries a
@@ -1829,22 +1848,34 @@ static int symcmp(const void *a, const void *b)
 
 static void do_object(long base, long objend, char *what, FILE *out, int linked)
 {
-	uint32_t magic=w32(base), text=w32(base+4), data=w32(base+8), bss=w32(base+12),
+	uint32_t magic=w32(base), origin=0, text, data=w32(base+8), bss=w32(base+12),
 		 syms=w32(base+16), trsize=w32(base+24), drsize=w32(base+28);
-	long TBASE = base + (magic==ZMAGIC ? 1024 : 32);
-	long DBASE = TBASE+text;
-	long RT = DBASE+data, RD = RT+trsize, SYMOFF = RD+drsize, STROFF = SYMOFF+syms;
-	uint32_t bias = w32(base+20) & 0x80000000u, entry = w32(base+20) - bias;
+	long TBASE, DBASE, RT, RD, SYMOFF, STROFF;
+	uint32_t bias, entry;
 	int i;
+
+	/* NetBSD/OpenBSD MID-tagged: the 32-byte header maps as the head of the
+	 * text segment (TBASE=base, a_text counts it) and the image loads at
+	 * 0x1000.  Treat that load address like the system-space bias below --
+	 * subtract it to reach das's 0-based per-segment model -- so entry lands
+	 * past the header and every text/data/bss symbol normalizes with it. */
+	if(midmag(base, &magic)) origin = MIDTAG_TXTADDR;
+	text = w32(base+4);
+	TBASE = base + (origin ? 0 : (magic==ZMAGIC ? 1024 : 32));
+	DBASE = TBASE+text;
+	RT = DBASE+data; RD = RT+trsize; SYMOFF = RD+drsize; STROFF = SYMOFF+syms;
+	bias = origin ? origin : (w32(base+20) & 0x80000000u);
+	entry = w32(base+20) - bias;
 
 	Tbase=TBASE; Tsize=text; Dbase=DBASE; Dsize=data; Bsz=bss; Daddr=text; Baddr=text+data; NAuxSet=0;
 	HasReloc = trsize||drsize;
 	readrel(RT, trsize/8, &Trel, &NTrel);
 	readrel(RD, drsize/8, &Drel, &NDrel);
 	readsyms(SYMOFF, syms, STROFF, objend);
-	/* A kernel is linked in VAX system space (0x80000000+); normalize its
-	 * segment-relative symbol values and entry to das's 0-based per-segment
-	 * model so markcode/labels work unchanged.  No-op for user images. */
+	/* A kernel is linked in VAX system space (0x80000000+), and a MID-tagged
+	 * image at 0x1000; normalize either one's segment-relative symbol values
+	 * and entry to das's 0-based per-segment model so markcode/labels work
+	 * unchanged.  No-op for a plain user image (bias 0). */
 	if(bias) for(i=0;i<NSym;i++){ int bt=BASETYPE(Sym[i].type);
 		if(bt==N_TEXT||bt==N_DATA||bt==N_BSS) Sym[i].value -= bias; }
 
@@ -2266,6 +2297,11 @@ static FILE *openpart(char *stem, char *obj, int seq)
  * symbols `ld' left behind; emit the (unsplittable) data/bss once. */
 static void do_aout_split(char *stem, int tostdout)
 {
+	/* A MID-tagged image is always a linked executable (no relocatable-object
+	 * split to do), and its header layout differs -- hand it straight to
+	 * do_object, which decodes the midmag and normalizes the 0x1000 base. */
+	if(midmag(0, 0)){ do_object(0, FLEN, stem, stdout, tostdout); return; }
+
 	uint32_t text=w32(4), data=w32(8), bss=w32(12), syms=w32(16),
 		 trsize=w32(24), drsize=w32(28);
 	long TBASE = (w32(0)==ZMAGIC?1024:32), DBASE=TBASE+text;
@@ -2578,7 +2614,7 @@ int main(int argc, char **argv)
 
 	if((FLEN>=(long)SARMAG && !memcmp(F,ARMAG,SARMAG)) || old_archive()){
 		do_archive(stem, tostdout);
-	} else if(FLEN>=32 && (w32(0)==OMAGIC||w32(0)==NMAGIC||w32(0)==ZMAGIC)){
+	} else if(FLEN>=32 && (w32(0)==OMAGIC||w32(0)==NMAGIC||w32(0)==ZMAGIC||midmag(0,0))){
 		do_aout_split(stem, tostdout);
 	} else if(is_elf()){
 		elf_object(stem);

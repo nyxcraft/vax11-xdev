@@ -50,6 +50,9 @@ enum vo_fmt {
 };
 
 #define VO_EXECSZ   32
+#define VO_QMAGIC	0314   /* NetBSD/OpenBSD "compact" demand-load magic */
+#define VO_MID_VAX	0x096  /* a_midmag machine id for VAX (sys/aout_mids.h) */
+#define VO_AOUT_LDPGSZ	4096   /* VAX a.out logical page (machine/aout_machdep.h) */
 
 /* ELF32, little-endian, as NetBSD/vax writes it. */
 #define VO_EHDRSZ   52
@@ -86,6 +89,13 @@ struct vo_exec {
 	uint32_t    stamp; /* System III only; 0 elsewhere */
 	uint32_t    text, data, bss, syms, entry, trsize, drsize;
 	long	    txtoff, symoff, stroff;
+
+	/* NetBSD/OpenBSD MID-tagged a.out (VO_AOUT_BSD, midtag=1): the 32-byte
+	 * exec header maps as the first bytes of the text segment, so text loads
+	 * at txtaddr (0x1000, page 0 unmapped) rather than 0, and a_text counts
+	 * the header -- there is no 1024-byte ZMAGIC hole to skip. */
+	int	    midtag;
+	uint32_t    txtaddr;
 
 	/* ELF only.  symoff/syms/stroff above are filled in for ELF as well,
 	 * from the SHT_SYMTAB section and the section it links to, so a caller
@@ -137,13 +147,45 @@ vo_badmag(uint32_t m)
 	return m != 0407 && m != 0410 && m != 0413;
 }
 
+/* NetBSD/OpenBSD stamp the machine id and flags into the first longword:
+ * htobe32(flags<<26 | mid<<16 | magic).  Read little-endian (m32) that word
+ * has its high 16 bits SET -- a classic magic leaves them zero -- so that is
+ * the discriminator, exactly as the kernel's N_GETMAGIC does.  Decode the
+ * big-endian value and accept it only for a real magic with a nonzero mid, so
+ * a System III a_stamp (whose byte order fails the magic test) is not mistaken
+ * for one.  Returns 1 and fills magic/mid when the word is MID-tagged. */
+static inline int
+vo_midmag(uint32_t m32, uint32_t *magic, uint32_t *mid)
+{
+	uint32_t be, mg, md;
+
+	if (!(m32 & 0xffff0000u))
+		return 0;
+
+	be = ((m32 & 0xffu) << 24) | ((m32 & 0xff00u) << 8)
+	     | ((m32 >> 8) & 0xff00u) | ((m32 >> 24) & 0xffu);
+	mg = be & 0xffffu;
+	md = (be >> 16) & 0x3ffu;
+
+	if (!md || (vo_badmag(mg) && mg != VO_QMAGIC))
+		return 0;
+
+	if (magic)
+		*magic = mg;
+
+	if (mid)
+		*mid = md;
+
+	return 1;
+}
+
 /* Decide what `d' is and fill in `e'.  `n' is the whole object's length, which
  * is what makes the "does the symbol table fit" test possible -- the strongest
  * discriminator available when a_stamp happens to be zero. */
 static inline int
 vo_detect(const unsigned char *d, long n, struct vo_exec *e)
 {
-	uint32_t m32, m16, stamp;
+	uint32_t m32, m16, stamp, mmag = 0;
 	long txt;
 
 	memset(e, 0, sizeof *e);
@@ -222,18 +264,33 @@ vo_detect(const unsigned char *d, long n, struct vo_exec *e)
 
 	if (!vo_badmag(m32) && stamp == 0)
 		e->fmt = VO_AOUT_BSD;
+	else if (vo_midmag(m32, &mmag, NULL))
+		e->fmt = VO_AOUT_BSD, e->midtag = 1;
 	else if (!vo_badmag(m16))
 		e->fmt = VO_AOUT_SYS3;
 	else
 		return 0;
 
-	e->magic = (e->fmt == VO_AOUT_BSD) ? m32 : m16;
-	e->stamp = (e->fmt == VO_AOUT_BSD) ? 0 : stamp;
-	txt = (e->magic == 0413) ? 1024 : VO_EXECSZ;
-	e->txtoff = txt;
-	e->symoff = txt + (long)e->text + (long)e->data + (long)e->trsize
-		    + (long)e->drsize;
-	e->stroff = e->symoff + (long)e->syms;
+	if (e->midtag) {
+		/* The header maps as the head of the text segment (VO_AOUT_LDPGSZ,
+		 * page 0 unmapped), and a_text already counts it, so the symbol
+		 * table follows text+data with no ZMAGIC hole to skip. */
+		e->magic = mmag;
+		e->stamp = 0;
+		e->txtaddr = VO_AOUT_LDPGSZ;
+		e->txtoff = 0;
+		e->symoff = (long)e->text + (long)e->data + (long)e->trsize
+			    + (long)e->drsize;
+		e->stroff = e->symoff + (long)e->syms;
+	} else {
+		e->magic = (e->fmt == VO_AOUT_BSD) ? m32 : m16;
+		e->stamp = (e->fmt == VO_AOUT_BSD) ? 0 : stamp;
+		txt = (e->magic == 0413) ? 1024 : VO_EXECSZ;
+		e->txtoff = txt;
+		e->symoff = txt + (long)e->text + (long)e->data + (long)e->trsize
+			    + (long)e->drsize;
+		e->stroff = e->symoff + (long)e->syms;
+	}
 
 	/* The string-table test, which is the only one that discriminates when
 	 * a_syms divides by BOTH strides -- 1536 bytes is 128 BSD entries or 96

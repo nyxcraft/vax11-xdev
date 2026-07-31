@@ -1072,6 +1072,37 @@ else
 	bad elfout "ELF inputs did not produce an ELF executable"
 fi
 
+# ---- NetBSD/OpenBSD a.out is MID_VAX-tagged, loads at 0x1000, and RUNS ------
+# Before ELF, NetBSD 1.2-1.5 and OpenBSD 2.7-5.3 shipped a.out on the VAX -- but
+# not the plain 0413 the classic eras use.  The machine id (MID_VAX) and the
+# flags are packed into a BIG-ENDIAN first longword (htobe32(mid<<16|magic)) and
+# the 32-byte header maps as the head of the text segment, so the image loads at
+# 0x1000 (page 0 unmapped) with a_entry past the header.  Checked on both eras:
+# the first word is exactly 00 96 01 0b, _start is at 0x1020, and apsim runs it.
+mtok=yes
+for u in openbsd netbsdaout; do
+	"$LD" --universe="$u" -o "$tmp/mt" -e _start "$tmp/m.o" "$tmp/h.o" 2>/dev/null
+	w=$(od -An -tx1 -N4 "$tmp/mt" | tr -d ' ')
+	en=$("$BIN/vax11-objread" -h "$tmp/mt" | awk '/a_entry/{print $2}')
+	st=$("$NM" "$tmp/mt" | awk '$3=="_start"{print "0x"$1}')
+	r=$(cd "$tmp" && "$SIM" --universe="$u" mt 2>&1)
+	{ [ "$w" = "0096010b" ] && [ "$en" = "0x00001020" ] \
+	  && [ "$st" = "0x00001020" ] && [ "$r" = "linked and running" ]; } \
+		|| { mtok="$u word=[$w] entry=$en start=$st run=[$r]"; break; }
+done
+[ "$mtok" = yes ] \
+	&& ok midtag "openbsd/netbsdaout emit MID_VAX-tagged a.out (text at 0x1000) that runs" \
+	|| bad midtag "$mtok"
+
+# ---- and the toolchain READS the MID-tagged image it wrote ------------------
+# nm resolved _start above; das must decode the midmag, skip the header, and
+# reach the cross-object call -- the reader half of the same fix.
+"$LD" --universe=openbsd -o "$tmp/mt" -e _start "$tmp/m.o" "$tmp/h.o" 2>/dev/null
+{ "$BIN/vax11-das" -p "$tmp/mt" | grep -q 'calls	\$0,_puts' \
+  && "$BIN/vax11-objread" -h "$tmp/mt" | grep -q 'MID-tagged midmag'; } \
+	&& ok midtag-read "das and objread decode the MID-tagged a.out" \
+	|| bad midtag-read "a reader failed on the MID-tagged image"
+
 # ---- every universe links the same objects and runs ------------------------
 # The full sweep -- the classic a.out eras through the modern personalities --
 # each links and runs under apsim with that universe's kernel ABI.

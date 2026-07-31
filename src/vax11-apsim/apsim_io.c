@@ -1,4 +1,5 @@
 #include "apsim.h"
+#include "apsim_loadparse.h"
 
 /* apsim_io.c -- the kernel-side data translators.  Sections below, in order:
  * guest<->host path/string translation, directory snapshotting, errno mapping,
@@ -1758,7 +1759,9 @@ do_execve(uint32_t pathva, uint32_t argvva, uint32_t envpva)
 	fclose(tf);
 	is_elf = (m[0] == 0x7f && m[1] == 'E' && m[2] == 'L' && m[3] == 'F');
 
-	if (!is_elf && mag != 0407 && mag != 0410 && mag != 0413) {
+	/* a.out is a classic magic OR a NetBSD/OpenBSD MID-tagged first word. */
+	if (!is_elf && mag != 0407 && mag != 0410 && mag != 0413
+	    && !aout_midmag(mag, NULL)) {
 		free(path);
 		return ENOEXEC;
 	}

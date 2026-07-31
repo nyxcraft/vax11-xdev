@@ -67,6 +67,17 @@ was then read as the string-table form, yielding garbage names and a wrong text
 boundary. The bound is the **object's** end (for an archive member, its header's
 size field), not the file's — `readsyms` now takes it explicitly.
 
+**NetBSD/OpenBSD a.out has a third first-word encoding.** Their pre-ELF eras
+stamp the machine id into a **big-endian** first longword (`htobe32(MID_VAX<<16 |
+magic)`) instead of a plain little-endian magic, and map the 32-byte header as
+the head of the text segment, so the image loads at `0x1000` (`vaxobj.h`'s
+`vo_midmag` decodes it; `das` shares the same idea). `das` recognises that word,
+reads the real magic out of it, and treats the `0x1000` load address exactly like
+a system-space **kernel bias** — it subtracts it from every text/data/bss symbol
+and from the entry to reach its 0-based per-segment model, so the header shows as
+the leading bytes of `.text`, `_start` follows it, and the pc-relative calls
+resolve unchanged.
+
 ---
 
 ## 4. The round-trip guarantee

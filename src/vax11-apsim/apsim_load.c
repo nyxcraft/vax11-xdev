@@ -5,6 +5,7 @@
 #define OMAGIC 0407
 #define NMAGIC 0410
 #define ZMAGIC 0413
+#define AOUT_LDPGSZ 4096 /* VAX a.out logical page (NetBSD machine/aout_machdep.h) */
 
 /* Best-effort era detection: does the text invoke a 4.2-only syscall?  Every
  * V7/3BSD/4.1 syscall number is <=63; 4.2 added the higher numbers and reused
@@ -291,15 +292,21 @@ load_aout(const char *path)
 	 *     so 1024 applies when 3BSD/4.x was chosen explicitly, and the auto
 	 *     path (which cannot tell them apart) keeps the 512-byte VAX page.
 	 * OMAGIC, still the commonest, rounds nothing. */
+	/* NetBSD/OpenBSD MID-tagged images load at 0x1000 (the 32-byte header
+	 * maps as the head of the text segment, page 0 left unmapped); every
+	 * other era loads text at VA 0. */
+	uint32_t base = im.txtaddr;
+
 	for (i = 0; i < im.text; i++)
-		wb(i, b[im.toff + i]);
+		wb(base + i, b[im.toff + i]);
 
 	{
-		uint32_t pgrnd = (im.magic == ZMAGIC
+		uint32_t pgrnd = im.midtag ? (AOUT_LDPGSZ - 1u)
+			       : (im.magic == ZMAGIC
 				  || (!KernAuto && (Kern == 30 || Kern >= 41)))
 				 ? 1023u : 511u;
-		datava = (im.magic == OMAGIC) ? im.text
-					      : ((im.text + pgrnd) & ~pgrnd);
+		datava = (im.magic == OMAGIC) ? base + im.text
+					      : ((base + im.text + pgrnd) & ~pgrnd);
 	}
 
 	for (i = 0; i < im.data; i++)

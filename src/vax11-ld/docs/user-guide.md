@@ -57,8 +57,10 @@ rest of the toolchain accepts works here (`vax11-universe --list`).
 
 `--std=ERA` is separate: it tells ld the data-page rounding the **input** objects
 carry (needed only when linking objects `vax11-as --std=` produced), not the
-runtime era. For NetBSD/OpenBSD, the native format is ELF; ld writes it when the
-inputs are ELF (`vax11-as -melf`).
+runtime era. NetBSD/OpenBSD have two native shapes by era: the pre-ELF eras
+(`openbsd`, `netbsdaout`) get a real `MID_VAX`-tagged a.out (text at `0x1000`,
+the header mapped in), and the ELF eras get ELF — which ld writes when the inputs
+are ELF (`vax11-as -melf`).
 
 ---
 

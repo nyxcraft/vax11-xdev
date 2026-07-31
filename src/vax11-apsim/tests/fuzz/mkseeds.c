@@ -72,6 +72,16 @@ main(int argc, char **argv)
 	assert(parse_aout(buf, 48, &ai) == LOAD_OK);
 	writef(dir, "aout_nmagic", buf, 48);
 
+	/* --- a.out MID-tagged (NetBSD/OpenBSD): the first longword is the
+	 * BIG-ENDIAN midmag htobe32(MID_VAX<<16 | ZMAGIC), the 32-byte header
+	 * maps as the head of the text segment (toff 0), image loads at 0x1000 --- */
+	memset(buf, 0, sizeof buf);
+	buf[0] = 0x00; buf[1] = 0x96; buf[2] = 0x01; buf[3] = 0x0b;
+	put32(buf + 4, 40);   /* a_text counts the header */
+	buf[32] = 0xbc; buf[33] = 0x01;
+	assert(parse_aout(buf, 40, &ai) == LOAD_OK && ai.midtag && ai.txtaddr == 4096);
+	writef(dir, "aout_midtag", buf, 40);
+
 	/* --- ELF32-VAX static: ehdr(52) + one PT_LOAD phdr(32) --- */
 	memset(buf, 0, sizeof buf);
 	buf[0] = 0x7f; buf[1] = 'E'; buf[2] = 'L'; buf[3] = 'F';
@@ -121,6 +131,6 @@ main(int argc, char **argv)
 		writef(dir, "elf_interp", buf, flen);
 	}
 
-	printf("mkseeds: wrote 4 seed image(s) to %s/\n", dir);
+	printf("mkseeds: wrote 5 seed image(s) to %s/\n", dir);
 	return 0;
 }
