@@ -43,6 +43,14 @@ static int w8(long off){
 	return F[off];
 }
 
+/* malloc that never returns NULL: a malformed object can name a huge symbol or
+ * relocation count, and an unchecked malloc failure would be a NULL write. */
+static void *xmalloc(size_t n){
+	void *p = malloc(n ? n : 1);
+	if(!p){ fprintf(stderr, "das: out of memory\n"); exit(1); }
+	return p;
+}
+
 #define QMAGIC 0314	/* NetBSD/OpenBSD "compact" demand-load magic */
 #define MIDTAG_TXTADDR 0x1000	/* VAX a.out page: MID-tagged text loads here */
 
@@ -94,7 +102,7 @@ static struct rel *Trel, *Drel; static int NTrel, NDrel;
 
 static void readrel(long off, int n, struct rel **out, int *nout)
 {
-	struct rel *r = n>0 ? malloc(n*sizeof(struct rel)) : 0;
+	struct rel *r = n>0 ? xmalloc(n*sizeof(struct rel)) : 0;
 	int i;
 	for(i=0;i<n;i++){
 		long o=off+i*8;
@@ -927,7 +935,7 @@ static void readsyms(long symoff, uint32_t symsize, long stroff, long objend)
 	esz = old ? 16 : 12;
 	n = symsize/esz;
 	free(Sym);
-	Sym = malloc((n+1)*sizeof(struct sym)); NSym=0;
+	Sym = xmalloc((n+1)*sizeof(struct sym)); NSym=0;
 	for(i=0;i<n;i++){
 		long r = symoff+i*esz;
 		uint32_t type, value;
@@ -2285,8 +2293,8 @@ static FILE *openpart(char *stem, char *obj, int seq)
 	static char path[1200]; char clean[64]; int i;
 	for(i=0;obj[i] && i<60;i++) clean[i] = (obj[i]=='/')?'_':obj[i];
 	clean[i]=0;
-	if(seq) sprintf(path, "%s.%s.%d.dis", stem, clean, seq);
-	else sprintf(path, "%s.%s.dis", stem, clean);
+	if(seq) snprintf(path, sizeof path, "%s.%s.%d.dis", stem, clean, seq);
+	else snprintf(path, sizeof path, "%s.%s.dis", stem, clean);
 	{ FILE *f=fopen(path,"w");
 	  if(!f){ perror(path); exit(1); }
 	  fprintf(stderr, "%s\n", path);
@@ -2494,8 +2502,8 @@ static void elf_object(char *stem)
 
 	/* symbols, in file order (reloc indices reference this order) */
 	nsym = symsz/16;
-	free(Sym); Sym=malloc(((size_t)nsym+1)*sizeof(struct sym)); NSym=0;
-	symseg=malloc(((size_t)nsym+1)*sizeof(int));
+	free(Sym); Sym=xmalloc(((size_t)nsym+1)*sizeof(struct sym)); NSym=0;
+	symseg=xmalloc(((size_t)nsym+1)*sizeof(int));
 	for(i=0;i<nsym;i++){
 		long r=symoff+(long)i*16;
 		uint32_t nameoff, val; int info, shndx, bind, styp, ntype, seg; uint32_t nval;
@@ -2528,7 +2536,7 @@ static void elf_object(char *stem)
 			ty=w32(sh+4); if(ty!=ELF_SHT_RELA) continue;
 			off=w32(sh+16); sz=w32(sh+20); inf=w32(sh+28); /* sh_info -> target section */
 			if((long)inf==txsh) which=0; else if((long)inf==dtsh) which=1; else continue;
-			cnt=sz/12; rv=cnt>0?malloc((size_t)cnt*sizeof(struct rel)):0;
+			cnt=sz/12; rv=cnt>0?xmalloc((size_t)cnt*sizeof(struct rel)):0;
 			for(k=0;k<cnt;k++){
 				long r=off+(long)k*12; uint32_t roff,rinfo; int sym,rt;
 				if(r+12>FLEN) break;
@@ -2606,7 +2614,11 @@ int main(int argc, char **argv)
 	path=argv[1];
 	if((f=fopen(path,"rb"))==NULL){ perror(path); return 1; }
 	fseek(f,0,2); FLEN=ftell(f); fseek(f,0,0);
-	F=malloc(FLEN); n=fread(F,1,FLEN,f); fclose(f);
+	/* One extra byte, kept 0: symbol names are used as interior pointers into
+	 * F (an untrusted file), and the trailing NUL guarantees any such C string
+	 * terminates inside the buffer even when the file's own string is not
+	 * NUL-terminated before EOF. */
+	F=xmalloc((size_t)FLEN+1); n=fread(F,1,FLEN,f); fclose(f); F[FLEN]=0;
 	if(n!=FLEN){ fprintf(stderr,"%s: short read\n",path); return 1; }
 
 	stem = (p=strrchr(path,'/')) ? p+1 : path;
