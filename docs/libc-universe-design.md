@@ -78,7 +78,8 @@ common/gen, common/stdio   ABI-independent C: malloc, string, ctype, qsort,
 common/sys                 the kernel boundary -- but shared.  The pure syscall
                            stubs are GENERATED from the numbers table; cerror,
                            sbrk and the routines whose ABI moved (setjmp/longjmp,
-                           fork, wait) are hand-written and branch on __univ.
+                           fork, wait, signal, creat) are hand-written and branch
+                           on __univ.
 common/csu                 crt0/mcrt0 -- copy __univ into the cell libc reads.
 include                    the matched header set.
 ```
@@ -96,11 +97,11 @@ The id is `__univ`'s value.  It is **apsim's kernel id** -- the same numbering
 and a libc `__univ` branch and an apsim `Kern` test read the same constant:
 
 ```text
- 3   System III        42   4.2BSD (ultrix rides on it)
- 5   System V R2        43   4.3BSD, 4.3-Tahoe (net2 rides on it)
+ 3   System III        42   4.2BSD (Ultrix rides on it)
+ 5   System V R2        43   4.3BSD / Tahoe / Net1 (Reno and Net/2 ride on it)
  7   V7 / 32V           44   4.4BSD
-30   3BSD              200   NetBSD/vax
-41   4.0 / 4.1BSD
+30   3BSD              201   OpenBSD a.out/ELF  (202 = 64-bit time_t)
+41   4.0 / 4.1BSD      210   NetBSD a.out       (211 = ELF 1.6-5.x, 212 = 6-10)
 ```
 
 These are ABI once emitted by a released linker, and they live in ONE place:
@@ -226,17 +227,25 @@ they moved, branch on `__univ` themselves:
 wait        number moved 7->84 at 4.2; the r1->status tail is unchanged
 fork        child/parent test rewritten between 32V and 3BSD
 setjmp/longjmp   the value-after-ap bug fixed at 3BSD
+signal      which kernel call signal() wraps moved: the classic signal(2) trap
+            (48) below 4.2; sigvec(108) for 4.2 onward -- the reliable-signal call
+            real 4.x signal() used, and the one that survives Net/2 renumbering
+            signal(48) into sigprocmask; sigaction on OpenBSD, __sigaction_
+            sigtramp on NetBSD.  Because sigvec is uniform across the 4.x lineage
+            it needs no way to tell Reno (id 43) from plain 4.3 (43).
+creat       OpenBSD dropped creat(2); the wrapper issues open(O_WRONLY|O_CREAT|
+            O_TRUNC) there, the real trap everywhere else
 sbrk        NOT a mover -- the break is syscall 17 in every era, 4.3 included;
             the table's "sbrk 69" is an unused sysent slot, not what libc calls
 ```
 
-Still open (header/wrapper work, not number work):
+Still open (header/marshalling work, not number work):
 
 ```text
-signal      generated with V7's 48, which apsim accepts; a faithful 4.2 wraps
-            sigvec(108).  open flags and errno likewise differ BSD vs System V.
-stat/fstat  the returned STRUCTURE moved with the number; the header carries one
-            layout.  A per-era struct is the next __univ-aware piece.
+stat/fstat  the returned STRUCTURE moved with the number; the library dispatches
+            the NUMBER and apsim's shaped syscall handlers marshal the struct on
+            the kernel side, so the header's single layout is the remaining piece.
+open/errno  flags and errno values differ BSD vs System V.
 ```
 
 `cerror` owns raw-kernel-to-libc errno conversion.  A stub must not expose the
@@ -293,13 +302,15 @@ Done:
    `longjmp` and `fork` dispatch on `__univ`, keeping each era's real code.
 4. **Generated stubs** -- the pure stubs come from the numbers table, with the
    number-movers auto-dispatched.
-5. **32V, 3BSD, 4.2BSD, 4.3BSD** all host C from the one `libc.a`, each under its
-   apsim kernel (`make check-all`).
+5. **Every universe apsim can host** -- System III/V, 32V through 4.4, the
+   Research editions, NetBSD and OpenBSD (23 of them) -- hosts C from the one
+   `libc.a`, each under its apsim kernel (`make check-all`).  `signal` wrapping
+   `sigvec` for 4.2+ is what closed the last functional gap (Net/2, Reno, 4.4).
 
 Next:
 
-6. `struct stat` layout and `signal`-over-`sigvec` for a faithful 4.2 (the open
-   items above) -- header/wrapper work.
+6. `struct stat` byte-for-byte layout -- header/marshalling work, split between
+   the library (the number) and apsim's shaped handlers (the struct).
 7. System III/System V translations, especially `open` flags, signals, errno.
 8. Ultrix and NetBSD, once their target bootstrap is in scope.
 9. A `VAX11_UNIVERSE` session variable shared with apsim, and apsim/ld conflict

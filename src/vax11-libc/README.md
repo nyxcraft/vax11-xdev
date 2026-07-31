@@ -4,9 +4,9 @@ A small K&R C library for VAX UNIX, built by the cross toolchain in `../../bin`
 and meant to host native VAX tools (the target release's own `as`, `cpp`,
 `pcc`, `ld`, and ultimately gcc's `cc1`) under `vax11-apsim`.
 
-See [`docs/libc-universe-design.md`](docs/libc-universe-design.md) for the
-design and [`docs/user-guide.md`](docs/user-guide.md) for building and linking.
-The short version: **there is ONE library.**  The universe is
+See [`../../docs/libc-universe-design.md`](../../docs/libc-universe-design.md)
+for the design and [`docs/user-guide.md`](docs/user-guide.md) for building and
+linking.  The short version: **there is ONE library.**  The universe is
 chosen when a program is LINKED -- `vax11-ld --universe=NAME` stamps an absolute
 `__univ` into the executable -- and the few routines whose ABI moved between
 releases read that flag and dispatch at run time.  So the same `libc.a` serves
