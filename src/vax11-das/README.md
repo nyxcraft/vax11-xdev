@@ -42,10 +42,10 @@ G/H floating and the vector unit included — and the `-a` output round-trips:
 ## Build and test
 
     make          # builds ../../bin/vax11-das
-    make check    # 7 checks: the as->das->as roundtrip, symbol/instruction
+    make check    # 8 checks: the as->das->as roundtrip, symbol/instruction
                   # decode, the pre-4.0 inline symtab (bare and archived),
                   # disassembling ld's native output across 32v..bsd43, and
-                  # ELF32-VAX (relocatable, fully symbolized, and linked/stripped)
+                  # ELF32-VAX (relocatable, linked/stripped, and a segment gap)
 
 The whole tool is `das.c`; the instruction set is the shared
 `../common/vaxisa.h`, and the on-disk layout `../common/a.out.h`.

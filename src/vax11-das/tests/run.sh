@@ -161,4 +161,21 @@ else
 	ok elflink "skipped (ld produced no ELF)"
 fi
 
+# ---- 8: ELF32-VAX with a segment vaddr GAP --------------------------------
+# das places data at Tsize (right after text) for a.out and for our own
+# page-contiguous ELF, but a THIRD-PARTY ELF can leave a real gap between the
+# text and data vaddrs.  das's data base is therefore explicit (data_vaddr -
+# text_vaddr), not assumed.  mkgap.py hand-builds an ELF with text @0x1000 and
+# data @0x8000 whose one `movl _dat,r0' reaches across the gap; it must resolve
+# to `_dat', not a raw address.  (No tool here lays out a non-contiguous ELF, so
+# the fixture is crafted.)
+if command -v python3 >/dev/null 2>&1; then
+	python3 "$here/mkgap.py" "$tmp/gap.elf" >/dev/null 2>&1
+	"$DAS" "$tmp/gap.elf" 2>/dev/null | grep -qE '[[:space:]]movl[[:space:]]+_dat,' \
+		&& ok elfgap "a text->data reference across a segment vaddr gap resolves to _dat" \
+		|| bad elfgap "gapped-ELF data reference not resolved: $("$DAS" "$tmp/gap.elf" 2>/dev/null | grep -m1 movl)"
+else
+	ok elfgap "skipped (no python3 to build the fixture)"
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

@@ -57,6 +57,12 @@ static int NSym;
 static int Asm;					/* -a: emit reassemblable source */
 static long Tbase, Dbase, RTbase, RDbase;	/* text/data + their reloc areas */
 static uint32_t Tsize, Dsize, Bsz; static int HasReloc;
+/* das works in one address space with text at 0.  For a.out (and our own ELF)
+ * data follows text immediately, so the data base is Tsize and bss's is
+ * Tsize+Dsize; a THIRD-PARTY ELF can leave a vaddr gap between the segments, so
+ * the base is set explicitly (data_vaddr-text_vaddr etc.) rather than assumed.
+ * Defaulting them to the contiguous values keeps every a.out path identical. */
+static uint32_t Daddr, Baddr;
 
 /* ---- relocation ----------------------------------------------------------
  * Sparse: only relocated locations have an entry (unlike PDP-11's dense
@@ -127,8 +133,8 @@ static int relexp(long wo, int32_t addend, char *fmt, char *out)
  * `.L<addr>', emitted at its definition and used by every reference. */
 static int segof(uint32_t a){
 	if(a<Tsize) return N_TEXT;
-	if(a<Tsize+Dsize) return N_DATA;
-	if(a<Tsize+Dsize+Bsz) return N_BSS;
+	if(a>=Daddr && a<Daddr+Dsize) return N_DATA;
+	if(a>=Baddr && a<Baddr+Bsz) return N_BSS;
 	return -1;
 }
 static uint32_t *AuxSet; static char *AuxDone; static int NAuxSet, NAuxCap;
@@ -305,7 +311,7 @@ static int label_feasible(uint32_t targ)
 		if(Mark && targ<Tsize && Mark[targ]==2) return 0;
 		wo = Tbase+targ;
 	} else
-		wo = Dbase+(targ-Tsize);
+		wo = Dbase+(targ-Daddr);
 	for(i=1;i<=3;i++){
 		struct rel *r = relat(wo-i);
 		if(r){ int n = r->len==2?4 : r->len==1?2 : 1; if(n>i) return 0; }
@@ -1351,15 +1357,15 @@ static void markcode(long tbase, uint32_t a1, uint32_t entry, int linked)
  * pcrel relocs that can exist in a data segment (no data directive can
  * produce one), so, exactly like the text gap recovery above, a pcrel data
  * reloc is a certain sign of instructions. DMark mirrors Mark for the data
- * segment (indexed by addr-Tsize); disasm_data emits DMark==1 positions as
+ * segment (indexed by addr-Daddr); disasm_data emits DMark==1 positions as
  * instructions, which both reads correctly and -- the real point --
  * regenerates the pcrel relocations that a raw .long dump silently drops. */
 static unsigned char *DMark;
 
 static void markdata(void)
 {
-	long vbase = Dbase - Tsize;	/* file offset of unified address 0 */
-	uint32_t dend = Tsize + Dsize;
+	long vbase = Dbase - Daddr;	/* file offset of unified address 0 */
+	uint32_t dend = Daddr + Dsize;
 	uint32_t *q; int qn=0, qi=0, qmax;
 	char buf[160];
 	if(Dsize==0 || !DMark) return;
@@ -1368,17 +1374,17 @@ static void markdata(void)
 	for(;;){
 		while(qi<qn){
 			uint32_t pc=q[qi++];
-			while(pc>=Tsize && pc<dend && DMark[pc-Tsize]==0){
+			while(pc>=Daddr && pc<dend && DMark[pc-Daddr]==0){
 				int len, k, straddle=0;
 				if(relat(vbase+pc)) break;	/* reloc at opcode byte: data */
 				len=decode(vbase+pc, pc, buf);
 				if(len<1) break;
 				if(pc+len>dend) break;
-				for(k=1;k<len;k++) if(DMark[pc+k-Tsize]==1){ straddle=1; break; }
+				for(k=1;k<len;k++) if(DMark[pc+k-Daddr]==1){ straddle=1; break; }
 				if(straddle) break;
-				DMark[pc-Tsize]=1;
-				for(k=1;k<len;k++) DMark[pc+k-Tsize]=2;
-				if(CFtaken && CFtarg>=Tsize && CFtarg<dend && qn<qmax)
+				DMark[pc-Daddr]=1;
+				for(k=1;k<len;k++) DMark[pc+k-Daddr]=2;
+				if(CFtaken && CFtarg>=Daddr && CFtarg<dend && qn<qmax)
 					q[qn++]=CFtarg;	/* branches within the data code */
 				if(CFtype==CF_CASE){
 					/* same table geometry and short-table clamp as the
@@ -1403,9 +1409,9 @@ static void markdata(void)
 						while(tabpc<tabend && tabpc+1<dend){
 							int16_t dsp=(int16_t)w16(vbase+tabpc);
 							uint32_t targ=tabstart+dsp;
-							DMark[tabpc-Tsize]=2;
-							if(tabpc+1<dend) DMark[tabpc+1-Tsize]=2;
-							if(targ>=Tsize && targ<dend && qn<qmax) q[qn++]=targ;
+							DMark[tabpc-Daddr]=2;
+							if(tabpc+1<dend) DMark[tabpc+1-Daddr]=2;
+							if(targ>=Daddr && targ<dend && qn<qmax) q[qn++]=targ;
 							tabpc+=2;
 						}
 						pc=tabend; continue;
@@ -1418,15 +1424,15 @@ static void markdata(void)
 		}
 		/* recovery seeding: unreached data runs containing a pcrel reloc */
 		{
-			uint32_t s=Tsize; int seeded=0;
+			uint32_t s=Daddr; int seeded=0;
 			while(s<dend && !seeded){
 				uint32_t e; int j, has=0, bad;
-				if(DMark[s-Tsize]!=0){ s++; continue; }
+				if(DMark[s-Daddr]!=0){ s++; continue; }
 				e=s+1;
-				while(e<dend && DMark[e-Tsize]==0 && !haslabel(e,N_DATA)
+				while(e<dend && DMark[e-Daddr]==0 && !haslabel(e,N_DATA)
 				      && !(in_aux(e) && segof(e)==N_DATA)) e++;
 				for(j=0;j<NDrel;j++)
-					if(Drel[j].pcrel && Drel[j].addr+Tsize>=s && Drel[j].addr+Tsize<e){ has=1; break; }
+					if(Drel[j].pcrel && Drel[j].addr+Daddr>=s && Drel[j].addr+Daddr<e){ has=1; break; }
 				if(has){
 					trial_walk(vbase,s,dend,64,&bad);
 					if(!bad && qn<qmax){ q[qn++]=s; seeded=1; break; }
@@ -1609,7 +1615,7 @@ static void disasm_data(long dbase, uint32_t a0, uint32_t size, FILE *out)
 		/* code assembled into the data segment (see markdata): emit as
 		 * instructions -- a raw .long dump of these reproduces the bytes
 		 * but silently drops their pc-relative operand relocations */
-		if(DMark && addr>=Tsize && addr-Tsize<Dsize && DMark[addr-Tsize]==1){
+		if(DMark && addr>=Daddr && addr-Daddr<Dsize && DMark[addr-Daddr]==1){
 			int len = decode(wo, addr, ibuf);
 			if(len>=1 && addr+(uint32_t)len<=end){
 				if(Asm){
@@ -1657,7 +1663,7 @@ static void disasm_data(long dbase, uint32_t a0, uint32_t size, FILE *out)
 		 * Fall back to single bytes until clear of the next 4-byte run.
 		 * Also fall back when fewer than 4 bytes remain before `end' --
 		 * otherwise a full .long would overrun the declared data size. */
-#define DCODE(a) (DMark && (a)>=Tsize && (a)-Tsize<Dsize && DMark[(a)-Tsize]==1)
+#define DCODE(a) (DMark && (a)>=Daddr && (a)-Daddr<Dsize && DMark[(a)-Daddr]==1)
 		if(addr+4>end
 		   || (addr+1<end && (anylabel(addr+1,N_DATA) || DCODE(addr+1)))
 		   || (addr+2<end && (anylabel(addr+2,N_DATA) || DCODE(addr+2)))
@@ -1831,7 +1837,7 @@ static void do_object(long base, long objend, char *what, FILE *out, int linked)
 	uint32_t bias = w32(base+20) & 0x80000000u, entry = w32(base+20) - bias;
 	int i;
 
-	Tbase=TBASE; Tsize=text; Dbase=DBASE; Dsize=data; Bsz=bss; NAuxSet=0;
+	Tbase=TBASE; Tsize=text; Dbase=DBASE; Dsize=data; Bsz=bss; Daddr=text; Baddr=text+data; NAuxSet=0;
 	HasReloc = trsize||drsize;
 	readrel(RT, trsize/8, &Trel, &NTrel);
 	readrel(RD, drsize/8, &Drel, &NDrel);
@@ -2266,7 +2272,7 @@ static void do_aout_split(char *stem, int tostdout)
 	long RT=DBASE+data, RD=RT+trsize, SYMOFF=RD+drsize, STROFF=SYMOFF+syms;
 	int i, k, fn[2048], nfn=0;
 
-	Tbase=TBASE; Tsize=text; Dbase=DBASE; Dsize=data; Bsz=bss; NAuxSet=0;
+	Tbase=TBASE; Tsize=text; Dbase=DBASE; Dsize=data; Bsz=bss; Daddr=text; Baddr=text+data; NAuxSet=0;
 	HasReloc = trsize||drsize;
 	readrel(RT, trsize/8, &Trel, &NTrel);
 	readrel(RD, drsize/8, &Drel, &NDrel);
@@ -2441,6 +2447,13 @@ static void elf_object(char *stem)
 	}
 
 	Tbase=text_off; Tsize=text_sz; Dbase=data_off; Dsize=data_sz; Bsz=bss_sz;
+	/* Data/bss base in das's text-relative space.  A relocatable object has all
+	 * sections at addr 0 (data_addr==text_addr), and das lays them out
+	 * contiguously (Daddr=Tsize); a linked image gives real vaddrs, so the base
+	 * is the true gap data_vaddr-text_vaddr -- which for our own page-contiguous
+	 * ld equals Tsize, and for a third-party ELF with a segment gap does not. */
+	Daddr = (data_sz && data_addr>text_addr) ? (uint32_t)(data_addr-text_addr) : (uint32_t)text_sz;
+	Baddr = (bss_sz  && bss_addr >text_addr) ? (uint32_t)(bss_addr -text_addr) : Daddr+(uint32_t)data_sz;
 	NAuxSet=0;
 
 	/* symbols, in file order (reloc indices reference this order) */
@@ -2457,8 +2470,8 @@ static void elf_object(char *stem)
 		nm = (nameoff && stroff+(long)nameoff<FLEN) ? (char*)&F[stroff+nameoff] : "";
 		seg=0; nval=val; ntype=N_UNDF;
 		if(shndx==txsh){ ntype=N_TEXT; nval=val-(uint32_t)text_addr;		 seg=N_TEXT; }
-		else if(shndx==dtsh){ ntype=N_DATA; nval=val-(uint32_t)data_addr+(uint32_t)text_sz; seg=N_DATA; }
-		else if(shndx==bssh){ ntype=N_BSS;  nval=val-(uint32_t)bss_addr+(uint32_t)text_sz+(uint32_t)data_sz; seg=N_BSS; }
+		else if(shndx==dtsh){ ntype=N_DATA; nval=val-(uint32_t)data_addr+Daddr; seg=N_DATA; }
+		else if(shndx==bssh){ ntype=N_BSS;  nval=val-(uint32_t)bss_addr+Baddr; seg=N_BSS; }
 		if(bind==1 /*STB_GLOBAL*/ || shndx==0 /*undefined*/) ntype|=N_EXT;
 		Sym[NSym].name = nm[0] ? strdup(nm) : "";
 		Sym[NSym].type = ntype; Sym[NSym].value = nval; Sym[NSym].dup=0;
@@ -2531,8 +2544,8 @@ static void elf_object(char *stem)
 			Asm?'#':';', text_sz, data_sz, bss_sz, NSym);
 		fprintf(out, ".text\n");
 		disasm_text(Tbase, 0, (uint32_t)text_sz, out);
-		if(data_sz){ fprintf(out, "\n.data\n"); disasm_data(Dbase, (uint32_t)text_sz, (uint32_t)data_sz, out); }
-		if(bss_sz){ if(!Asm) fprintf(out, "\n.bss\n"); dump_bss((uint32_t)(text_sz+data_sz), (uint32_t)bss_sz, out); }
+		if(data_sz){ fprintf(out, "\n.data\n"); disasm_data(Dbase, Daddr, (uint32_t)data_sz, out); }
+		if(bss_sz){ if(!Asm) fprintf(out, "\n.bss\n"); dump_bss(Baddr, (uint32_t)bss_sz, out); }
 
 		free(Mark); Mark=0; free(Targ); Targ=0;
 		free(DMark); DMark=0; free(LabelDone); LabelDone=0;

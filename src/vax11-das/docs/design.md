@@ -91,11 +91,11 @@ form already works. Two shapes:
 
 - **A relocatable object** (`as -melf`) has `.text`/`.data`/`.bss` in the section
   table at address 0, section-relative symbols, and RELA relocations. Each symbol
-  is normalised into das's contiguous address model (subtract its section's
-  `sh_addr`, add the preceding segments' sizes); the RELA entries become das's
-  relocations — a reloc against a **named** symbol is the external form (used by
-  name, so `calls $0,_ext` comes out symbolic), one against a **section** symbol
-  is the non-external form (resolved back to the symbol at the target address, so
+  is normalised into das's address space (subtract its section's `sh_addr`, add
+  the preceding segments' sizes); the RELA entries become das's relocations — a
+  reloc against a **named** symbol is the external form (used by name, so
+  `calls $0,_ext` comes out symbolic), one against a **section** symbol is the
+  non-external form (resolved back to the symbol at the target address, so
   `movl _d,r0` does too). The result is as fully symbolised as an a.out `.o`.
 - **A linked image** (`ld`'s ELF) has **no section headers** — only PT_LOAD
   program segments and, typically, no symbol table. das takes the executable and
@@ -108,6 +108,16 @@ form already works. Two shapes:
   routine placed before it (one the entry calls) is still code and must still be
   disassembled. Stripped, so the labels are synthetic, but all the code decodes.
 
+das works in one address space with text at 0. For a.out — and for our own ELF,
+whose linker lays text and data page-contiguous — data follows text immediately,
+so the data base is `Tsize` and bss's is `Tsize+Dsize`. But a **third-party ELF**
+can leave a real vaddr **gap** between the segments, and a text→data reference
+then resolves into that gap, not to `Tsize+offset`. So the data and bss bases are
+kept **explicit** (`data_vaddr − text_vaddr`, `bss_vaddr − text_vaddr`) rather
+than assumed; for the contiguous case they come out to exactly the old values, so
+every a.out path is byte-for-byte unchanged (the golden roundtrip proves it). The
+crafted `mkgap.py` fixture — text at `0x1000`, data at `0x8000` — is the test.
+
 Symbols are kept in file order because relocation indices reference them there;
 section symbols carry an empty name and so label nothing.
 
@@ -115,7 +125,7 @@ section symbols carry an empty name and so label nothing.
 
 ## 6. Testing
 
-`make check` (7 checks). **`roundtrip`** is the keystone: `as → das -a → as`
+`make check` (8 checks). **`roundtrip`** is the keystone: `as → das -a → as`
 byte-identical. **`decode`** confirms labels and instructions resolve.
 **`oldsym`** reads a bare 32V object's inline-name symbol; **`ararchaic`** reads
 *two* 32V objects inside an archive and requires both to resolve — the regression
@@ -123,7 +133,9 @@ test for the object-end fix of §3. **`universe`** disassembles `vax11-ld`'s nat
 output for `sys3`/`32v`/`3bsd`/`bsd42`/`bsd43` and requires the symbols to label.
 **`elf`** decodes an `as -melf` object and requires both a named external
 (`_ext`) and a section reference (`_d`) to symbolise; **`elflink`** disassembles a
-linked, stripped ELF's code.
+linked, stripped ELF's code including a routine before the entry; **`elfgap`**
+(from `mkgap.py`) requires a text→data reference across a segment vaddr gap to
+resolve to its symbol.
 
 ---
 
@@ -139,3 +151,6 @@ linked, stripped ELF's code.
 - **ELF reuses the decoder.** The ELF path only fills the segment/symbol
   globals; it never touches instruction decoding. Keep it that way — a second
   decoder would be a second thing to keep in step with `as`.
+- **The segment bases are explicit (`Daddr`/`Baddr`), not `Tsize`.** They default
+  to the contiguous values, so a.out is unchanged; do not fold them back into a
+  `Tsize+…` assumption, or a gapped ELF mis-resolves its cross-segment references.
