@@ -1,0 +1,163 @@
+	.data
+	.comm	_ff,4
+	.comm	_dd,8
+	.comm	_ll,4
+	.comm	_uu,4
+	.comm	_ss,2
+	.comm	_cc,1
+	.text
+	.align	1
+	.globl	_a
+_a:
+	.word	L18
+	jbr 	L20
+L21:
+	.data
+	.align	2
+L22:
+	.double	0d2.00000000000000000000e+00
+	.text
+	muld3	L22,12(ap),r0
+	addd2	4(ap),r0
+	cvtdl	r0,r0
+	ret
+	ret
+	.set	L18,0x0
+L20:
+	jbr 	L21
+	.data
+	.text
+	.align	1
+	.globl	_b
+_b:
+	.word	L24
+	jbr 	L26
+L27:
+	.data
+	.align	2
+L28:
+	.double	0d3.00000000000000000000e+00
+	.align	2
+L29:
+	.double	0d1.00000000000000000000e+00
+	.text
+	divd3	L28,4(ap),r0
+	subd2	L29,r0
+	cvtdl	r0,r0
+	ret
+	ret
+	.set	L24,0x0
+L26:
+	jbr 	L27
+	.data
+	.text
+	.align	1
+	.globl	_c
+_c:
+	.word	L31
+	jbr 	L33
+L34:
+	divl3	$7,4(ap),r0
+	mull2	$7,r0
+	subl3	r0,4(ap),r0
+	ret
+	ret
+	.set	L31,0x0
+L33:
+	jbr 	L34
+	.data
+	.text
+	.align	1
+	.globl	_d
+_d:
+	.word	L36
+	jbr 	L38
+L39:
+	divl3	$3,4(ap),r0
+	ret
+	ret
+	.set	L36,0x0
+L38:
+	jbr 	L39
+	.data
+	.text
+	.align	1
+	.globl	_e
+_e:
+	.word	L41
+	jbr 	L43
+L44:
+	.data
+	.align	2
+L45:
+	.float	0f1.50000000000000000000e+00
+	.text
+	movf	L45,_ff
+	.data
+	.align	2
+L46:
+	.double	0d2.50000000000000000000e+10
+	.text
+	movd	L46,_dd
+	movl	$100000,_ll
+	clrl	r0
+	ret
+	ret
+	.set	L41,0x0
+L43:
+	jbr 	L44
+	.data
+	.text
+	.align	1
+	.globl	_f
+_f:
+	.word	L48
+	jbr 	L50
+L51:
+	cvtdl	4(ap),r0
+	ret
+	ret
+	.set	L48,0x0
+L50:
+	jbr 	L51
+	.data
+	.text
+	.align	1
+	.globl	_g
+_g:
+	.word	L53
+	jbr 	L55
+L56:
+	.data
+	.align	2
+L57:
+	.double	0d5.00000000000000000000e-01
+	.text
+	cvtld	4(ap),r0
+	cmpd	r0,L57
+	jleq	L99999
+	movl	$1,r0
+	jbr	L99998
+L99999:
+	clrl	r0
+L99998:
+	ret
+	ret
+	.set	L53,0x0
+L55:
+	jbr 	L56
+	.data
+	.text
+	.align	1
+	.globl	_h
+_h:
+	.word	L59
+	jbr 	L61
+L62:
+	movl	$12,r0
+	ret
+	ret
+	.set	L59,0x0
+L61:
+	jbr 	L62
+	.data

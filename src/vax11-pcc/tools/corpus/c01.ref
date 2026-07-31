@@ -1,0 +1,229 @@
+	.data
+	.comm	_g1,4
+	.comm	_g2,10
+	.comm	_g3,8
+	.comm	_g4,16
+	.text
+	.align	1
+	.globl	_f
+_f:
+	.word	L16
+	jbr 	L18
+L19:
+	ashl	$1,8(ap),r0
+	addl2	4(ap),r0
+	subl2	$3,r0
+	ret
+	ret
+	.set	L16,0x0
+L18:
+	jbr 	L19
+	.data
+	.text
+	.align	1
+	.globl	_g
+_g:
+	.word	L21
+	jbr 	L23
+L24:
+	cvtbl	*4(ap),r0
+	ret
+	ret
+	.set	L21,0x0
+L23:
+	jbr 	L24
+	.data
+	.text
+	.align	1
+	.globl	_h
+_h:
+	.word	L26
+	jbr 	L28
+L29:
+	.data
+	.align	2
+L30:
+	.double	0d1.00000000000000000000e+00
+	.text
+	cmpd	4(ap),L30
+	jleq	L99999
+	movl	$1,r0
+	jbr	L99998
+L99999:
+	clrl	r0
+L99998:
+	ret
+	ret
+	.set	L26,0x0
+L28:
+	jbr 	L29
+	.data
+	.text
+	.align	1
+	.globl	_i
+_i:
+	.word	L32
+	jbr 	L34
+L35:
+	movl	4(ap),r0
+	movl	8(ap),-16(fp)[r0]
+	movl	-16(fp),r0
+	ret
+	ret
+	.set	L32,0x0
+L34:
+	subl2	$16,sp
+	jbr 	L35
+	.data
+	.text
+	.align	1
+	.globl	_j
+_j:
+	.word	L37
+	jbr 	L39
+L40:
+	movl	4(ap),r0
+	cvtbl	4(r0),r0
+	addl2	*4(ap),r0
+	ret
+	ret
+	.set	L37,0x0
+L39:
+	jbr 	L40
+	.data
+	.text
+	.align	1
+	.globl	_k
+_k:
+	.word	L42
+	jbr 	L44
+L45:
+	movl	4(ap),r0
+	jbr 	L47
+L48:
+	movl	$2,r0
+	ret
+L49:
+	movl	$7,r0
+	ret
+L50:
+	clrl	r0
+	ret
+L47:
+	cmpl	r0,$1
+	jeql	L48
+	cmpl	r0,$5
+	jeql	L49
+	jbr 	L50
+L46:
+	ret
+	.set	L42,0x0
+L44:
+	jbr 	L45
+	.data
+	.text
+	.align	1
+	.globl	_l
+_l:
+	.word	L52
+	jbr 	L54
+L55:
+	clrl	-8(fp)
+L56:
+	movl	4(ap),r0
+	decl	4(ap)
+	tstl	r0
+	jleq	L57
+	addl2	4(ap),-8(fp)
+	jbr 	L56
+L57:
+	clrl	-4(fp)
+L60:
+	cmpl	-4(fp),$3
+	jgeq	L59
+	ashl	$1,-8(fp),-8(fp)
+L58:
+	incl	-4(fp)
+	jbr 	L60
+L59:
+	movl	-8(fp),r0
+	ret
+	ret
+	.set	L52,0x0
+L54:
+	subl2	$8,sp
+	jbr 	L55
+	.data
+	.text
+	.align	1
+	.globl	_m
+_m:
+	.word	L62
+	jbr 	L64
+L65:
+	movl	4(ap),r0
+	extzv	$2,$30,r0,r0
+	ashl	$1,8(ap),r1
+	bisl2	r1,r0
+	ret
+	ret
+	.set	L62,0x0
+L64:
+	jbr 	L65
+	.data
+	.text
+	.align	1
+	.globl	_n
+_n:
+	.word	L67
+	jbr 	L69
+L70:
+	.lcomm	L71,4
+	incl	L71
+	movl	L71,r0
+	ret
+	ret
+	.set	L67,0x0
+L69:
+	jbr 	L70
+	.data
+	.text
+	.align	1
+	.globl	_o
+_o:
+	.word	L73
+	jbr 	L75
+L76:
+	tstl	4(ap)
+	jeql	L99997
+	mnegl	4(ap),r0
+	jbr	L99996
+L99997:
+	mcoml	4(ap),r0
+L99996:
+	ret
+	ret
+	.set	L73,0x0
+L75:
+	jbr 	L76
+	.data
+	.text
+	.align	1
+	.globl	_p
+_p:
+	.word	L78
+	jbr 	L80
+L81:
+	.data
+	.align	2
+L82:
+	.double	0d2.00000000000000000000e+00
+	.text
+	muld3	L82,4(ap),r0
+	cvtdl	r0,r0
+	ret
+	ret
+	.set	L78,0x0
+L80:
+	jbr 	L81
+	.data

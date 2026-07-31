@@ -141,8 +141,46 @@ case $got in
 *) bad krparam-miss "[$got]";;
 esac
 
-# ---- real 4.3BSD libc, when the tree is on hand -------------------------
-# Separate script because it needs an external tree and skips without it.
+# ---- byte-identical codegen regression on a spread of K&R constructs ------
+# tools/corpus is a fixed set of K&R functions with committed reference
+# assembly (tools/corpus/*.ref).  The compiler must reproduce it instruction
+# for instruction: this is what proved the 182-function K&R->prototype source
+# cleanup moved no output, and it guards every later change the same way.
+if "$here/../tools/corpus-check.sh" >/dev/null 2>&1; then
+	ok corpus "the K&R corpus compiles to its committed reference assembly, byte for byte"
+else
+	bad corpus "corpus assembly drifted from the reference (run tools/corpus-check.sh)"
+fi
+
+# ---- pcc output is UNIVERSAL: one object, every K&R universe --------------
+# pcc emits no era-specific code -- the VAX ABI (int/long/pointer sizes, the
+# calling sequence) is the same across these releases -- so its object is one
+# universal format and ld converts the executable to each era's native a.out.
+# A single compiled function therefore links and RUNS, with the right answer,
+# under every universe pcc serves.  Compile once; link and run per era.
+printf 'f(a,b) int a,b; { return a*b - a; }\n' > "$tmp/nz.c"   # f(8,5) = 32
+"$AS" -o "$tmp/nstart.o" "$tmp/start.s" 2>/dev/null            # start as a.out
+if "$CC" < "$tmp/nz.c" > "$tmp/nz.s" 2>/dev/null \
+   && "$AS" -o "$tmp/nz.o" "$tmp/nz.s" 2>/dev/null; then
+	neutral=yes
+	for u in 32v sys3 svr2 3bsd bsd41 bsd42 bsd43 bsd43tahoe bsd43reno ultrix v8 v10; do
+		"$LD" --universe="$u" -o "$tmp/nz" -e start "$tmp/nstart.o" "$tmp/nz.o" 2>/dev/null \
+			|| { neutral="$u (link)"; break; }
+		"$SIM" --universe="$u" "$tmp/nz" >/dev/null 2>&1; g=$?
+		[ "$g" = 32 ] || { neutral="$u (ran $g)"; break; }
+	done
+	[ "$neutral" = yes ] \
+		&& ok neutral "one pcc object links and runs in 12 K&R universes (native a.out)" \
+		|| bad neutral "$neutral"
+else
+	bad neutral "pcc/as failed on the neutral source"
+fi
+
+# ---- real era libc, when the trees are on hand --------------------------
+# Separate scripts because they need external trees and skip without them.
+# libc.sh compiles one release (4.3BSD) in depth; eras.sh sweeps every K&R
+# universe pcc serves (System III / 32V through 4.3-Reno, Research v8-v10).
 "$here/libc.sh" || fail=1
+"$here/eras.sh" || fail=1
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

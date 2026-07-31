@@ -1,0 +1,109 @@
+	.data
+	.align	2
+	.globl	_gp
+_gp:
+	.long	1
+	.long	2
+	.comm	_arr,48
+	.align	2
+	.globl	_sp
+_sp:
+	.data	2
+L14:
+	.ascii	"text\0"
+	.data
+	.long	L14
+	.text
+	.align	1
+	.globl	_a
+_a:
+	.word	L16
+	jbr 	L18
+L19:
+	movl	4(ap),r0
+	mull3	*4(ap),4(r0),r0
+	ret
+	ret
+	.set	L16,0x0
+L18:
+	jbr 	L19
+	.data
+	.text
+	.align	1
+	.globl	_b
+_b:
+	.word	L21
+	jbr 	L23
+L24:
+	movl	*4(ap),r0
+	cvtbl	*4(ap),r1
+	addl2	r1,r0
+	ret
+	ret
+	.set	L21,0x0
+L23:
+	jbr 	L24
+	.data
+	.text
+	.align	1
+	.globl	_c
+_c:
+	.word	L26
+	jbr 	L28
+L29:
+	movl	4(ap),r0
+	insv	$3,$0,$3,(r0)
+	movl	4(ap),r0
+	extzv	$3,$5,(r0),r1
+	movl	r1,r0
+	ret
+	ret
+	.set	L26,0x0
+L28:
+	jbr 	L29
+	.data
+	.text
+	.align	1
+	.globl	_d
+_d:
+	.word	L31
+	jbr 	L33
+L34:
+	movl	_arr+24,r0
+	ret
+	ret
+	.set	L31,0x0
+L33:
+	jbr 	L34
+	.data
+	.text
+	.align	1
+	.globl	_e
+_e:
+	.word	L36
+	jbr 	L38
+L39:
+	movl	4(ap),r0
+	ret
+	ret
+	.set	L36,0x0
+L38:
+	jbr 	L39
+	.data
+	.text
+	.align	1
+	.globl	_f
+_f:
+	.word	L41
+	jbr 	L43
+L44:
+	movl	$1,-8(fp)
+	movl	$2,-4(fp)
+	addl3	-4(fp),-8(fp),r0
+	ret
+	ret
+	.set	L41,0x0
+L43:
+	subl2	$8,sp
+	jbr 	L44
+	.data
