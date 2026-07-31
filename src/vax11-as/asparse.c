@@ -50,7 +50,7 @@ struct arg arglist[NARG]; /*building up operands in instructions*/
 /*
  *	Sets to accelerate token discrimination
  */
-char tokensets[(LASTTOKEN) - (FIRSTTOKEN) + 1];
+char tokensets[(IOCTA) + 1]; /* must cover IFFLOAT..IOCTA (81..85), which reach INTOKSET */
 
 /* Holds the .file name the scanner tokenised, so it must take the longest
  * string a STRING token can carry, plus the terminator written after it.
@@ -490,7 +490,17 @@ yyparse(void)
 			if (locxp->e_xtype != XABS)
 				yyerror("Space size not absolute");
 			space_value = locxp->e_xvalue;
+
+			/* A negative .space (or a value so large it wraps the int
+			 * negative) would reach outs()/bwrite() as a byte count and
+			 * become an out-of-bounds write and a bogus multi-gigabyte
+			 * write().  .org already warns on a backwards target; give
+			 * .space its own diagnostic. */
+			if (space_value < 0)
+				yyerror("Negative .space count");
 		ospace:
+			if (space_value < 0) /* net for .space AND a backwards .org */
+				space_value = 0;
 			flushfield(NBPW / 4);
 #ifdef UNIX
 			while (space_value > 96) {

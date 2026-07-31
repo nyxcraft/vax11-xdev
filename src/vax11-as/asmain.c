@@ -484,7 +484,7 @@ argprocess(int argc, char *argv[])
 				case 'a':
 					/* -a<n>: cap .align to 2^n (as 4.3+ maxalign) */
 					maxalign = atoi(cp);
-					while (isdigit(*cp))
+					while (isdigit((unsigned char)*cp))
 						cp++;
 
 					if ((maxalign > 16) || (maxalign < 0)) {

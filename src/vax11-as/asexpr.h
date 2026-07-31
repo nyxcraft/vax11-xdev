@@ -50,7 +50,7 @@ int exprparse(int inval, struct exp **backexpr);
  *	The set definitions
  */
 
-extern char tokensets[(LASTTOKEN) - (FIRSTTOKEN) + 1];
+extern char tokensets[(IOCTA) + 1];
 
 #define LINSTBEGIN 01	/*SEMI, NL, NAME*/
 #define EBEGOPS 02	/*LP, MINUS, TILDE*/
