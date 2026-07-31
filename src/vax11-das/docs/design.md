@@ -82,25 +82,45 @@ to the same bytes, so the round-trip still holds.)
 
 ---
 
-## 5. What it does not read
+## 5. ELF32-VAX
 
-`das` reads VAX **a.out** — bare, linked, and archived. It does **not** decode
-**ELF** (the `vax11-as -melf` output, or `vax11-ld`'s ELF for the
-NetBSD/OpenBSD universes). Those carry the same VAX instructions, so the decoder
-would serve; what is missing is the ELF section-table front end that
-`vaxobj.h`/`nm`/`objdump` already have. It is a bounded addition, noted rather
-than pretended.
+`das` also reads **ELF32-VAX** — the `vax11-as -melf` output and `vax11-ld`'s
+ELF for the NetBSD/OpenBSD universes. The **decoder is unchanged**: an ELF front
+end fills the *same* segment/symbol globals the a.out path does, so every operand
+form already works. Two shapes:
+
+- **A relocatable object** (`as -melf`) has `.text`/`.data`/`.bss` in the section
+  table at address 0, section-relative symbols, and RELA relocations. Each symbol
+  is normalised into das's contiguous address model (subtract its section's
+  `sh_addr`, add the preceding segments' sizes); the RELA entries become das's
+  relocations — a reloc against a **named** symbol is the external form (used by
+  name, so `calls $0,_ext` comes out symbolic), one against a **section** symbol
+  is the non-external form (resolved back to the symbol at the target address, so
+  `movl _d,r0` does too). The result is as fully symbolised as an a.out `.o`.
+- **A linked image** (`ld`'s ELF) has **no section headers** — only PT_LOAD
+  program segments and, typically, no symbol table. das takes the executable and
+  writable LOAD segments from the program header, and — because that executable
+  LOAD maps from file offset 0 (the ELF header and program headers, with the code
+  at the entry) — disassembles the text **from the entry**, so the preamble is not
+  decoded as instructions. Stripped, so the labels are synthetic, but the code
+  decodes.
+
+Symbols are kept in file order because relocation indices reference them there;
+section symbols carry an empty name and so label nothing.
 
 ---
 
 ## 6. Testing
 
-`make check` (5 checks). **`roundtrip`** is the keystone: `as → das -a → as`
+`make check` (7 checks). **`roundtrip`** is the keystone: `as → das -a → as`
 byte-identical. **`decode`** confirms labels and instructions resolve.
 **`oldsym`** reads a bare 32V object's inline-name symbol; **`ararchaic`** reads
 *two* 32V objects inside an archive and requires both to resolve — the regression
 test for the object-end fix of §3. **`universe`** disassembles `vax11-ld`'s native
 output for `sys3`/`32v`/`3bsd`/`bsd42`/`bsd43` and requires the symbols to label.
+**`elf`** decodes an `as -melf` object and requires both a named external
+(`_ext`) and a section reference (`_d`) to symbolise; **`elflink`** disassembles a
+linked, stripped ELF's code.
 
 ---
 
@@ -113,5 +133,6 @@ output for `sys3`/`32v`/`3bsd`/`bsd42`/`bsd43` and requires the symbols to label
   but the last member.
 - **Both nlist shapes are live.** The pre-4.0 inline symtab is what the early
   universes' native objects use; do not assume the 4.x string table.
-- **ELF is the open edge.** Adding it is a section-table reader in front of the
-  existing decoder, not a new disassembler.
+- **ELF reuses the decoder.** The ELF path only fills the segment/symbol
+  globals; it never touches instruction decoding. Keep it that way — a second
+  decoder would be a second thing to keep in step with `as`.

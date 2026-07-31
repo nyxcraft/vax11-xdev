@@ -2343,6 +2343,184 @@ static void do_archive(char *stem, int tostdout)
 	}
 }
 
+/* ---- ELF32-VAX front end ----------------------------------------------------
+ * das reads VAX a.out natively; this decodes the ELF32-VAX that `vax11-as -melf'
+ * and the ELF universes (NetBSD/OpenBSD) emit.  The decoder is unchanged -- it
+ * is fed the SAME segment/symbol globals the a.out path fills, so every operand
+ * form and addressing mode already works.  A relocatable object (as -melf) puts
+ * .text/.data/.bss at addr 0 with section-relative symbols and RELA relocations;
+ * a linked image gives its sections real addresses.  Either way each symbol is
+ * normalised into das's contiguous [text | data | bss] address model: subtract
+ * the symbol's own section sh_addr, then add the preceding segments' sizes.
+ * Reloc indices reference the symbol table in file order, so every ELF symbol is
+ * kept (section symbols carry an empty name and so label nothing). */
+#define ELF_SHT_PROGBITS 1
+#define ELF_SHT_SYMTAB	 2
+#define ELF_SHT_RELA	 4
+#define ELF_SHT_NOBITS	 8
+#define ELF_SHF_WRITE	 1
+#define ELF_SHF_EXECINSTR 4
+#define ELF_STT_SECTION	 3
+
+static int is_elf(void)
+{
+	return FLEN>=52 && (F[0]&0xff)==0x7f && F[1]=='E' && F[2]=='L' && F[3]=='F'
+	       && F[4]==1 /*ELFCLASS32*/ && F[5]==1 /*ELFDATA2LSB, what a VAX writes*/;
+}
+
+static void elf_object(char *stem)
+{
+	long shoff=w32(32); int shentsize=w16(46), shnum=w16(48);
+	uint32_t entry_va=w32(24);
+	long txsh=-1,dtsh=-1,bssh=-1;
+	long text_off=0,text_sz=0,text_addr=0, data_off=0,data_sz=0,data_addr=0,
+	     bss_sz=0,bss_addr=0, symoff=0,symsz=0,stroff=0;
+	int *symseg=0, nsym=0, i;
+	FILE *out=stdout;
+
+	/* the sections das needs: first executable PROGBITS is .text, first
+	 * writable PROGBITS is .data, first NOBITS is .bss, the SYMTAB and the
+	 * STRTAB it links to. */
+	for(i=0;i<shnum;i++){
+		long sh=shoff+(long)i*shentsize;
+		uint32_t ty,fl,addr,off,sz;
+		if(sh+40>FLEN) break;
+		ty=w32(sh+4); fl=w32(sh+8); addr=w32(sh+12); off=w32(sh+16); sz=w32(sh+20);
+		if(ty==ELF_SHT_PROGBITS && (fl&ELF_SHF_EXECINSTR) && txsh<0){
+			txsh=i; text_off=off; text_sz=sz; text_addr=addr;
+		} else if(ty==ELF_SHT_PROGBITS && (fl&ELF_SHF_WRITE) && dtsh<0){
+			dtsh=i; data_off=off; data_sz=sz; data_addr=addr;
+		} else if(ty==ELF_SHT_NOBITS && bssh<0){
+			bssh=i; bss_sz=sz; bss_addr=addr;
+		} else if(ty==ELF_SHT_SYMTAB){
+			long link=w32(sh+24);
+			symoff=off; symsz=sz;
+			if(link<shnum){ long ss=shoff+link*shentsize; if(ss+40<=FLEN) stroff=w32(ss+16); }
+		}
+	}
+
+	/* A linked image (ld's ELF for NetBSD/OpenBSD) has NO section headers --
+	 * only PT_LOAD program segments, and no symbol table.  Take the segments
+	 * from the program header instead: the executable LOAD is text, the
+	 * writable one data (its memsz beyond filesz is bss).  The executable LOAD
+	 * maps from its p_offset, which for a small image is file 0 -- the ELF
+	 * header and program headers -- with the CODE at the entry; disassemble
+	 * from the entry so that preamble is not decoded as instructions. */
+	if(txsh<0){
+		long phoff=w32(28); int phentsize=w16(42), phnum=w16(44), p;
+		for(p=0;p<phnum;p++){
+			long ph=phoff+(long)p*phentsize; uint32_t pt,poff,pva,pfsz,pmsz,pfl;
+			if(ph+32>FLEN) break;
+			pt=w32(ph); poff=w32(ph+4); pva=w32(ph+8);
+			pfsz=w32(ph+16); pmsz=w32(ph+20); pfl=w32(ph+24);
+			if(pt!=1 /*PT_LOAD*/) continue;
+			if((pfl&1 /*PF_X*/) && text_sz==0){
+				uint32_t pre = (entry_va>=pva && entry_va-pva<pfsz) ? entry_va-pva : 0;
+				text_off=poff+pre; text_sz=pfsz-pre; text_addr=pva+pre;
+			} else if((pfl&2 /*PF_W*/) && data_sz==0){
+				data_off=poff; data_sz=pfsz; data_addr=pva;
+				bss_sz=(long)pmsz-(long)pfsz;
+			}
+		}
+	}
+
+	Tbase=text_off; Tsize=text_sz; Dbase=data_off; Dsize=data_sz; Bsz=bss_sz;
+	NAuxSet=0;
+
+	/* symbols, in file order (reloc indices reference this order) */
+	nsym = symsz/16;
+	free(Sym); Sym=malloc(((size_t)nsym+1)*sizeof(struct sym)); NSym=0;
+	symseg=malloc(((size_t)nsym+1)*sizeof(int));
+	for(i=0;i<nsym;i++){
+		long r=symoff+(long)i*16;
+		uint32_t nameoff, val; int info, shndx, bind, styp, ntype, seg; uint32_t nval;
+		char *nm;
+		if(r+16>FLEN) break;
+		nameoff=w32(r); val=w32(r+4); info=w8(r+12); shndx=(int)w16(r+14);
+		bind=info>>4; styp=info&0xf;
+		nm = (nameoff && stroff+(long)nameoff<FLEN) ? (char*)&F[stroff+nameoff] : "";
+		seg=0; nval=val; ntype=N_UNDF;
+		if(shndx==txsh){ ntype=N_TEXT; nval=val-(uint32_t)text_addr;		 seg=N_TEXT; }
+		else if(shndx==dtsh){ ntype=N_DATA; nval=val-(uint32_t)data_addr+(uint32_t)text_sz; seg=N_DATA; }
+		else if(shndx==bssh){ ntype=N_BSS;  nval=val-(uint32_t)bss_addr+(uint32_t)text_sz+(uint32_t)data_sz; seg=N_BSS; }
+		if(bind==1 /*STB_GLOBAL*/ || shndx==0 /*undefined*/) ntype|=N_EXT;
+		Sym[NSym].name = nm[0] ? strdup(nm) : "";
+		Sym[NSym].type = ntype; Sym[NSym].value = nval; Sym[NSym].dup=0;
+		symseg[NSym] = (styp==ELF_STT_SECTION) ? seg : 0;
+		NSym++;
+	}
+
+	/* relocations: RELA (12-byte) for .text and .data -> das's rel[].  A reloc
+	 * against a section symbol is das's non-external form (symnum = the
+	 * segment, target found by address); against a named symbol it is external
+	 * (symnum = the symbol index, used by name). */
+	{
+		struct rel *tr=0,*dr=0; int nt=0,nd=0;
+		for(i=0;i<shnum;i++){
+			long sh=shoff+(long)i*shentsize; uint32_t ty,off,sz,inf; int cnt,which,k;
+			struct rel *rv;
+			if(sh+40>FLEN) break;
+			ty=w32(sh+4); if(ty!=ELF_SHT_RELA) continue;
+			off=w32(sh+16); sz=w32(sh+20); inf=w32(sh+28); /* sh_info -> target section */
+			if((long)inf==txsh) which=0; else if((long)inf==dtsh) which=1; else continue;
+			cnt=sz/12; rv=cnt>0?malloc((size_t)cnt*sizeof(struct rel)):0;
+			for(k=0;k<cnt;k++){
+				long r=off+(long)k*12; uint32_t roff,rinfo; int sym,rt;
+				if(r+12>FLEN) break;
+				roff=w32(r); rinfo=w32(r+4);
+				sym=rinfo>>8; rt=rinfo&0xff;
+				rv[k].addr=roff;
+				rv[k].pcrel=(rt>=4);		 /* R_VAX_PC32/16/8 = 4/5/6 */
+				rv[k].len=2-((rt-1)%3);		 /* 32->2 16->1 8->0 */
+				if(sym>=0 && sym<NSym && symseg[sym]){ rv[k].ext=0; rv[k].symnum=symseg[sym]; }
+				else { rv[k].ext=1; rv[k].symnum=sym; }
+			}
+			if(which==0){ tr=rv; nt=cnt; } else { dr=rv; nd=cnt; }
+		}
+		Trel=tr; NTrel=nt; Drel=dr; NDrel=nd;
+	}
+	HasReloc = NTrel||NDrel;
+	free(symseg);
+
+	{	/* flag names defined at >1 address (unusable as labels), as do_object does */
+		int a,b,*ord;
+		for(i=0;i<NSym;i++) Sym[i].dup=0;
+		if(Asm && NSym>1){
+			ord=malloc(NSym*sizeof(int));
+			for(i=0;i<NSym;i++) ord[i]=i;
+			qsort(ord,NSym,sizeof(int),symcmp);
+			for(a=0;a<NSym;a=b){ uint32_t v0=Sym[ord[a]].value; int diff=0;
+				for(b=a;b<NSym && !strcmp(Sym[ord[b]].name,Sym[ord[a]].name);b++)
+					if(Sym[ord[b]].value!=v0) diff=1;
+				if(diff) for(i=a;i<b;i++) Sym[ord[i]].dup=1; }
+			free(ord);
+		}
+	}
+
+	{
+		long entry = (txsh>=0) ? (long)entry_va-text_addr : 0;
+		Mark = text_sz>0 ? calloc(text_sz,1) : 0;
+		Targ = text_sz>0 ? calloc(text_sz,1) : 0;
+		markcode(Tbase, (uint32_t)text_sz, (uint32_t)entry, !HasReloc);
+		DMark = data_sz>0 ? calloc(data_sz,1) : 0;
+		markdata();
+		LabelDone = NSym>0 ? calloc(NSym,1) : 0;
+
+		fprintf(out, "%c %s  --  vax-bsd41-das%s [elf32-vax]\n",
+			Asm?'#':';', stem, Asm?" -a (reassemblable)":" disassembly");
+		fprintf(out, "%c text %ld  data %ld  bss %ld  (%d symbols)\n\n",
+			Asm?'#':';', text_sz, data_sz, bss_sz, NSym);
+		fprintf(out, ".text\n");
+		disasm_text(Tbase, 0, (uint32_t)text_sz, out);
+		if(data_sz){ fprintf(out, "\n.data\n"); disasm_data(Dbase, (uint32_t)text_sz, (uint32_t)data_sz, out); }
+		if(bss_sz){ if(!Asm) fprintf(out, "\n.bss\n"); dump_bss((uint32_t)(text_sz+data_sz), (uint32_t)bss_sz, out); }
+
+		free(Mark); Mark=0; free(Targ); Targ=0;
+		free(DMark); DMark=0; free(LabelDone); LabelDone=0;
+		free(Trel); Trel=0; free(Drel); Drel=0;
+	}
+}
+
 /* ---- driver ---------------------------------------------------------------- */
 int main(int argc, char **argv)
 {
@@ -2370,8 +2548,10 @@ int main(int argc, char **argv)
 		do_archive(stem, tostdout);
 	} else if(FLEN>=32 && (w32(0)==OMAGIC||w32(0)==NMAGIC||w32(0)==ZMAGIC)){
 		do_aout_split(stem, tostdout);
+	} else if(is_elf()){
+		elf_object(stem);
 	} else {
-		fprintf(stderr,"%s: not a VAX a.out, object, or archive\n",path);
+		fprintf(stderr,"%s: not a VAX a.out, ELF, object, or archive\n",path);
 		return 1;
 	}
 	return 0;

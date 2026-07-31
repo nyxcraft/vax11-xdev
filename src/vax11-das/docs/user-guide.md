@@ -17,7 +17,8 @@ see the [design document](design.md).
 vax11-das [-a] [-p] [-O] file
 ```
 
-`file` is a bare object (`.o`), a linked `a.out`, or an archive (`.a`).
+`file` is a bare object (`.o`), a linked `a.out`, an archive (`.a`), or an
+ELF32-VAX object/executable.
 
 ---
 
@@ -48,8 +49,10 @@ stdout.
 
 It reads **both** era symbol-table formats — the pre-4.0 16-byte inline-name
 nlist and the 4.0BSD+ string-table nlist — so it disassembles the native output
-of every universe `vax11-ld` targets. It does **not** read ELF (see the design
-document).
+of every universe `vax11-ld` targets. It also reads **ELF32-VAX** (the
+`vax11-as -melf` output and `vax11-ld`'s ELF for the NetBSD/OpenBSD universes):
+a relocatable object comes out fully symbolised, a linked stripped image is
+disassembled from its entry (see the design document).
 
 ---
 

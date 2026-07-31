@@ -1,7 +1,8 @@
 # vax11-das
 
 The VAX-11 disassembler — the **inverse of `vax11-as`**. It reads a VAX a.out
-object, linked executable, or archive and prints the instructions back.
+object, linked executable, archive, or ELF32-VAX and prints the instructions
+back.
 
     vax11-das [-a] [-p] [-O] file
 
@@ -25,8 +26,11 @@ G/H floating and the vector unit included — and the `-a` output round-trips:
   was misread as the string-table form (garbage names, wrong text boundary). The
   bound is the **object's** end, not the file's; `readsyms` now takes it, and an
   archive of pre-4.0 objects disassembles correctly.
-- **Not yet: ELF.** das reads a.out only; the `-melf`/NetBSD/OpenBSD ELF images
-  need a section-table front end (noted, not pretended).
+- **ELF32-VAX too.** das reads the `vax11-as -melf` output and `vax11-ld`'s ELF
+  (NetBSD/OpenBSD) through an ELF front end that fills the same globals — the
+  decoder is unchanged. A relocatable object is fully symbolised (external and
+  section RELA relocs both resolve); a linked, stripped image (PT_LOAD, no
+  sections) is disassembled from its entry.
 
 ## Documentation
 
@@ -37,9 +41,10 @@ G/H floating and the vector unit included — and the `-a` output round-trips:
 ## Build and test
 
     make          # builds ../../bin/vax11-das
-    make check    # 5 checks: the as->das->as roundtrip, symbol/instruction
-                  # decode, the pre-4.0 inline symtab (bare and archived), and
-                  # disassembling ld's native output across 32v..bsd43
+    make check    # 7 checks: the as->das->as roundtrip, symbol/instruction
+                  # decode, the pre-4.0 inline symtab (bare and archived),
+                  # disassembling ld's native output across 32v..bsd43, and
+                  # ELF32-VAX (relocatable, fully symbolized, and linked/stripped)
 
 The whole tool is `das.c`; the instruction set is the shared
 `../common/vaxisa.h`, and the on-disk layout `../common/a.out.h`.

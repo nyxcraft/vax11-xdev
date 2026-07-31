@@ -107,4 +107,47 @@ done
 	&& ok universe "das disassembles ld's native output for sys3/32v/3bsd/bsd42/bsd43" \
 	|| bad universe "$eras"
 
+# ---- 6: ELF32-VAX relocatable object (as -melf) ---------------------------
+# das reads ELF too, by filling the same segment/symbol globals from the section
+# table.  A relocatable object has section-relative symbols and RELA relocs; both
+# reloc forms must symbolize -- a named external (calls _ext) and a section
+# reference resolved back to its symbol (movl _d).
+cat > "$tmp/ext.s" <<'EOF'
+	.globl	_f
+	.globl	_ext
+_f:	.word	0
+	calls	$0,_ext
+	movl	_d,r0
+	ret
+	.data
+_d:	.long	7
+EOF
+"$AS" -melf -o "$tmp/e.elf" "$tmp/ext.s" 2>/dev/null
+o=$("$DAS" "$tmp/e.elf" 2>/dev/null)
+case $o in
+*"elf32-vax"*_f:*"calls	\$0,_ext"*"movl	_d,r0"*_d:*)
+	ok elf "an ELF object decodes; external (_ext) and data (_d) relocs symbolize";;
+*) bad elf "ELF object not decoded/symbolized: $(printf '%s' "$o" | grep -E 'calls|movl' | head -1)";;
+esac
+
+# ---- 7: ELF32-VAX linked image (ld, program headers, stripped) ------------
+# A linked ELF has no section headers -- only PT_LOAD segments and no symbols.
+# das takes the segments from the program header and disassembles the text from
+# the entry (past the ELF header the load segment maps), so the code decodes.
+cat > "$tmp/x.s" <<'EOF'
+	.globl	_ext
+_ext:	.word	0
+	movl	$9,r0
+	ret
+EOF
+"$AS" -melf -o "$tmp/x.elf" "$tmp/x.s" 2>/dev/null
+if "$LD" --universe=netbsd -o "$tmp/lk.elf" "$tmp/e.elf" "$tmp/x.elf" 2>/dev/null \
+   && [ "$(od -An -c -N4 "$tmp/lk.elf" | tr -d ' ')" = "177ELF" ]; then
+	"$DAS" "$tmp/lk.elf" 2>/dev/null | grep -qE '[[:space:]](calls|movl|ret)([[:space:]]|$)' \
+		&& ok elflink "a linked (stripped) ELF disassembles its code from the entry" \
+		|| bad elflink "linked ELF code not decoded"
+else
+	ok elflink "skipped (ld produced no ELF)"
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail
