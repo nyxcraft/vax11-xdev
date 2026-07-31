@@ -711,11 +711,25 @@ load_shlib(const char *path, const char *want)
 
 	for (i = 1; i < nsym; i++) {
 		long e = symoff + i * VO_ELFSYMSZ;
-		uint32_t strx = vo_le32(d + e);
+		uint32_t strx;
+		long at;
 		struct shsym *s;
 
-		if (e + VO_ELFSYMSZ > n || !vo_le16(d + e + 14))
+		if (e < 0 || e + VO_ELFSYMSZ > n) /* bound BEFORE reading d + e */
+			break;
+
+		strx = vo_le32(d + e);
+
+		if (!vo_le16(d + e + 14))
 			continue;	/* SHN_UNDEF: the library wants it too */
+
+		/* the name offset is untrusted and the string may not be
+		 * terminated within the file: bound it and copy safely, rather
+		 * than let snprintf("%s") walk off the end of the image. */
+		at = stroff + (long)strx;
+
+		if (stroff < 0 || at < 0 || at >= n)
+			continue;
 
 		Shsym = realloc(Shsym, (size_t)(Nshsym + 1) * sizeof *Shsym);
 
@@ -723,7 +737,15 @@ load_shlib(const char *path, const char *want)
 			die("out of memory");
 
 		s = &Shsym[Nshsym++];
-		snprintf(s->name, sizeof s->name, "%s", (char *)d + stroff + strx);
+		{
+			size_t m = (size_t)(n - at);
+
+			if (m > sizeof s->name - 1)
+				m = sizeof s->name - 1;
+
+			memcpy(s->name, d + at, m);
+			s->name[m] = 0;	/* the string's own NUL, if any, ends it */
+		}
 		s->size = vo_le32(d + e + 8);
 		s->isobj = (d[e + 12] & 0xf) == 1;	/* STT_OBJECT */
 	}
@@ -731,11 +753,21 @@ load_shlib(const char *path, const char *want)
 	/* DT_NEEDED must name the library the way the LIBRARY names itself,
 	 * not the way this command line found it: the path here is a build-
 	 * time detail and the SONAME is what the loader will search for. */
-	if (Nneeded < 32)
-		Needed[Nneeded++] = soname
-			? strdup((char *)d + stroff + soname) : strdup(want);
-	else
+	if (Nneeded >= 32)
 		die("too many libraries");
+	else if (soname && stroff >= 0 && (long)stroff + soname < n) {
+		char sn[256];
+		long at = stroff + (long)soname;
+		size_t m = (size_t)(n - at);
+
+		if (m > sizeof sn - 1)
+			m = sizeof sn - 1;
+
+		memcpy(sn, d + at, m);
+		sn[m] = 0;
+		Needed[Nneeded++] = strdup(sn);
+	} else
+		Needed[Nneeded++] = strdup(want);
 
 	free(d);
 }
@@ -1625,9 +1657,14 @@ elf_link(void)
 
 		for (k = 0; k < o->e.shnum; k++) {
 			long sh = o->e.shoff + k * o->e.shentsize;
-			uint32_t fl = vo_le32(o->d + sh + 8);
-			uint32_t ty = vo_le32(o->d + sh + 4);
-			uint32_t sz = vo_le32(o->d + sh + 20);
+			uint32_t fl, ty, sz;
+
+			if (sh + VO_SHDRSZ > o->n) /* untrusted shnum/shoff/shentsize */
+				break;
+
+			fl = vo_le32(o->d + sh + 8);
+			ty = vo_le32(o->d + sh + 4);
+			sz = vo_le32(o->d + sh + 20);
 
 			if ((fl & VO_SHF_ALLOC) && ty == VO_SHT_NOBITS) {
 				if (Nesec < 4096) {
@@ -1704,16 +1741,26 @@ elf_link(void)
 
 		for (k = 0; k < o->e.shnum; k++) {
 			long sh = o->e.shoff + k * o->e.shentsize;
-			uint32_t ty = vo_le32(o->d + sh + 4);
-			uint32_t off = vo_le32(o->d + sh + 16);
-			uint32_t sz = vo_le32(o->d + sh + 20);
-			uint32_t inf = vo_le32(o->d + sh + 28);
-			long tsh = o->e.shoff + (long)inf * o->e.shentsize;
-			uint32_t toff = vo_le32(o->d + tsh + 16);
-			long r;
+			uint32_t ty, off, sz, inf, toff;
+			long tsh, r;
 
-			if (ty != 4 || (long)inf >= o->e.shnum) /* SHT_RELA */
+			if (sh + VO_SHDRSZ > o->n) /* untrusted shnum/shoff/shentsize */
+				break;
+
+			ty  = vo_le32(o->d + sh + 4);
+			off = vo_le32(o->d + sh + 16);
+			sz  = vo_le32(o->d + sh + 20);
+			inf = vo_le32(o->d + sh + 28);
+
+			if (ty != 4 || (long)inf >= o->e.shnum) /* SHT_RELA + valid link */
 				continue;
+
+			/* the linked section header (read AFTER the inf bound), and the
+			 * reloc table itself, must lie within the file */
+			tsh = o->e.shoff + (long)inf * o->e.shentsize;
+			if (tsh + VO_SHDRSZ > o->n || (long)off + sz > o->n)
+				continue;
+			toff = vo_le32(o->d + tsh + 16);
 
 			for (r = 0; r + 12 <= (long)sz; r += 12) {
 				uint32_t roff = vo_le32(o->d + off + r);
@@ -1740,6 +1787,7 @@ elf_link(void)
 
 				if ((int)(rinf & 0xff) != ER_PC32
 				    || roff < 2
+				    || (long)toff + roff > o->n /* bound the opcode peek */
 				    || o->d[toff + roff - 2] != 0x9f)
 					continue;
 
@@ -1854,13 +1902,19 @@ elf_link(void)
 
 		for (k = 0; k < o->e.shnum; k++) {
 			long sh = o->e.shoff + k * o->e.shentsize;
-			uint32_t ty = vo_le32(o->d + sh + 4);
-			uint32_t off = vo_le32(o->d + sh + 16);
-			uint32_t sz = vo_le32(o->d + sh + 20);
-			uint32_t inf = vo_le32(o->d + sh + 28);
-			long tgt = esec_find(i, (int)inf), r;
+			uint32_t ty, off, sz, inf;
+			long tgt, r;
 
-			if (ty != 4 || tgt < 0) /* SHT_RELA */
+			if (sh + VO_SHDRSZ > o->n) /* untrusted shnum/shoff/shentsize */
+				break;
+
+			ty  = vo_le32(o->d + sh + 4);
+			off = vo_le32(o->d + sh + 16);
+			sz  = vo_le32(o->d + sh + 20);
+			inf = vo_le32(o->d + sh + 28);
+			tgt = esec_find(i, (int)inf);
+
+			if (ty != 4 || tgt < 0 || (long)off + sz > o->n) /* SHT_RELA, fits */
 				continue;
 
 			for (r = 0; r + 12 <= (long)sz; r += 12) {
@@ -1872,6 +1926,19 @@ elf_link(void)
 				long si = (long)(rinf >> 8);
 
 				at = Esec[tgt].addr + roff;
+
+				/* r_offset is untrusted: the field it names must lie
+				 * within the output image before any img[at-base...]
+				 * read or write below (the import paths otherwise
+				 * bound only the low side).  The 2-byte slack covers
+				 * the opcode/specifier peeks at at-base-1/-2. */
+				if (at < base + 2
+				    || (long)(at - base) + 4 > (long)imgsz) {
+					fprintf(stderr, "%s: %s: relocation offset "
+						"out of range\n", Prog, o->name);
+					Errors++;
+					continue;
+				}
 
 				/* A reference to an imported symbol does not
 				 * get a value patched into it -- it gets its
