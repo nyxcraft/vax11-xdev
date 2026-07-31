@@ -617,7 +617,22 @@ pre {
   color: var(--accent);
 }
 
-/* ---- tool panels (this site's addition: three programs, not one) ---------- */
+/* ---- tool catalog: the tools grouped by role ------------------------------ */
+
+.tool-catalog {
+  display: flex;
+  flex-direction: column;
+  gap: 2.5rem;
+}
+
+.tool-group__title {
+  margin: 0 0 1.1rem;
+  font-size: .8rem;
+  text-transform: uppercase;
+  letter-spacing: .09em;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
 
 .tool-grid {
   display: grid;
@@ -633,11 +648,21 @@ pre {
   box-shadow: var(--shadow);
 }
 
-.tool-card h3 {
+.tool-card h3,
+.tool-card h4 {
   margin: 0;
   font-family: var(--font-code);
-  font-size: 1.15rem;
+  font-size: 1.1rem;
   color: var(--accent-strong);
+}
+
+.tool-card h4 a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.tool-card h4 a:hover {
+  text-decoration: underline;
 }
 
 .tool-card__tagline {
@@ -650,27 +675,18 @@ pre {
   margin: 0 0 1rem;
 }
 
-.tool-card__pages {
-  list-style: none;
-  margin: 0;
-  padding: .9rem 0 0;
+.tool-card__links {
+  margin: 1rem 0 0;
+  padding-top: .9rem;
   border-top: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: .35rem;
+  font-size: .9rem;
+  color: var(--ink-soft);
 }
 
-.tool-card__pages a {
+.tool-card__links a {
   text-decoration: none;
 }
 
-.tool-card__pages a:hover {
+.tool-card__links a:hover {
   text-decoration: underline;
-}
-
-/* A tool with no documentation yet says so, rather than showing an empty box or
-   a link that goes nowhere. */
-.tool-card__none {
-  color: var(--ink-soft);
-  font-style: italic;
 }

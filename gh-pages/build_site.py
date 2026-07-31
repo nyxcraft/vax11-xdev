@@ -49,6 +49,54 @@ def relative_href(from_file: Path, to_file: Path) -> str:
     return os.path.relpath(to_file, from_file.parent).replace(os.sep, "/")
 
 
+def doc_title(text: str) -> str | None:
+    """The first level-1 heading, which every doc opens with."""
+    for line in text.splitlines():
+        if line.startswith("# "):
+            return line[2:].strip()
+    return None
+
+
+_INLINE_MD = re.compile(r"`([^`]*)`|\*\*([^*]+)\*\*|\*([^*]+)\*|_([^_]+)_|\[([^\]]+)\]\([^)]*\)")
+
+
+def _strip_inline(text: str) -> str:
+    def repl(m: re.Match[str]) -> str:
+        return next(g for g in m.groups() if g is not None)
+
+    return _INLINE_MD.sub(repl, text)
+
+
+def doc_lede(text: str, limit: int = 220) -> str:
+    """The doc's first ordinary paragraph, flattened to a one-line summary -- skipping the H1,
+    blockquotes (status banners), lists, tables and fenced code. Truncated at a sentence end."""
+    lines = text.splitlines()
+    para: list[str] = []
+    in_fence = False
+    for line in lines:
+        s = line.strip()
+        if s.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if not s:
+            if para:
+                break
+            continue
+        if s.startswith(("#", ">", "-", "*", "|", "<", "    ")):
+            if para:
+                break
+            continue
+        para.append(s)
+    summary = _strip_inline(" ".join(para)).replace("  ", " ").strip()
+    if len(summary) <= limit:
+        return summary
+    cut = summary[:limit]
+    dot = cut.rfind(". ")
+    return (cut[: dot + 1] if dot > 60 else cut.rstrip() + "…").strip()
+
+
 class MarkdownRenderer:
     def __init__(self) -> None:
         self.md = MarkdownIt("commonmark", {"html": True, "typographer": True})
@@ -111,26 +159,37 @@ def write_text(path: Path, content: str) -> None:
 
 
 def rewrite_md_links(
-    html: str, current_output: Path, output_dir: Path, basename_to_output: dict[str, str]
+    html: str, source: Path, current_output: Path, output_dir: Path,
+    source_to_output: dict[str, str], github_href: str, branch: str,
 ) -> str:
     """Rewrite `<a href="...md">` links so cross-document links work in the built site too.
 
-    The Markdown sources use ordinary relative `.md` links (e.g. `[DESIGN.md](DESIGN.md)`) so
-    they also resolve when browsed on GitHub. Here we map each `.md` target -- by basename --
-    to the corresponding page's pretty URL, made relative to the page being written, preserving
-    any `#anchor`. Links to `.md` files that aren't site pages are left untouched."""
+    The Markdown sources use ordinary relative `.md` links (e.g. `[design](docs/design.md)`) so
+    they also resolve when browsed on GitHub. Here each `.md` target is resolved against the
+    SOURCE document's directory -- by PATH, not basename, because twenty tools each carry a
+    `docs/design.md` -- into its repo-relative path. A target that is a site page becomes that
+    page's pretty URL (relative to the page being written, `#anchor` preserved); a `.md` file
+    that exists in the tree but is NOT a site page (e.g. a nested README a doc cites) becomes a
+    GitHub blob link, the same citation the non-`.md` links get; anything else is left alone."""
 
     def replace(match: re.Match[str]) -> str:
         href = match.group(1)
         if "://" in href or href.startswith(("#", "mailto:")):
             return match.group(0)
         path, _, anchor = href.partition("#")
-        target = basename_to_output.get(os.path.basename(path).lower())
-        if target is None:
+        resolved = (source.parent / path).resolve()
+        try:
+            rel_src = str(resolved.relative_to(ROOT))
+        except ValueError:
             return match.group(0)
         suffix = "#" + anchor if anchor else ""
-        rel = relative_href(current_output, output_dir / target)
-        return f'href="{escape(rel + suffix)}"'
+        target = source_to_output.get(rel_src)
+        if target is not None:
+            rel = relative_href(current_output, output_dir / target)
+            return f'href="{escape(rel + suffix)}"'
+        if resolved.exists():
+            return f'href="{escape(f"{github_href}/blob/{branch}/{rel_src}{suffix}")}"'
+        return match.group(0)
 
     return re.sub(r'href="([^"]+\.md(?:#[^"]*)?)"', replace, html)
 
@@ -141,10 +200,9 @@ def rewrite_repo_links(html: str, source: Path, github_href: str, branch: str) -
     The Markdown deliberately links to source -- a probe, a header, a Makefile -- because on
     GitHub those resolve and are the best possible citation. They have no counterpart in the
     built site, so left alone they 404. Resolving each against the SOURCE document's directory
-    (not the output page's) and, if the file really exists in the tree, rewriting it to a blob
-    URL keeps the citation working in both places. A link to something that does not exist is
-    left untouched, so it stays visible as the mistake it is rather than becoming a plausible
-    dead URL."""
+    and, if the file really exists in the tree, rewriting it to a blob URL keeps the citation
+    working in both places. A link to something that does not exist is left untouched, so it
+    stays visible as the mistake it is rather than becoming a plausible dead URL."""
 
     def replace(match: re.Match[str]) -> str:
         href = match.group(1)
@@ -181,8 +239,8 @@ INCLUDE_LANGS = {
 
 def expand_includes(text: str) -> str:
     """Expand `<!--include: path-->` (path relative to the repo root) into a fenced code block
-    of that file's current contents -- so demo source lives in one runnable place (demos/)
-    and is shown on the page without copy-paste drift. Runs before Markdown rendering."""
+    of that file's current contents -- so demo source lives in one runnable place and is shown
+    on the page without copy-paste drift. Runs before Markdown rendering."""
 
     def replace(match: re.Match[str]) -> str:
         rel = match.group(1).strip()
@@ -197,9 +255,8 @@ def expand_includes(text: str) -> str:
 
 
 def rewrite_img_src(html: str, current_output: Path, output_dir: Path) -> str:
-    """Rewrite content `<img src="...">` -- authored relative to docs/ (e.g. `media/foo.png`,
-    which also resolves on GitHub) -- to a path relative to the page being written. The
-    `docs/media/` tree is copied to `<site>/media/` at build time."""
+    """Rewrite content `<img src="...">` (authored relative to docs/) to a path relative to the
+    page being written. The `docs/media/` tree is copied to `<site>/media/` at build time."""
 
     def replace(match: re.Match[str]) -> str:
         src = match.group(1)
@@ -225,6 +282,67 @@ def build_toc(entries: list[dict[str, object]]) -> str:
     return '<ul class="section-nav__list">\n' + "\n".join(items) + "\n</ul>"
 
 
+# Per-tool docs discovered under src/vax11-<id>/: (relative source, slug suffix, template).
+TOOL_DOCS = [
+    ("README.md", "", "page"),
+    ("docs/design.md", "-design", "doc"),
+    ("docs/user-guide.md", "-guide", "doc"),
+]
+
+
+def collect_pages(config: dict) -> list[dict]:
+    """Explicit docs from site.json, then per-tool README/design/user-guide auto-discovered from
+    the tree -- so adding a tool's doc file is the only step, the same rule the CI uses."""
+    pages: list[dict] = []
+    seen_sources: set[str] = set()
+
+    seen_slugs: dict[str, str] = {}
+
+    def add(entry: dict, *, auto: bool) -> None:
+        src = entry["source"]
+        if src in seen_sources:
+            return
+        seen_sources.add(src)
+        slug = entry["slug"]
+        if slug in seen_slugs:
+            raise SystemExit(
+                f"duplicate page slug {slug!r}: {seen_slugs[slug]} and {src} would write the "
+                f"same URL. Give one an explicit, distinct slug in site.json."
+            )
+        seen_slugs[slug] = src
+        text = (ROOT / src).read_text(encoding="utf-8")
+        pages.append(
+            {
+                "slug": entry["slug"],
+                "title": entry.get("title") or doc_title(text) or entry["slug"],
+                "summary": entry.get("summary") or doc_lede(text),
+                "source": src,
+                "template": entry.get("template", "doc"),
+                "output": str(Path(entry["slug"]) / "index.html"),
+                "featured": bool(entry.get("featured", False)),
+                "tool": entry.get("tool", ""),
+                "auto": auto,
+            }
+        )
+
+    for entry in config.get("docs", []):
+        add(entry, auto=False)
+
+    for tool in config.get("tools", []):
+        tid = tool["id"]
+        for rel, suffix, template in TOOL_DOCS:
+            src = f"src/vax11-{tid}/{rel}"
+            if (ROOT / src).exists():
+                add(
+                    {"slug": tid + suffix, "source": src, "template": template, "tool": tid},
+                    auto=True,
+                )
+
+    for page in pages:
+        page["href"] = page["output"].replace(os.sep, "/")
+    return pages
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build the vax11-xdev docs site.")
     parser.add_argument("--output", default=str(OUTPUT_DIR), help="Build output directory")
@@ -236,100 +354,95 @@ def main() -> int:
 
     ensure_clean_dir(output_dir)
     copy_tree(SOURCE_DIR / "assets", output_dir / "assets")
+    copy_tree(ROOT / "docs" / "media", output_dir / "media")
     write_text(output_dir / ".nojekyll", "")
 
-    docs_pages: list[dict[str, str]] = []
-    for entry in config["docs"]:
-        docs_pages.append(
-            {
-                "slug": entry["slug"],
-                "title": entry["title"],
-                "summary": entry["summary"],
-                "source": entry["source"],
-                "template": entry.get("template", "doc"),  # "doc" (section viewer) or "page"
-                "output": str(Path(entry["slug"]) / "index.html"),
-                "featured": bool(entry.get("featured", False)),
-                "tool": entry.get("tool", ""),  # "" = applies to the whole toolchain
-            }
-        )
+    docs_pages = collect_pages(config)
+    pages_by_slug = {p["slug"]: p for p in docs_pages}
+    tools = config.get("tools", [])
+    groups = config.get("groups", [])
 
-    for page in docs_pages:
-        page["href"] = page["output"].replace(os.sep, "/")
+    # Map each source's repo-relative path -> its built page, so cross-document `.md` links get
+    # rewritten to pretty URLs by PATH (design.md is not unique across tools).
+    source_to_output = {p["source"]: p["output"] for p in docs_pages}
 
-    # Map each source's basename -> its built page, so cross-document `.md` links get rewritten
-    # to pretty URLs. README isn't a page of its own; point links to it at the home page.
-    basename_to_output = {os.path.basename(p["source"]).lower(): p["output"] for p in docs_pages}
-    basename_to_output.setdefault("readme.md", "index.html")
+    index_page = pages_by_slug.get("overview") or docs_pages[0]
+    github_href = config.get("github_href", "#")
 
-    def tool_nav(from_output: Path) -> str:
-        """One header link per tool, pointing at that tool's first documentation page."""
+    def href_from(from_output: Path, slug: str) -> str:
+        page = pages_by_slug.get(slug)
+        return relative_href(from_output, output_dir / (page["output"] if page else "index.html"))
+
+    # A compact, fixed header: Overview, Design, User guide -- the whole-toolchain entry points.
+    # The full 20-plus tool catalog lives on the home page, not the header.
+    NAV = [("overview", "Overview"), ("design", "Design"), ("user-guide", "User guide")]
+
+    def top_nav(from_output: Path) -> str:
         out = []
-        for t in tools:
-            target = first_page_of.get(t["id"]) or index_page
-            href = relative_href(from_output, output_dir / target["output"])
-            out.append(f'        <a href="{escape(href)}">{escape(t["name"])}</a>')
+        for slug, label in NAV:
+            if slug in pages_by_slug:
+                out.append(f'        <a href="{escape(href_from(from_output, slug))}">{escape(label)}</a>')
         return "\n".join(out)
 
-    def tool_panels(from_output: Path) -> str:
-        """The home page's three tool panels: what each one is, and its pages."""
+    def tool_groups(from_output: Path) -> str:
+        """The home page's tool catalog: tools grouped by role, each a card that links to its
+        README (the tool), its design, and its user guide."""
         out = []
-        for t in tools:
-            pages = [p for p in docs_pages if p["tool"] == t["id"]]
-            links = "".join(
-                f'<li><a href="{escape(relative_href(from_output, output_dir / p["output"]))}">'
-                f"{escape(p['title'])}</a></li>"
-                for p in pages
-            ) or '<li class="tool-card__none">Documentation not written yet.</li>'
-            out.append(
-                "\n".join([
-                    '<article class="tool-card">',
-                    f'  <h3>{escape(t["name"])}</h3>',
-                    f'  <p class="tool-card__tagline">{escape(t["tagline"])}</p>',
-                    f"  <p>{escape(t['blurb'])}</p>",
-                    f'  <ul class="tool-card__pages">{links}</ul>',
-                    "</article>",
-                ])
-            )
+        by_id = {t["id"]: t for t in tools}
+        for group in groups:
+            members = [t for t in tools if t.get("group") == group["id"]]
+            if not members:
+                continue
+            out.append(f'      <section class="tool-group">')
+            out.append(f'        <h3 class="tool-group__title">{escape(group["name"])}</h3>')
+            out.append('        <div class="tool-grid">')
+            for t in members:
+                cards = []
+                readme = pages_by_slug.get(t["id"])
+                design = pages_by_slug.get(t["id"] + "-design")
+                guide = pages_by_slug.get(t["id"] + "-guide")
+                name_href = readme["href"] if readme else "#"
+                links = []
+                if design:
+                    links.append((design, "Design"))
+                if guide:
+                    links.append((guide, "User guide"))
+                link_html = " · ".join(
+                    f'<a href="{escape(relative_href(from_output, output_dir / p["output"]))}">{escape(label)}</a>'
+                    for p, label in links
+                )
+                out.append("\n".join([
+                    '          <article class="tool-card">',
+                    f'            <h4><a href="{escape(relative_href(from_output, output_dir / name_href))}">{escape(t["name"])}</a></h4>',
+                    f'            <p class="tool-card__tagline">{escape(t["tagline"])}</p>',
+                    f"            <p>{escape(t.get('blurb', ''))}</p>",
+                    (f'            <p class="tool-card__links">{link_html}</p>' if link_html else ""),
+                    '          </article>',
+                ]))
+            out.append('        </div>')
+            out.append('      </section>')
         return "\n".join(out)
 
-    featured_pages = [page for page in docs_pages if page["featured"]] or docs_pages
+    featured_pages = [p for p in docs_pages if p["featured"]] or docs_pages[:4]
     docs_cards = []
     for page in featured_pages:
         docs_cards.append(
-            "\n".join(
-                [
-                    '<article class="doc-card">',
-                    f'  <h3><a href="{escape(page["href"])}">{escape(page["title"])}</a></h3>',
-                    f"  <p>{escape(page['summary'])}</p>",
-                    f'  <a class="doc-card__link" href="{escape(page["href"])}">Open</a>',
-                    "</article>",
-                ]
-            )
+            "\n".join([
+                '<article class="doc-card">',
+                f'  <h3><a href="{escape(page["href"])}">{escape(page["title"])}</a></h3>',
+                f"  <p>{escape(page['summary'])}</p>",
+                f'  <a class="doc-card__link" href="{escape(page["href"])}">Open</a>',
+                "</article>",
+            ])
         )
 
-    # The "Docs" link in every header points at the index page (rendered from docs/README.md);
-    # fall back to the first page if no explicit index is configured.
-    index_page = next((p for p in docs_pages if p["slug"] == "overview"), docs_pages[0])
-    # There is no gallery here; the header instead offers the three tools. A tool's link goes
-    # to its first page, and a tool with no documentation yet links to the overview, which at
-    # least says what it is -- better than a dead entry, and it stays honest about the gap.
-    tools = config.get("tools", [])
-    first_page_of = {}
-    for p in docs_pages:
-        first_page_of.setdefault(p["tool"], p)
-    # The footer's "MIT-licensed" links to the license page, if there is one.
-    license_page = next((p for p in docs_pages if p["slug"] == "license"), None)
-    content_pages = [p for p in docs_pages if p is not index_page]
-    hero_primary = content_pages[0]["href"] if content_pages else "#"  # "Get started" -> guide
-    hero_secondary = content_pages[1]["href"] if len(content_pages) > 1 else hero_primary
-    github_href = config.get("github_href", "#")
+    license_page = pages_by_slug.get("license")
+    hero_primary = href_from(output_dir / "index.html", "user-guide")
+    hero_secondary = href_from(output_dir / "index.html", "design")
     year = str(datetime.date.today().year)
     copyright_holder = config.get("copyright", config["site_name"])
-    # An optional status stamp ("beta") shown next to the brand on every page; omit the key to drop
     status = config.get("status")
     status_badge = f'<span class="brand__badge">{escape(status)}</span>' if status else ""
-    # Author / coding-attribution lines (site.json "attribution"), shown verbatim in the footer
-    # on every page and, on the home page, above the fold in the hero. Each line on its own line.
     attribution_lines = config.get("attribution") or []
     attribution = (
         '<p class="site-footer__attr">'
@@ -356,11 +469,9 @@ def main() -> int:
             "home_href": escape("index.html"),
             "status_badge": status_badge,
             "github_href": escape(github_href),
-            "docs_href": escape(
-                relative_href(output_dir / "index.html", output_dir / index_page["output"])
-            ),
-            "tool_nav": tool_nav(output_dir / "index.html"),
-            "tool_panels": tool_panels(output_dir / "index.html"),
+            "docs_href": escape(href_from(output_dir / "index.html", "overview")),
+            "top_nav": top_nav(output_dir / "index.html"),
+            "tool_groups": tool_groups(output_dir / "index.html"),
             "primary_href": escape(hero_primary),
             "secondary_href": escape(hero_secondary),
             "docs_cards": "\n".join(docs_cards),
@@ -369,9 +480,7 @@ def main() -> int:
             "attribution": attribution,
             "attribution_hero": attribution_hero,
             "license_href": escape(
-                relative_href(output_dir / "index.html", output_dir / license_page["output"])
-                if license_page
-                else github_href
+                href_from(output_dir / "index.html", "license") if license_page else github_href
             ),
         },
     )
@@ -382,22 +491,14 @@ def main() -> int:
         rendered = renderer.render(expand_includes(source_path.read_text(encoding="utf-8")))
         output_path = output_dir / page["output"]
         content_html = rewrite_md_links(
-            str(rendered["html"]), output_path, output_dir, basename_to_output
+            str(rendered["html"]), source_path, output_path, output_dir, source_to_output,
+            github_href, config.get("branch", "main"),
         )
         content_html = rewrite_repo_links(
             content_html, source_path, github_href, config.get("branch", "main")
         )
         content_html = rewrite_img_src(content_html, output_path, output_dir)
         toc_html = build_toc(rendered["toc"])  # type: ignore[arg-type]
-        asset_href = relative_href(output_path, output_dir / "assets" / "site.css")
-        logo_href = relative_href(output_path, output_dir / HEADER_LOGO)
-        home_href = relative_href(output_path, output_dir / "index.html")
-        docs_href = relative_href(output_path, output_dir / index_page["output"])
-        license_href = (
-            relative_href(output_path, output_dir / license_page["output"])
-            if license_page
-            else github_href
-        )
         template = "page.html" if page["template"] == "page" else "doc.html"
 
         doc_html = render_template(
@@ -407,25 +508,27 @@ def main() -> int:
                 "site_name": escape(config["site_name"]),
                 "site_tagline": escape(config["site_tagline"]),
                 "page_summary": escape(page["summary"]),
-                "assets_href": escape(asset_href),
-                "logo_href": escape(logo_href),
-                "home_href": escape(home_href),
+                "assets_href": escape(relative_href(output_path, output_dir / "assets" / "site.css")),
+                "logo_href": escape(relative_href(output_path, output_dir / HEADER_LOGO)),
+                "home_href": escape(relative_href(output_path, output_dir / "index.html")),
                 "status_badge": status_badge,
                 "github_href": escape(github_href),
-                "docs_href": escape(docs_href),
-                "tool_nav": tool_nav(output_path),
+                "docs_href": escape(href_from(output_path, "overview")),
+                "top_nav": top_nav(output_path),
                 "toc": toc_html,
                 "source_title": escape(str(rendered["title"] or "")),
                 "content": content_html,
                 "year": year,
                 "copyright": escape(copyright_holder),
                 "attribution": attribution,
-                "license_href": escape(license_href),
+                "license_href": escape(
+                    href_from(output_path, "license") if license_page else github_href
+                ),
             },
         )
         write_text(output_path, doc_html)
 
-    print(f"Built site into {output_dir}")
+    print(f"Built {len(docs_pages)} pages into {output_dir}")
     return 0
 
 

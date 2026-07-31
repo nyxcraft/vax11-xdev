@@ -2,7 +2,7 @@
 
 `vax11-tsort` reads pairs of tokens describing a partial order and prints the
 tokens in a total order consistent with it — a topological sort. It is the
-companion to [`vax11-lorder`](../vax11-lorder/): `lorder` produces the pairs, and
+companion to [`vax11-lorder`](../../vax11-lorder/): `lorder` produces the pairs, and
 `tsort` orders them, so an archive's members can be laid out for a linker that
 makes a single pass.
 

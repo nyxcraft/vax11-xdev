@@ -44,7 +44,7 @@ them all to stdout instead.
 
 A disassembler answers to the **universe** exactly where the object format does,
 and for `das` that is the **symbol table**. The VAX object grew a new nlist
-shape across the releases (see the [as design](../vax11-as/docs/design.md) and
+shape across the releases (see the [as design](../../vax11-as/docs/design.md) and
 `vaxobj.h`):
 
 - **pre-4.0 (32V/System III/3BSD)** — a **16-byte** nlist with the name stored

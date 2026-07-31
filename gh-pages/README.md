@@ -7,7 +7,9 @@ copy to keep in step with the first.
 
 ```
 gh-pages/
-  site.json        the site model: the three tools, and one entry per page
+  site.json        the site model: metadata, the tool groups and the tool list,
+                   and the curated top-level + apsim pages (a tool's own README,
+                   docs/design.md and docs/user-guide.md are discovered)
   build_site.py    the generator (markdown-it-py); writes public/
   check_links.py   fails if the built site links to something it lacks
   templates/       home.html, doc.html, page.html
@@ -52,25 +54,31 @@ tools have them, then `apachectl configtest && systemctl reload apache2`. The
 vhost refuses to start with a named error if the `Define` is missing, rather
 than falling back to serving something unexpected.
 
-## Adding a page
+## Adding documentation
 
-Add an entry to `site.json`'s `docs` array:
+A tool's own `README.md`, `docs/design.md` and `docs/user-guide.md` are
+**discovered from the tree** — adding one of those files is the only step, and it
+appears on the tool's card automatically. Registering a new *tool* is one entry
+in `site.json`'s `tools` array (`id`, `name`, `tagline`, `blurb`, and the `group`
+it belongs to; the groups themselves are the ordered `groups` array).
+
+Everything else — the top-level pages, the apsim design series, a page in a
+non-standard place — is an explicit entry in the `docs` array:
 
 ```json
-{ "slug": "das-guide", "title": "Command guide", "source": "src/vax11-das/docs/GUIDE.md",
-  "summary": "One sentence for the card and the meta description.", "tool": "das",
-  "featured": true }
+{ "slug": "pcc-lineage", "title": "The pcc lineage", "source": "docs/pcc-lineage.md",
+  "summary": "One sentence for the card and the meta description.", "featured": true }
 ```
 
-`tool` groups the page under one of the three programs on the home page and in
-the header; omit it for a page about the toolchain as a whole. `template` is
-`doc` (a left rail of the page's own H2s, shown one section at a time) or
-`page` (one continuous scroll, for indexes and short documents). `featured`
-promotes it to a card on the home page.
+`template` is `doc` (a left rail of the page's own H2s, shown one section at a
+time) or `page` (one continuous scroll, for indexes and short documents);
+`featured` promotes it to a card on the home page. Two pages that resolve to the
+same slug fail the build rather than silently overwriting each other.
 
 ## What the generator does to a document
 
-- **Cross-document `.md` links are rewritten** to the built page's URL, so the
+- **Cross-document `.md` links are rewritten** to the built page's URL, resolved
+  by **path** (not basename — twenty tools each carry a `docs/design.md`), so the
   same link works when the file is read on GitHub and when it is read here.
 - **Links to source files** — a probe, a header, a Makefile — are rewritten to
   a GitHub blob URL, because they have no counterpart in the site. A link to a
@@ -80,9 +88,3 @@ promotes it to a card on the home page.
   a document does not show its own title twice.
 - **`<!--include: path-->`** is replaced by that file's current contents in a
   fenced block, for showing source without copying it.
-
-## A tool with no documentation
-
-`vax11-das` has none yet, and the home page says so in the place its pages
-would be. That is deliberate: an empty section is a question someone can answer,
-where a missing section is not visible at all.

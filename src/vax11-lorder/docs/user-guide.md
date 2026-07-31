@@ -72,7 +72,7 @@ be consumed by a period linker running under `vax11-apsim` — it is what the
 original build scripts (System III's `libc.rc`) call by name.
 
 `tsort` has nothing VAX-specific about it — it is pure text processing — but it
-is provided as [`vax11-tsort`](../vax11-tsort/) so the pipeline is self-contained
+is provided as [`vax11-tsort`](../../vax11-tsort/) so the pipeline is self-contained
 rather than leaning on the host's. `lorder` is the half that has to read VAX
 objects.
 

@@ -3,7 +3,7 @@
 `vax11-libc` is one K&R C library for VAX UNIX, built by the cross toolchain and
 run under `vax11-apsim`. **One build serves every era**; the era is chosen when a
 program is linked. For why it works that way, see the
-[design document](libc-universe-design.md).
+[design document](../../../docs/libc-universe-design.md).
 
 ---
 
@@ -73,4 +73,4 @@ tools/mkstubs.py  generates the pure syscall stubs from numbers.tsv
 ```
 
 Adding a universe is adding its column to the numbers table and a run to
-`CHECKUNIV`; see the [design document](libc-universe-design.md).
+`CHECKUNIV`; see the [design document](../../../docs/libc-universe-design.md).
