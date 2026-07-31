@@ -353,6 +353,18 @@ static char *relanchor(uint32_t targ, struct rel *r)
 	if((l=nearest_loc(targ,segwant,&base,wantext))!=0 && base!=targ){
 		sprintf(b,"%s+%u",l,targ-base); return b;
 	}
+	/* Listing mode does not have to reproduce the reloc's exact bytes, so a
+	 * symbol of the OTHER locality at the address is a better anchor than a
+	 * synthetic one -- this is what makes a section reloc against a defined
+	 * GLOBAL (which is how `as -melf' spells `movl _dat') print `_dat', not
+	 * `LL<addr>'.  Withheld under -a, where the locality must match to
+	 * reproduce the non-ext reloc (see the biased-address note above). */
+	if(!Asm){
+		if((l=labelat(targ,segwant))!=0) return l;
+		if((l=nearestlabel(targ,segwant,&base))!=0 && base!=targ){
+			sprintf(b,"%s+%u",l,targ-base); return b;
+		}
+	}
 	if(!wantext && label_feasible(targ)){ add_aux(targ); return synthname(targ); }
 	return orsynth(targ);	/* right-locality anchor impossible: best effort
 				 * (correct bytes; the reloc's ext bit may differ) */

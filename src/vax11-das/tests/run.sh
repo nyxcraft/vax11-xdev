@@ -111,10 +111,13 @@ done
 # das reads ELF too, by filling the same segment/symbol globals from the section
 # table.  A relocatable object has section-relative symbols and RELA relocs; both
 # reloc forms must symbolize -- a named external (calls _ext) and a section
-# reference resolved back to its symbol (movl _d).
+# reference resolved back to its symbol.  _d is a defined GLOBAL: as -melf spells
+# that reference as a .data section reloc, and a listing must still print `_d',
+# not a synthetic label of the wrong locality.
 cat > "$tmp/ext.s" <<'EOF'
 	.globl	_f
 	.globl	_ext
+	.globl	_d
 _f:	.word	0
 	calls	$0,_ext
 	movl	_d,r0
