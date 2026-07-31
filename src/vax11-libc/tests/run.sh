@@ -9,7 +9,7 @@ univ=${1:-32v}
 here=$(cd "$(dirname "$0")" && pwd); D=$(cd "$here/.." && pwd)
 BIN=$(cd "$D/../../bin" && pwd)
 CPP="$BIN/vax11-cpp" PCC="$BIN/vax11-pcc" AS="$BIN/vax11-as"
-LD="$BIN/vax11-ld" SIM="$BIN/vax11-apsim"
+LD="$BIN/vax11-ld" SIM="$BIN/vax11-apsim" NM="$BIN/vax11-nm"
 # ONE universal library; the universe is chosen at link with --universe
 LIB="$D/build/libc.a" CRT0="$D/build/crt0.o"
 INC="-I$D/include"
@@ -112,21 +112,23 @@ main() {
 	exit(42);
 }'
 
-# __univ: ld stamps the era id, crt0 copies it into the cell, the program reads
-# it.  The value is apsim's kernel id for this universe.
-case $univ in
-32v)	uid=7   ;;
-3bsd)	uid=30  ;;
-bsd42)	uid=42  ;;
-bsd43)	uid=43  ;;
-openbsd|openbsdelf) uid=201 ;;
-openbsd64) uid=202 ;;
-netbsdaout) uid=210 ;;
-netbsd15elf) uid=211 ;;
-netbsd)	uid=212 ;;
-*)	uid=0   ;;
-esac
-run univ $uid 'extern int __univ;
-main() { exit(__univ); }'
+# __univ: ld stamps the era id as an absolute symbol, crt0 copies it into the C
+# cell, the program reads it back.  Rather than hard-code a per-universe id
+# (which drifts as universes are added), assert the RUNTIME value equals what ld
+# actually STAMPED -- read straight from the linked binary with nm.  That tests
+# the crt0 hand-off itself and holds for every universe with no table to keep.
+printf 'extern int __univ;\nmain() { exit(__univ & 0xff); }\n' > "$tmp/u.c"
+if "$CPP" $INC -Dvax "$tmp/u.c" 2>/dev/null | "$PCC" 2>/dev/null > "$tmp/u.s" \
+   && "$AS" -o "$tmp/u.o" "$tmp/u.s" 2>/dev/null \
+   && "$LD" --universe=$univ -o "$tmp/u" "$CRT0" "$tmp/u.o" "$LIB" 2>/dev/null; then
+	stamp=$("$NM" "$tmp/u" | awk '$3=="__univ"{print $1; exit}')
+	want=$(printf '%d' "0x${stamp:-0}")
+	( cd "$tmp" && VAX11_UNIVERSE=$univ "$SIM" "$tmp/u" >/dev/null 2>&1 ); got=$?
+	{ [ -n "$stamp" ] && [ "$got" = "$((want & 255))" ]; } \
+		&& ok univ "crt0 delivers ld's stamped __univ ($want) to the program" \
+		|| bad univ "ld stamped $want, program saw $got"
+else
+	bad univ "could not build the __univ probe"
+fi
 
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

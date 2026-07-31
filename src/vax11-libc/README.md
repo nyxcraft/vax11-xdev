@@ -4,8 +4,9 @@ A small K&R C library for VAX UNIX, built by the cross toolchain in `../../bin`
 and meant to host native VAX tools (the target release's own `as`, `cpp`,
 `pcc`, `ld`, and ultimately gcc's `cc1`) under `vax11-apsim`.
 
-See [`../../docs/libc-universe-design.md`](../../docs/libc-universe-design.md)
-for the design.  The short version: **there is ONE library.**  The universe is
+See [`docs/libc-universe-design.md`](docs/libc-universe-design.md) for the
+design and [`docs/user-guide.md`](docs/user-guide.md) for building and linking.
+The short version: **there is ONE library.**  The universe is
 chosen when a program is LINKED -- `vax11-ld --universe=NAME` stamps an absolute
 `__univ` into the executable -- and the few routines whose ABI moved between
 releases read that flag and dispatch at run time.  So the same `libc.a` serves
@@ -33,7 +34,7 @@ kernel at run:
 ```sh
 make                         # -> build/{libc.a,crt0.o}  (universal)
 make check                   # link hosted-C programs --universe=32v, apsim v7
-make check-all               # the SAME libc.a under every universe in UNIVERSES
+make check-all               # the SAME libc.a under EVERY universe apsim hosts
 ```
 
 - **32v** -- the VAX port of V7 -- the sources are 32V's own `libc`, this pcc's
@@ -41,23 +42,31 @@ make check-all               # the SAME libc.a under every universe in UNIVERSES
 - **3bsd** -- 3BSD kept 32V's kernel interface, so no syscall NUMBER differs from
   32V; only `fork`'s child/parent test was rewritten (and 3BSD adds
   `vfork`/`mpxcall`/`vread`/`vwrite`).  `fork` dispatches on `__univ`.
-- **4.2bsd / 4.3bsd** -- the big renumbering.  Four calls move: `stat` 18→38 and
+- **4.2bsd / 4.3bsd** -- the big renumbering.  Calls move: `stat` 18→38 and
   `fstat` 28→62 (pure stubs, so their dispatch is *generated* from the table),
-  and `wait` 7→84 (hand-written, its status logic unchanged, so only the number
-  dispatches).  `sbrk` does **not** move -- the library has always reached the
-  break through syscall 17, and 4.3's own `sbrk.s` still does.
+  `wait` 7→84 (hand-written, only the number dispatches), and `signal`, which at
+  4.2 stops being the V7 trap and becomes a wrapper over `sigvec` (108).  `sbrk`
+  does **not** move -- the library has always reached the break through syscall
+  17, and 4.3's own `sbrk.s` still does.
+- **Net/2, Reno, 4.4, Ultrix, the Research editions, NetBSD, OpenBSD** -- the
+  same `libc.a` serves them too, because the moved-call dispatch is on `__univ`
+  *ranges*, not the eight generation points.  `signal` is the clearest case:
+  Net/2 renumbered `signal(48)` into `sigprocmask`, so the V7 trap fails there --
+  but wrapping `sigvec(108)` (which every 4.x kept) is both faithful and
+  universal, and needs no way to tell Reno from plain 4.3.
 
-`make check-all` proves the ONE `libc.a` HOSTS C on all four: stdio (`printf`
-through `doprnt`), `malloc`, the syscall ABI (`open`/`read`/`write`/…),
-`stat`, `fork`/`wait`, `setjmp`/`longjmp`, and a `SIGFPE` handler all work on
-real programs under each personality.  32V's own `cpp` and native compiler have
-also been built against this libc and run under apsim.
+`make check-all` proves the ONE `libc.a` HOSTS C under **every universe apsim
+can host** -- System III/V, 32V through 4.4, the Research editions, NetBSD and
+OpenBSD: stdio (`printf` through `doprnt`), `malloc`, the syscall ABI
+(`open`/`read`/`write`/…), `stat`, `fork`/`wait`, `setjmp`/`longjmp`, and a
+`SIGFPE` handler all run under each personality.  32V's own `cpp` and native
+compiler have also been built against this libc and run under apsim.
 
-Two 4.2 fidelity gaps are deliberately deferred: **`signal`** is generated with
-V7's number (48), which apsim accepts, but a faithful 4.2 would wrap `sigvec`
-(108); and the **`stat` struct layout** moved with the number -- the tests check
-the dispatched call reaches a working syscall, not that the header's `struct
-stat` matches every era.  Both are header/wrapper work, not number work.
+One fidelity note remains: the **`stat` struct layout** moved with its number,
+and the tests check that the dispatched call reaches a working syscall, not that
+the header's `struct stat` matches every era byte for byte -- apsim's shaped
+syscall handlers marshal the struct on the kernel side.  That is header/marshal
+work, not number work.
 
 ## Vendored, so it can be modified
 

@@ -35,6 +35,13 @@ STUBS  = $(OBJ)/stubs
 # moved across it becomes one stub that dispatches on __univ.  Add a universe
 # here and its numbers (and any mover's dispatch) fall out of the table.
 UNIVERSES = 32v 3bsd bsd42 bsd43 openbsd netbsdaout netbsd15elf netbsd
+# The universes check-all RUNS the suite under.  The generated stubs dispatch on
+# __univ RANGES, so the set above (the distinct-numbering points) covers the
+# whole continuum from one build -- and the test set is therefore broader: every
+# universe apsim can host, which is what proves the one libc.a is universal.
+CHECKUNIV = 32v 3bsd bsd40 bsd41 bsd42 bsd43 bsd43tahoe net1 bsd43reno net2 \
+	    ultrix bsd44 sys3 svr2 v8 v9 v10 \
+	    openbsd openbsdelf openbsd64 netbsdaout netbsd15elf netbsd
 TABLE     = ../vax11-apsim/docs/syscalls/numbers.tsv
 GENNAMES := $(shell python3 tools/mkstubs.py --list $(TABLE) $(UNIVERSES))
 GENOBJS  := $(addprefix $(OBJ)/,$(addsuffix .o,$(GENNAMES)))
@@ -83,15 +90,13 @@ $(CRT0): common/csu/crt0.s | $(OBJ)
 check: all
 	@sh tests/run.sh 32v
 
+# the SAME libc.a under every universe apsim can host -- the proof that one
+# build serves the whole span, not just the generation set
 check-all: all
-	@for u in $(UNIVERSES); do \
+	@for u in $(CHECKUNIV); do \
 		echo "== $$u =="; \
 		sh tests/run.sh $$u || exit 1; \
 	done
-
-# a warning-free run for the eras still gaining coverage (signal over sigvec)
-check-some: all
-	@for u in $(UNIVERSES); do echo "== $$u =="; sh tests/run.sh $$u; done
 
 clean:
 	rm -rf build
