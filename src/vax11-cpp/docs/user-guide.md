@@ -74,6 +74,17 @@ none. So:
 
 An unknown `--std=` is refused, so a typo cannot quietly change what a file means.
 
+The same era can be named as a **universe**: `--universe=ERA`/`-u ERA`, or the
+`VAX11_UNIVERSE` the `vax11-universe` command exports (and `vax11-cc` passes
+down). cpp has no object format, so for it the universe and `--std` select the
+one same thing — the check — and an explicit `--std` still wins over the
+environment. This is how a configured universe reaches cpp without a flag:
+
+```
+vax11-universe sys3        # export VAX11_UNIVERSE=sys3
+vax11-cpp l3.c             # cpp now behaves as System III's, no --std needed
+```
+
 ---
 
 ## 6. Exit status

@@ -24,6 +24,8 @@ char	**av, **clist, **llist, **plist;
 int	cflag, eflag, oflag, pflag, sflag, wflag, Rflag, exflag, proflag;
 int	fflag, jflag, gflag, Gflag, Mflag, debug;
 char	*dflag;
+char	*stdflag;	/* --std=ERA: object format, forwarded to as and ld */
+char	*universe;	/* --universe/-u ERA: runtime era, propagated via env */
 int	exfail;
 char	*chpass;
 char	*npassname;
@@ -55,7 +57,7 @@ main(argc, argv)
 	ld    = tp_tool("VAX11_LD",    "ld");
 	crt0  = tp_tool("VAX11_CRT0",  "crt0.o");
 
-	/* ld currently adds upto 5 args; 10 is room to spare */
+	/* ld adds up to 6 fixed args (-X crt0 --std -o out -lc); 10 is spare */
 	av = (char **)calloc(argc+10, sizeof (char **));
 	clist = (char **)calloc(argc, sizeof (char **));
 	llist = (char **)calloc(argc, sizeof (char **));
@@ -73,6 +75,35 @@ main(argc, argv)
 			 * inherited. */
 			jflag++;
 			continue;
+
+		case 'u':
+			/* -u ERA: the runtime universe.  Space-separated, like
+			 * vax11-as/ld/apsim accept it. */
+			if (++i < argc)
+				universe = argv[i];
+			continue;
+		case '-':
+			/* Long options routed to the passes.  --universe selects
+			 * the runtime era; it is propagated to every child through
+			 * the environment (below), the same VAX11_UNIVERSE that
+			 * vax11-universe exports and cpp/ld/apsim read.  --std is
+			 * the separate object-format axis and reaches as (the
+			 * format it emits) and ld (the format it writes).  Anything
+			 * else falls through and is treated as a file, exactly as
+			 * an unknown option always was. */
+			if (strncmp(argv[i], "--std=", 6) == 0) {
+				stdflag = argv[i];
+				continue;
+			}
+			if (strncmp(argv[i], "--universe=", 11) == 0) {
+				universe = argv[i] + 11;
+				continue;
+			}
+			if (strcmp(argv[i], "--universe") == 0 && i+1 < argc) {
+				universe = argv[++i];
+				continue;
+			}
+			break;
 
 		case 'S':
 			sflag++;
@@ -174,6 +205,15 @@ main(argc, argv)
 				nxo++;
 		}
 	}
+	/* Propagate an explicit --universe/-u to every child through the
+	 * environment -- the same VAX11_UNIVERSE that vax11-universe exports and
+	 * cpp (its era), ld (the __univ it stamps) and apsim all read.  This is
+	 * the runtime era, distinct from the object format: it does not change
+	 * what as emits, so the objects stay the one universal format the
+	 * universal libc links.  With no flag, children inherit the environment
+	 * unchanged. */
+	if (universe && *universe)
+		putenv(strspl("VAX11_UNIVERSE=", universe));
 	if (gflag || Gflag) {
 		if (oflag)
 			fprintf(stderr, "cc: warning: -g disables -O\n");
@@ -303,6 +343,8 @@ main(argc, argv)
 		else
 			av[2] = setsuf(clist[i], 'o');
 		na = 3;
+		if (stdflag)
+			av[na++] = stdflag;
 		if (jflag)
 			av[na++] = "-J";
 		if (Rflag)
@@ -321,6 +363,8 @@ nocom:
 	if (cflag==0 && nl!=0) {
 		i = 0;
 		av[0] = "ld"; av[1] = "-X"; av[2] = crt0; na = 3;
+		if (stdflag)
+			av[na++] = stdflag;
 		if (outfile) {
 			av[na++] = "-o";
 			av[na++] = outfile;

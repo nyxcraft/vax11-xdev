@@ -92,4 +92,84 @@ found=$(strings "$CC" 2>/dev/null | grep -E '^/(usr|lib|bin)/' | grep -v '^/proc
 	&& ok nopaths "no compiled-in /usr, /lib or /bin pathname" \
 	|| bad nopaths "still present: $(echo $found)"
 
+# The remaining tests need the OTHER half of the driver -- the ld line
+# (-X crt0 ... -lc) and running the result -- so build a tiny self-contained
+# universe: a crt0 that calls main and a one-file libc of write()/exit() chmk
+# stubs.  Tests 1-7 stop at .o and never exercise the link; nothing else in the
+# tree does either (the bootstrap links by hand), which is why it lives here.
+AS="$BIN/vax11-as"; SIM="$BIN/vax11-apsim"
+cat > "$tmp/crt0.s" <<'EOF'
+	.globl	start
+	.globl	_main
+	.globl	__univ
+start:	.word	0
+	calls	$0,_main
+	pushl	r0
+	calls	$1,_exit
+	halt
+EOF
+cat > "$tmp/libc.s" <<'EOF'
+	.globl	_write
+_write:	.word	0
+	chmk	$4
+	ret
+	.globl	_exit
+_exit:	.word	0
+	chmk	$1
+	ret
+EOF
+"$AS" -o "$tmp/crt0.o" "$tmp/crt0.s" 2>/dev/null
+"$AS" -o "$tmp/libc.o" "$tmp/libc.s" 2>/dev/null
+( cd "$tmp" && "$BIN/vax11-ar" rc libc.a libc.o ) 2>/dev/null
+printf 'main() { write(1, "cc-e2e\\n", 7); return 3; }\n' > "$tmp/hello.c"
+
+# ---- 8: the link path -- compile, link with crt0 and -lc, and RUN ---------
+# The exit status IS the program's own return, so a mislinked binary shows up
+# as the wrong answer, not merely a non-zero status.
+( cd "$tmp" && VAX11_CRT0="$tmp/crt0.o" "$CC" --universe=bsd43 -o hello hello.c -L. -lc ) 2>"$tmp/e"
+out=$(VAX11_UNIVERSE=bsd43 "$SIM" "$tmp/hello" 2>/dev/null); rc=$?
+if [ "$out" = "cc-e2e" ] && [ "$rc" = 3 ]; then
+	ok linkrun "cc drives ld -X crt0 ... -lc; the binary runs and returns 3"
+else
+	bad linkrun "out=[$out] rc=$rc: $(head -1 "$tmp/e")"
+fi
+
+# ---- 9: --universe bakes the runtime id, and it differs by era ------------
+( cd "$tmp" && VAX11_CRT0="$tmp/crt0.o" "$CC" --universe=32v   -o h32 hello.c -L. -lc ) 2>/dev/null
+( cd "$tmp" && VAX11_CRT0="$tmp/crt0.o" "$CC" --universe=bsd43 -o h43 hello.c -L. -lc ) 2>/dev/null
+u32=$("$NM" "$tmp/h32" 2>/dev/null | awk '/__univ/{print $1}')
+u43=$("$NM" "$tmp/h43" 2>/dev/null | awk '/__univ/{print $1}')
+if [ -n "$u32" ] && [ -n "$u43" ] && [ "$u32" != "$u43" ]; then
+	ok universe "--universe stamps __univ (32v=$u32 bsd43=$u43), distinct per era"
+else
+	bad universe "__univ not distinct per era: 32v=[$u32] bsd43=[$u43]"
+fi
+
+# ---- 10: the universe reaches cpp too, through the environment ------------
+# cc exports VAX11_UNIVERSE to every child, so cpp's era follows the universe:
+# an unterminated #ifdef is an error under bsd43 (the check is 4.2BSD+), but
+# accepted under 32v.  This proves the setting is propagated, not just used here.
+printf '#ifdef X\n int v;\n' > "$tmp/open.c"		# deliberately no #endif
+( cd "$tmp" && "$CC" --universe=32v   -c -o open.o open.c ) >/dev/null 2>&1; r32=$?
+( cd "$tmp" && "$CC" --universe=bsd43 -c -o open.o open.c ) >/dev/null 2>&1; r43=$?
+if [ "$r32" = 0 ] && [ "$r43" != 0 ]; then
+	ok tocpp "the universe reaches cpp: 32v accepts an open #ifdef, bsd43 rejects it"
+else
+	bad tocpp "cpp era not driven by the universe: 32v rc=$r32 bsd43 rc=$r43"
+fi
+
+# ---- 11: the universe does NOT change the object format -------------------
+# The universe is a RUNTIME property (__univ); tying the a.out format to it
+# would stop objects linking against the one universal libc, so the format must
+# be identical whatever the universe.  (--std is the separate, explicit axis.)
+( cd "$tmp" && "$CC" --universe=32v   -c -o o32.o hello.c ) 2>/dev/null
+( cd "$tmp" && "$CC" --universe=bsd43 -c -o o43.o hello.c ) 2>/dev/null
+m32=$(od -An -tx1 -N2 "$tmp/o32.o" | tr -d ' ')
+m43=$(od -An -tx1 -N2 "$tmp/o43.o" | tr -d ' ')
+if [ -n "$m32" ] && [ "$m32" = "$m43" ]; then
+	ok uniform "object format is universe-independent ($m32); the universal libc links"
+else
+	bad uniform "the universe changed the object format: 32v=$m32 bsd43=$m43"
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

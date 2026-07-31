@@ -316,7 +316,7 @@ void
 printversion(FILE *f)
 {
 	fprintf(f, "vax-bsd41-as: VAX-11 assembler (4.1BSD base, cross-toolchain)\n");
-	fprintf(f, "  extensions: --std=32v|sys3|svr2|v8|v9|v10|bsd3|bsd40|bsd41|bsd41c|bsd42|bsd43|bsd43tahoe|bsd43reno|net1|net2|bsd44|bsd44lite1|bsd44lite2, G/H_floating, vector, -a, -v\n");
+	fprintf(f, "  extensions: --std=32v|sys3|svr2|v8|v9|v10|bsd3|bsd40|bsd41|bsd41c|bsd42|bsd43|bsd43tahoe|bsd43reno|net1|net2|bsd44|bsd44lite1|bsd44lite2|ultrix, G/H_floating, vector, -a, -v\n");
 }
 
 /*
@@ -433,6 +433,25 @@ argprocess(int argc, char *argv[])
 			 *	table, no string table).  4bsd is the native default.
 			 */
 			setstdformat(argv[1] + 6);
+		}
+		else if (strncmp(argv[1], "--universe=", 11) == 0) {
+			/*
+			 *	--universe=ERA / -u ERA.  as has only the one era
+			 *	axis -- the object format -- so the universe names
+			 *	exactly what --std does and is accepted as its alias
+			 *	(the same spelling vax11-cc/ld/apsim take).  Note the
+			 *	ENVIRONMENT VAX11_UNIVERSE is deliberately NOT read
+			 *	for the format: it is the shared RUNTIME era, and the
+			 *	universal vax11-libc requires as's objects to stay one
+			 *	format regardless of it -- so the format is only ever
+			 *	chosen explicitly, here or with --std.
+			 */
+			setstdformat(argv[1] + 11);
+		}
+		else if (strcmp(argv[1], "-u") == 0 && argc > 2) {
+			setstdformat(argv[2]);
+			--argc;		/* also consume the ERA argument */
+			++argv;
 		}
 		else {
 			cp = argv[1] + 1;
@@ -656,7 +675,7 @@ setstdformat(char *s)
 	else if (strcmp(lc, "bsd43") == 0 || strcmp(lc, "bsd43tahoe") == 0
 	      || strcmp(lc, "bsd43reno") == 0 || strcmp(lc, "net1") == 0 || strcmp(lc, "net2") == 0
 	      || strcmp(lc, "bsd44") == 0 || strcmp(lc, "bsd44lite1") == 0
-	      || strcmp(lc, "bsd44lite2") == 0
+	      || strcmp(lc, "bsd44lite2") == 0 || strcmp(lc, "ultrix") == 0
 	      || strcmp(lc, "openbsd") == 0 || strcmp(lc, "openbsdelf") == 0
 	      || strcmp(lc, "openbsd64") == 0
 	      || strcmp(lc, "netbsd") == 0 || strcmp(lc, "netbsdaout") == 0
@@ -667,13 +686,16 @@ setstdformat(char *s)
 		 * every gate we model (their changes were targets/pcc/kernel/gas,
 		 * not the 4.3-lineage VAX as -- 4.4 kept it in old/as).  OpenBSD/vax
 		 * a.out is the same 4.3-lineage BSD a.out/nlist/reloc (its own as was
-		 * gas, ELF from 5.4, but the a.out byte-format matches these gates). */
+		 * gas, ELF from 5.4, but the a.out byte-format matches these gates).
+		 * Ultrix (DEC's 4.2/4.3BSD-derived VAX Unix) uses the same
+		 * 4.3-lineage BSD a.out/nlist/reloc, so it maps here too -- this
+		 * is the one universe ld already knew but as did not. */
 		feat_quad_integer = 1;
 		feat_fill_dotp = 2;
 		feat_new_float_directives = 1;
 	}
 	else {
-		yyerror("Unknown --std=%s (use 32v, sys3, svr2, v8, v9, v10, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43, bsd43tahoe, bsd43reno, net1, net2, bsd44, bsd44lite1, bsd44lite2, openbsd, openbsdelf, openbsd64, netbsd, netbsdaout, netbsd15elf, or 4bsd)", s);
+		yyerror("Unknown --std=%s (use 32v, sys3, svr2, v8, v9, v10, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43, bsd43tahoe, bsd43reno, net1, net2, bsd44, bsd44lite1, bsd44lite2, ultrix, openbsd, openbsdelf, openbsd64, netbsd, netbsdaout, netbsd15elf, or 4bsd)", s);
 		exit(1);
 	}
 }

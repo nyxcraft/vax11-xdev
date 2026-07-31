@@ -228,6 +228,41 @@ STATIC struct symtab *identloc; /* Sys 5r3 compatibility */
  * default and the pre-4.2 universes turn it off for source that predates it.
  */
 STATIC int std_eof_endif = 1;	/* 0 under the pre-4.2BSD / AT&T universes */
+STATIC int std_set = 0;		/* era pinned by --std/--universe/-u: env won't override */
+
+/* Map an era name -- a --std spelling or a universe name -- to cpp's one
+ * era-specific behaviour, the "missing endif" check: 1 on (4.2BSD and later),
+ * 0 off (the pre-4.2BSD releases and the AT&T lineages), -1 if unrecognised.
+ * Shared by --std=, --universe=/-u, and the VAX11_UNIVERSE that the
+ * vax11-universe command exports, so all three name the same era the same way.
+ * cpp has no object format, so for it the universe and --std select the very
+ * same thing -- unlike as/ld, where --std is the a.out format and --universe
+ * the runtime era. */
+static int
+era_endif(const char *v)
+{
+	if (!strcmp(v, "v7") || !strcmp(v, "32v")
+	    || !strcmp(v, "3bsd") || !strcmp(v, "bsd3")
+	    || !strcmp(v, "bsd40") || !strcmp(v, "4.0") || !strcmp(v, "4.0bsd")
+	    || !strcmp(v, "bsd41") || !strcmp(v, "bsd41c")
+	    || !strcmp(v, "4.1") || !strcmp(v, "4.1bsd") || !strcmp(v, "4.1c")
+	    || !strcmp(v, "v8") || !strcmp(v, "v9") || !strcmp(v, "v10")
+	    || !strcmp(v, "sys3") || !strcmp(v, "sysiii")
+	    || !strcmp(v, "svr2") || !strcmp(v, "svr3") || !strcmp(v, "sys5"))
+		return 0;
+	if (!strcmp(v, "bsd42") || !strcmp(v, "4.2") || !strcmp(v, "4.2bsd")
+	    || !strcmp(v, "bsd43") || !strcmp(v, "4.3") || !strcmp(v, "4.3bsd")
+	    || !strcmp(v, "bsd43tahoe") || !strcmp(v, "tahoe")
+	    || !strcmp(v, "bsd43reno") || !strcmp(v, "reno")
+	    || !strcmp(v, "bsd43quasijarus") || !strcmp(v, "quasijarus")
+	    || !strcmp(v, "net1") || !strcmp(v, "net2")
+	    || !strcmp(v, "bsd44") || !strcmp(v, "4.4") || !strcmp(v, "4.4bsd")
+	    || !strcmp(v, "bsd44lite1") || !strcmp(v, "bsd44lite2")
+	    || !strcmp(v, "ultrix")
+	    || !strncmp(v, "netbsd", 6) || !strncmp(v, "openbsd", 7))
+		return 1;
+	return -1;
+}
 
 STATIC int trulvl;
 STATIC int flslvl;
@@ -1843,52 +1878,46 @@ main(int argc, char *argv[])
 			case 'R':
 				++rflag;
 				continue;
-			case '-':
-				/* --std=RELEASE.  Named to match vax11-as and
-				 * vax11-ld, which spell the same idea the same
-				 * way. */
-				if (strncmp(argv[i], "--std=", 6) == 0) {
-					char *v = argv[i] + 6;
+			case 'u': {
+				/* -u ERA: the runtime universe, spelled as
+				 * vax11-as/ld/apsim accept it (space-separated). */
+				char *nm = argv[i][2] ? argv[i] + 2
+					 : (++i < argc ? argv[i] : "");
+				int e = era_endif(nm);
 
-					/* pre-4.2BSD and the AT&T lineages: no check */
-					if (!strcmp(v, "v7") || !strcmp(v, "32v")
-					    || !strcmp(v, "3bsd") || !strcmp(v, "bsd3")
-					    || !strcmp(v, "bsd40") || !strcmp(v, "4.0")
-					    || !strcmp(v, "4.0bsd")
-					    || !strcmp(v, "bsd41") || !strcmp(v, "bsd41c")
-					    || !strcmp(v, "4.1") || !strcmp(v, "4.1bsd")
-					    || !strcmp(v, "4.1c")
-					    || !strcmp(v, "v8") || !strcmp(v, "v9")
-					    || !strcmp(v, "v10")
-					    || !strcmp(v, "sys3") || !strcmp(v, "sysiii")
-					    || !strcmp(v, "svr2") || !strcmp(v, "svr3")
-					    || !strcmp(v, "sys5"))
-						std_eof_endif = 0;
-					/* 4.2BSD and everything after it: the check */
-					else if (!strcmp(v, "bsd42") || !strcmp(v, "4.2")
-						 || !strcmp(v, "4.2bsd")
-						 || !strcmp(v, "bsd43") || !strcmp(v, "4.3")
-						 || !strcmp(v, "4.3bsd")
-						 || !strcmp(v, "bsd43tahoe")
-						 || !strcmp(v, "tahoe")
-						 || !strcmp(v, "bsd43reno")
-						 || !strcmp(v, "reno")
-						 || !strcmp(v, "bsd43quasijarus")
-						 || !strcmp(v, "quasijarus")
-						 || !strcmp(v, "net1") || !strcmp(v, "net2")
-						 || !strcmp(v, "bsd44") || !strcmp(v, "4.4")
-						 || !strcmp(v, "4.4bsd")
-						 || !strcmp(v, "bsd44lite1")
-						 || !strcmp(v, "bsd44lite2")
-						 || !strcmp(v, "ultrix")
-						 || !strncmp(v, "netbsd", 6)
-						 || !strncmp(v, "openbsd", 7))
-						std_eof_endif = 1;
-					else {
-						pperror("unknown --std=%s", v);
+				if (e < 0) {
+					pperror("unknown -u %s", nm);
+					exit(8);
+				}
+				std_eof_endif = e;
+				std_set = 1;
+				continue;
+			}
+			case '-':
+				/* --std=RELEASE / --universe=ERA.  Named to
+				 * match vax11-as and vax11-ld, which spell the
+				 * same idea the same way; for cpp the two select
+				 * one and the same era behaviour (§era_endif). */
+				if (strncmp(argv[i], "--std=", 6) == 0) {
+					int e = era_endif(argv[i] + 6);
+
+					if (e < 0) {
+						pperror("unknown --std=%s", argv[i] + 6);
 						exit(8);
 					}
+					std_eof_endif = e;
+					std_set = 1;
+					continue;
+				}
+				if (strncmp(argv[i], "--universe=", 11) == 0) {
+					int e = era_endif(argv[i] + 11);
 
+					if (e < 0) {
+						pperror("unknown --universe=%s", argv[i] + 11);
+						exit(8);
+					}
+					std_eof_endif = e;
+					std_set = 1;
 					continue;
 				}
 
@@ -1952,6 +1981,21 @@ main(int argc, char *argv[])
 			}
 			else
 				pperror("extraneous name %s", argv[i]);
+		}
+	}
+	/* No era on the command line?  Take the one the environment selects --
+	 * the VAX11_UNIVERSE that the vax11-universe command exports and
+	 * vax11-ld/apsim already read -- so a configured universe reaches cpp
+	 * too.  A value cpp does not recognise is left to the tools that own it;
+	 * cpp keeps its default. */
+	if (!std_set) {
+		char *u = getenv("VAX11_UNIVERSE");
+
+		if (u && *u) {
+			int e = era_endif(u);
+
+			if (e >= 0)
+				std_eof_endif = e;
 		}
 	}
 	if (fin == FIRSTOPEN)

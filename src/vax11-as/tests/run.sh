@@ -135,6 +135,30 @@ else
 	echo "ok"; pass=$((pass+1))
 fi
 
+# The universe axis on the assembler.  --std=ultrix is the one universe ld
+# already resolved but as did not; Ultrix is 4.3-lineage a.out, so its output is
+# byte-identical to --std=bsd43.  --universe/-u are accepted as aliases of --std
+# (as has only the object-format axis).  And the RUNTIME universe carried in the
+# environment must NOT change the format: the universal libc requires as's output
+# to stay one format regardless of it.
+printf '\t.text\n\t.globl\t_u\n_u:\t.word\t0\n\tret\n\t.data\n\t.long\t1,2,3\n' > "$tmp/u.s"
+uni() {  # $1 label  $2 reference --std ; remaining args are the flags under test
+	lbl=$1; want=$2; shift 2
+	printf '%-22s ' "$lbl"
+	"$AS" "$@" -o "$tmp/a.o" "$tmp/u.s" 2>/dev/null
+	"$AS" --std="$want" -o "$tmp/b.o" "$tmp/u.s" 2>/dev/null
+	if cmp -s "$tmp/a.o" "$tmp/b.o"; then echo "ok"; pass=$((pass+1))
+	else echo "FAIL  differs from --std=$want"; fail=$((fail+1)); failed="$failed $lbl"; fi
+}
+uni "std-ultrix"    bsd43 --std=ultrix
+uni "universe-32v"  32v   --universe=32v
+uni "u-flag-32v"    32v   -u 32v
+printf '%-22s ' "env-not-format"
+VAX11_UNIVERSE=32v "$AS" -o "$tmp/a.o" "$tmp/u.s" 2>/dev/null
+"$AS" -o "$tmp/b.o" "$tmp/u.s" 2>/dev/null
+if cmp -s "$tmp/a.o" "$tmp/b.o"; then echo "ok"; pass=$((pass+1))
+else echo "FAIL  VAX11_UNIVERSE changed the object format"; fail=$((fail+1)); failed="$failed env-not-format"; fi
+
 echo
 if [ $fail -eq 0 ]; then
 	echo "vax11-as: ALL PASS ($pass cases)"

@@ -77,12 +77,17 @@ main(int argc, char **argv)
 	char **genv, *defenv[8];
 	int ai = 1, ne = 0, i;
 	char *penv;
+	char *univ_arg = 0;	/* --universe/-u ERA: overrides VAX11_UNIVERSE */
 
 	while (ai < argc && argv[ai][0] == '-' && argv[ai][1]) {
 		if (!strcmp(argv[ai], "-s"))
 			TraceSys = 1;
 		else if (!strcmp(argv[ai], "-t"))
 			Trace = 1;
+		else if (!strncmp(argv[ai], "--universe=", 11))
+			univ_arg = argv[ai] + 11;
+		else if (!strcmp(argv[ai], "-u") && ai + 1 < argc)
+			univ_arg = argv[++ai];
 		else
 			break;
 
@@ -90,7 +95,8 @@ main(int argc, char **argv)
 	}
 
 	if (ai >= argc) {
-		fprintf(stderr, "usage: apsim [-s] [-t] program [args...]\n");
+		fprintf(stderr, "usage: apsim [-s] [-t] [--universe=ERA | -u ERA] "
+			"program [args...]\n");
 		return 1;
 	}
 
@@ -128,7 +134,9 @@ main(int argc, char **argv)
 	if (g)
 		Ggid = atoi(g);
 
-	char *k = getenv("VAX11_UNIVERSE"); /* the universe -> emulated-kernel ABI */
+	/* The universe -> emulated-kernel ABI.  An explicit --universe/-u wins
+	 * over the environment, the same precedence vax11-ld uses. */
+	char *k = univ_arg ? univ_arg : getenv("VAX11_UNIVERSE");
 
 	if (!k || strstr(k, "auto"))
 		KernAuto = 1; /* default: auto-detect per image */

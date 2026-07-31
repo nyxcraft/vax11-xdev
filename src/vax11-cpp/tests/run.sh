@@ -220,4 +220,17 @@ fi
 	&& ok stdera "pre-4.2 (bsd41) and AT&T (svr2) relax; 4.2BSD keeps the check" \
 	|| bad stdera "bsd41=$pre svr2=$att bsd42=$post"
 
+# ---- 16: the same era selected as a universe -- flag and environment ------
+# cpp reads the universe too, so the era can come from --universe/-u or from
+# the VAX11_UNIVERSE the vax11-universe command exports (what vax11-cc passes
+# down), and it means exactly what --std does; an explicit --std still wins.
+"$CPP" --universe=32v   "$tmp/in.c" >/dev/null 2>&1; uf=$?
+"$CPP" -u 32v           "$tmp/in.c" >/dev/null 2>&1; ud=$?
+VAX11_UNIVERSE=32v   "$CPP" "$tmp/in.c" >/dev/null 2>&1; ue=$?
+VAX11_UNIVERSE=bsd43 "$CPP" "$tmp/in.c" >/dev/null 2>&1; se=$?
+VAX11_UNIVERSE=32v   "$CPP" --std=bsd43 "$tmp/in.c" >/dev/null 2>&1; ov=$?
+{ [ "$uf" = 0 ] && [ "$ud" = 0 ] && [ "$ue" = 0 ] && [ "$se" != 0 ] && [ "$ov" != 0 ]; } \
+	&& ok universe "--universe/-u/VAX11_UNIVERSE select the era; --std overrides env" \
+	|| bad universe "flag=$uf -u=$ud env32v=$ue envbsd43=$se override=$ov"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

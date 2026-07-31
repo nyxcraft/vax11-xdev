@@ -80,6 +80,19 @@ else
 	echo "FAIL"; echo "$out" | sed 's/^/    /'; fail=1
 fi
 
+# The same personality asked for on the command line: --universe/-u select the
+# universe as the environment does, and an explicit flag wins over a conflicting
+# VAX11_UNIVERSE -- the same precedence vax11-ld uses.
+printf '%-8s ' univ-arg
+uf=$(timeout 15 "$APSIM" --universe=svr2 "$here/svr2shm.out" 2>&1)
+ud=$(timeout 15 "$APSIM" -u svr2 "$here/svr2shm.out" 2>&1)
+uo=$(VAX11_UNIVERSE=bsd43 timeout 15 "$APSIM" --universe=svr2 "$here/svr2shm.out" 2>&1)
+if [ "$uf" = ok ] && [ "$ud" = ok ] && [ "$uo" = ok ]; then
+	echo "ok    --universe=svr2 / -u svr2 select it, and override VAX11_UNIVERSE=bsd43"
+else
+	echo "FAIL  flag=[$uf] -u=[$ud] override=[$uo]"; fail=1
+fi
+
 # 4.4BSD personality: the renumbered table, the 96-byte struct stat, and the
 # reliable-signal calls on numbers the earlier lineage spends elsewhere.  Run
 # under every OTHER personality too -- the point of the test is that 4.4's

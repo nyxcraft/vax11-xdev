@@ -20,7 +20,10 @@ fixes.
 - **`--std=RELEASE`** selects the one behaviour that moved across the releases:
   whether an unterminated conditional at end of input is an error. The check
   first shipped in **4.2BSD**, so it is on by default and the pre-4.2/AT&T
-  universes (`sys3`, `3bsd`, `bsd41`, `svr2`, `v10`, …) turn it off.
+  universes (`sys3`, `3bsd`, `bsd41`, `svr2`, `v10`, …) turn it off. The same
+  era can be named as a **universe** — `--universe=`/`-u`, or the
+  `VAX11_UNIVERSE` that `vax11-universe` exports and `vax11-cc` passes down — so
+  a configured universe reaches cpp with no flag.
 - **The `#if` parser is authentic.** `cpy.c` is generated from `cpy.y` by a
   period BSD `yacc` run under `vax11-apsim`, not the host bison — and committed;
   the Makefile builds it directly and refuses to let the host yacc overwrite it.

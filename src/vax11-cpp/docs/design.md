@@ -68,6 +68,14 @@ means. Getting the boundary right — it is 4.2BSD, not 3BSD — is a correctnes
 matter: mapping 3BSD/4.0/4.1 to the check would reject source those releases'
 own cpp accepted.
 
+The era can equally be named as a **universe** — `--universe=`/`-u`, or the
+`VAX11_UNIVERSE` that `vax11-universe` exports and `vax11-cc` propagates through
+the environment — so a configured universe reaches cpp with no flag. For cpp,
+which has no object format, the universe and `--std` select the very same thing
+(unlike `as`/`ld`, where `--std` is the a.out format and `--universe` the
+runtime era); an explicit `--std` overrides the environment. All three spell the
+same era through one `era_endif()` classifier, so they cannot drift apart.
+
 ---
 
 ## 5. The character tables (COFF)
