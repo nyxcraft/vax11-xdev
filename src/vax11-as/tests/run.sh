@@ -153,6 +153,16 @@ uni() {  # $1 label  $2 reference --std ; remaining args are the flags under tes
 uni "std-ultrix"    bsd43 --std=ultrix
 uni "universe-32v"  32v   --universe=32v
 uni "u-flag-32v"    32v   -u 32v
+# Period/historical spellings resolve through the shared universe alias table,
+# so --std here names the same eras the same way vax11-ld/cpp/apsim do -- and
+# each alias is byte-identical to the canonical it maps to.
+uni "alias-v7"      32v        --std=v7
+uni "alias-4.2"     bsd42      --std=4.2
+uni "alias-4.3bsd"  bsd43      --std=4.3bsd
+uni "alias-ucb"     bsd43      --std=ucb
+uni "alias-tahoe"   bsd43tahoe --std=tahoe
+uni "alias-reno"    bsd43reno  --std=reno
+uni "alias-lite2"   bsd44lite2 --std=lite2
 printf '%-22s ' "env-not-format"
 VAX11_UNIVERSE=32v "$AS" -o "$tmp/a.o" "$tmp/u.s" 2>/dev/null
 "$AS" -o "$tmp/b.o" "$tmp/u.s" 2>/dev/null

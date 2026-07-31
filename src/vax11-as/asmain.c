@@ -10,6 +10,7 @@ static char sccsid[] = "@(#)asmain.c 4.8 8/20/80";
 
 #include "as.h"
 #include "vaxobj.h"
+#include "universe.h"
 #include "vaxelfw.h"
 #include "assyms.h"
 #include "asexpr.h"
@@ -608,10 +609,33 @@ setstdformat(char *s)
 	 * Release name matched case-insensitively.
 	 */
 	char lc[16], *p, *q;
+	size_t ai;
 
 	for (p = s, q = lc; *p && q < &lc[15]; p++, q++)
 		*q = (*p >= 'A' && *p <= 'Z') ? *p + ('a' - 'A') : *p;
 	*q = '\0';
+
+	/*
+	 * Canonicalize a period/historical spelling through the ONE shared alias
+	 * table every other tool reads (src/common/universes.tsv), so --std here
+	 * names the same eras the same way vax11-ld/cpp/apsim do: --std=4.2, v7,
+	 * tahoe, ucb, reno, lite2, ult all resolve, not just the canonical
+	 * spelling.  The presets below then match on the canonical name.
+	 */
+	{
+		static const struct { const char *alias, *canon; } Alias[] = {
+#define X(a, c) { a, c },
+			UNIVERSE_ALIASES(X)
+#undef X
+		};
+
+		for (ai = 0; ai < sizeof Alias / sizeof *Alias; ai++)
+			if (strcmp(lc, Alias[ai].alias) == 0) {
+				/* canonical names are <= 10 chars; lc is 16 */
+				strcpy(lc, Alias[ai].canon);
+				break;
+			}
+	}
 
 	/*
 	 * Release names use the bsd<major><minor>[letter] convention
@@ -695,7 +719,7 @@ setstdformat(char *s)
 		feat_new_float_directives = 1;
 	}
 	else {
-		yyerror("Unknown --std=%s (use 32v, sys3, svr2, v8, v9, v10, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43, bsd43tahoe, bsd43reno, net1, net2, bsd44, bsd44lite1, bsd44lite2, ultrix, openbsd, openbsdelf, openbsd64, netbsd, netbsdaout, netbsd15elf, or 4bsd)", s);
+		yyerror("Unknown --std=%s (use 32v, sys3, svr2, v8, v9, v10, bsd3, bsd40, bsd41, bsd41c, bsd42, bsd43, bsd43tahoe, bsd43reno, net1, net2, bsd44, bsd44lite1, bsd44lite2, ultrix, openbsd, openbsdelf, openbsd64, netbsd, netbsdaout, netbsd15elf, or 4bsd; period/historical spellings like 4.2, v7, tahoe, ucb are accepted too)", s);
 		exit(1);
 	}
 }
