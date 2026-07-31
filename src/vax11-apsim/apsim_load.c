@@ -7,6 +7,16 @@
 #define ZMAGIC 0413
 #define AOUT_LDPGSZ 4096 /* VAX a.out logical page (NetBSD machine/aout_machdep.h) */
 
+/* Ceiling on the INITIAL data+bss an image may declare.  a_bss / p_memsz are
+ * zero-fill and so not bounded by the file, and Brk is what va_valid() tests to
+ * decide which pages exist -- so an unchecked huge value would let a tiny image
+ * mark almost the whole 4 GB space valid and a runaway guest allocate a host
+ * page per guest page (the very DoS the memory-region guard exists to stop).  A
+ * real kernel refuses such an exec (RLIMIT_DATA / ENOMEM); 512 MB is far above
+ * any real VAX program's initial segment, and the heap still grows past it at
+ * run time through brk/sbrk. */
+#define VAX_MAXDSIZ 0x20000000u
+
 /* Best-effort era detection: does the text invoke a 4.2-only syscall?  Every
  * V7/3BSD/4.1 syscall number is <=63; 4.2 added the higher numbers and reused
  * 38/40 (which 3BSD left unused) for stat/lstat.  Scans for `chmk $N` (opcode
@@ -162,6 +172,10 @@ load_elf(const char *path)
 
 	interp[0] = 0;
 	entry = load_elf_obj(path, 0, interp, &top, 1);
+
+	if (top > VAX_MAXDSIZ)
+		die("%s: image too large", path);
+
 	Brk = (top + PGMASK) & ~PGMASK;
 	NB_interp_base = 0;
 	start = entry;
@@ -312,7 +326,16 @@ load_aout(const char *path)
 	for (i = 0; i < im.data; i++)
 		wb(datava + i, b[im.toff + im.text + i]);
 
-	Brk = datava + im.data + im.bss;
+	{
+		uint64_t brk = (uint64_t)datava + im.data + im.bss;
+
+		if (brk > VAX_MAXDSIZ) {
+			free(b);
+			die("%s: data+bss segment too large", path);
+		}
+
+		Brk = (uint32_t)brk;
+	}
 	free(b);
 	return im.entry;
 }

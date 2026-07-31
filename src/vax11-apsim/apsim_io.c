@@ -878,6 +878,9 @@ iov_scatter(uint32_t iovp, uint32_t iovc, char *b, long n)
 	long off = 0;
 	uint32_t i;
 
+	if (iovc > 1024)
+		iovc = 1024; /* bound the vector count (IOV_MAX), as iov_gather does */
+
 	for (i = 0; i < iovc && off < n; i++) {
 		uint32_t base = r32(iovp + i * 8), len = r32(iovp + i * 8 + 4);
 		long c = len;
@@ -1280,8 +1283,8 @@ put_guest_stat(uint32_t dst, struct stat *st)
 	w16(dst + 2, (uint16_t)st->st_ino);
 	w16(dst + 4, st->st_mode);
 	w16(dst + 6, st->st_nlink);
-	w16(dst + 8, st->st_uid);
-	w16(dst + 10, st->st_gid);
+	w16(dst + 8, map_uid(st->st_uid));
+	w16(dst + 10, map_gid(st->st_gid));
 	w16(dst + 12, st->st_rdev);
 	w16(dst + 14, 0);
 	w32(dst + 16, (uint32_t)st->st_size);
@@ -1303,8 +1306,8 @@ put_guest_stat42(uint32_t d, struct stat *st)
 	w32(d + 4, (uint32_t)st->st_ino);
 	w16(d + 8, st->st_mode);
 	w16(d + 10, st->st_nlink);
-	w16(d + 12, st->st_uid);
-	w16(d + 14, st->st_gid);
+	w16(d + 12, map_uid(st->st_uid));
+	w16(d + 14, map_gid(st->st_gid));
 	w16(d + 16, st->st_rdev);
 	w32(d + 20, (uint32_t)st->st_size);
 	w32(d + 24, (uint32_t)st->st_atime);
@@ -1346,8 +1349,8 @@ put_guest_stat44(uint32_t d, struct stat *st)
 	w32(d + 4, (uint32_t)st->st_ino);
 	w16(d + 8, st->st_mode);
 	w16(d + 10, st->st_nlink);
-	w32(d + 12, st->st_uid);
-	w32(d + 16, st->st_gid);
+	w32(d + 12, map_uid(st->st_uid));
+	w32(d + 16, map_gid(st->st_gid));
 	w32(d + 20, (uint32_t)st->st_rdev);
 	w32(d + 24, (uint32_t)st->st_atime); /* st_atimespec.tv_sec  */
 	w32(d + 28, 0);			     /* .tv_nsec             */
@@ -1395,8 +1398,8 @@ put_guest_stat_obsd64(uint32_t d, struct stat *st)
 	w32(d + 4,  (uint32_t)st->st_dev);
 	w32(d + 8,  (uint32_t)st->st_ino);		     /* ino_t, quad */
 	w32(d + 16, st->st_nlink);
-	w32(d + 20, st->st_uid);
-	w32(d + 24, st->st_gid);
+	w32(d + 20, map_uid(st->st_uid));
+	w32(d + 24, map_gid(st->st_gid));
 	w32(d + 28, (uint32_t)st->st_rdev);
 	w32(d + 32, (uint32_t)st->st_atime);		     /* st_atim.tv_sec, quad */
 	w32(d + 48, (uint32_t)st->st_mtime);
@@ -1425,8 +1428,8 @@ put_guest_stat_obsd32(uint32_t d, struct stat *st)
 	w32(d + 4,  (uint32_t)st->st_ino);
 	w32(d + 8,  st->st_mode);
 	w32(d + 12, st->st_nlink);
-	w32(d + 16, st->st_uid);
-	w32(d + 20, st->st_gid);
+	w32(d + 16, map_uid(st->st_uid));
+	w32(d + 20, map_gid(st->st_gid));
 	w32(d + 24, (uint32_t)st->st_rdev);
 	/* st_lspare0 @28 stays zero */
 	w32(d + 32, (uint32_t)st->st_atime);	 /* st_atim {sec@32, nsec@36} */

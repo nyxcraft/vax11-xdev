@@ -3711,7 +3711,7 @@ fp_dispatch_gh(int op, struct opnd *ops)
 			return vfp_store(&ops[1], vfp_round_to(vfp_op_g(&ops[0]), VAXFP_FBITS_F), 0); /* cvtgf */
 		
 		case 0x199:
-			return vfp_store_g(&ops[1], vfp_unpack_f(ops[0].val)); /* cvtfg */
+			return vfp_store_g(&ops[1], vfp_op(&ops[0], 0)); /* cvtfg */
 		
 		case 0x14c:
 			return vfp_store_g(&ops[1], vfp_from_long((int8_t)ops[0].val)); /* cvtbg */
@@ -3800,7 +3800,8 @@ fp_dispatch_gh(int op, struct opnd *ops)
 			ip = vfp_to_long_ovf(prod, 0, &iovf);
 			fp = vfp_sub(prod, vfp_from_long(ip), VAXFP_FBITS_G);
 
-			store_opnd(&ops[3], TYPL, (uint32_t)ip);
+			if (!ResOpFault) /* a fault must leave the integer destination untouched */
+				store_opnd(&ops[3], TYPL, (uint32_t)ip);
 			vfp_store_g(&ops[4], fp);
 			CC_V = iovf;
 			return 1;
@@ -3928,13 +3929,13 @@ fp_dispatch_gh(int op, struct opnd *ops)
 		} /* cvtrhl */
 
 		case 0x198:
-			return hfp_store(&ops[1], vfp_to_hfp(vfp_unpack_f(ops[0].val))); /* cvtfh */
+			return hfp_store(&ops[1], vfp_to_hfp(vfp_op(&ops[0], 0))); /* cvtfh */
 
 		case 0x132:
-			return hfp_store(&ops[1], vfp_to_hfp(vfp_unpack_d(ops[0].val, ops[0].val2))); /* cvtdh */
+			return hfp_store(&ops[1], vfp_to_hfp(vfp_op(&ops[0], 1))); /* cvtdh */
 
 		case 0x156:
-			return hfp_store(&ops[1], vfp_to_hfp(vfp_unpack_g(ops[0].val, ops[0].val2))); /* cvtgh */
+			return hfp_store(&ops[1], vfp_to_hfp(vfp_op_g(&ops[0]))); /* cvtgh */
 
 		case 0x1f6:
 			return vfp_store(&ops[1], vfp_round_to(hfp_to_vfp(hfp_op(&ops[0])), VAXFP_FBITS_F), 0); /* cvthf */
@@ -3995,7 +3996,8 @@ fp_dispatch_gh(int op, struct opnd *ops)
 			ip = hfp_to_long_ovf(prod, 0, &iovf);
 			fp = hfp_sub(prod, hfp_from_long(ip));
 
-			store_opnd(&ops[3], TYPL, (uint32_t)ip);
+			if (!ResOpFault) /* a fault must leave the integer destination untouched */
+				store_opnd(&ops[3], TYPL, (uint32_t)ip);
 			hfp_store(&ops[4], fp);
 			CC_V = iovf;
 			return 1;
@@ -4620,7 +4622,7 @@ fp_dispatch(int op, struct opnd *ops, int type)
 		case 0x4b: /* cvtfl/cvtrfl: F -> long (soft) */
 		{
 			int ovf;
-			int32_t r = vfp_to_long_ovf(vfp_unpack_f(ops[0].val), op == 0x4b, &ovf);
+			int32_t r = vfp_to_long_ovf(vfp_op(&ops[0], 0), op == 0x4b, &ovf);
 
 			return cvt_store_int(&ops[1], TYPL, r, ovf);
 		}
@@ -4629,7 +4631,7 @@ fp_dispatch(int op, struct opnd *ops, int type)
 		case 0x6b: /* cvtdl/cvtrdl: D -> long (soft) */
 		{
 			int ovf;
-			int32_t r = vfp_to_long_ovf(vfp_unpack_d(ops[0].val, ops[0].val2), op == 0x6b, &ovf);
+			int32_t r = vfp_to_long_ovf(vfp_op(&ops[0], 1), op == 0x6b, &ovf);
 
 			return cvt_store_int(&ops[1], TYPL, r, ovf);
 		}
@@ -4655,7 +4657,7 @@ fp_dispatch(int op, struct opnd *ops, int type)
 		case 0x48: /* cvtfb: F -> byte (soft) */
 		{
 			int ovf;
-			int32_t r = vfp_to_long_ovf(vfp_unpack_f(ops[0].val), 0, &ovf);
+			int32_t r = vfp_to_long_ovf(vfp_op(&ops[0], 0), 0, &ovf);
 
 			return cvt_store_int(&ops[1], TYPB, r, ovf);
 		}
@@ -4663,7 +4665,7 @@ fp_dispatch(int op, struct opnd *ops, int type)
 		case 0x49: /* cvtfw: F -> word (soft) */
 		{
 			int ovf;
-			int32_t r = vfp_to_long_ovf(vfp_unpack_f(ops[0].val), 0, &ovf);
+			int32_t r = vfp_to_long_ovf(vfp_op(&ops[0], 0), 0, &ovf);
 
 			return cvt_store_int(&ops[1], TYPW, r, ovf);
 		}
@@ -4671,7 +4673,7 @@ fp_dispatch(int op, struct opnd *ops, int type)
 		case 0x68: /* cvtdb: D -> byte (soft) */
 		{
 			int ovf;
-			int32_t r = vfp_to_long_ovf(vfp_unpack_d(ops[0].val, ops[0].val2), 0, &ovf);
+			int32_t r = vfp_to_long_ovf(vfp_op(&ops[0], 1), 0, &ovf);
 
 			return cvt_store_int(&ops[1], TYPB, r, ovf);
 		}
@@ -4679,7 +4681,7 @@ fp_dispatch(int op, struct opnd *ops, int type)
 		case 0x69: /* cvtdw: D -> word (soft) */
 		{
 			int ovf;
-			int32_t r = vfp_to_long_ovf(vfp_unpack_d(ops[0].val, ops[0].val2), 0, &ovf);
+			int32_t r = vfp_to_long_ovf(vfp_op(&ops[0], 1), 0, &ovf);
 
 			return cvt_store_int(&ops[1], TYPW, r, ovf);
 		}
@@ -4722,7 +4724,8 @@ fp_dispatch(int op, struct opnd *ops, int type)
 				fp = vfp_sub(prod, vfp_from_long(ip), fb);
 			}
 
-			store_opnd(&ops[3], TYPL, (uint32_t)ip);
+			if (!ResOpFault) /* a fault must leave the integer destination untouched */
+				store_opnd(&ops[3], TYPL, (uint32_t)ip);
 			vfp_store(&ops[4], fp, isd);
 			CC_V = iovf; /* integer part did not fit a longword */
 			return 1;
@@ -4773,10 +4776,10 @@ fp_dispatch(int op, struct opnd *ops, int type)
 
 	switch (op) {
 		case 0x56: /* cvtfd: F -> D (exact widening) */
-			return vfp_store(&ops[1], vfp_round_to(vfp_unpack_f(ops[0].val), VAXFP_FBITS_D), 1);
+			return vfp_store(&ops[1], vfp_round_to(vfp_op(&ops[0], 0), VAXFP_FBITS_D), 1);
 
 		case 0x76: /* cvtdf: D -> F (rounds) */
-			return vfp_store(&ops[1], vfp_round_to(vfp_unpack_d(ops[0].val, ops[0].val2), VAXFP_FBITS_F), 0);
+			return vfp_store(&ops[1], vfp_round_to(vfp_op(&ops[0], 1), VAXFP_FBITS_F), 0);
 
 		case 0x50:
 		case 0x70: { /* movf/movd -- MOV preserves C (vfp_store's setcc clears it) */

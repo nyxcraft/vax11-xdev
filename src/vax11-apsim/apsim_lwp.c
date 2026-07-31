@@ -313,12 +313,14 @@ lwp_park_wait(void)
 void
 lwp_wake_waiters(int dead_lid)
 {
-	/* An LWP departed: rouse ONE _lwp_wait blocker so it re-scans and claims
-	 * the zombie itself, atomically under the GIL.  Reaping is deliberately NOT
-	 * done here: if the wake wrote *departed and left the slot a zombie, a
-	 * second _lwp_wait would reap the same departure again, and waking every
-	 * matching waiter would let them all claim one departure.  Waking exactly
-	 * one, which then claims, makes a departure reaped exactly once.
+	/* An LWP departed: rouse EVERY _lwp_wait blocker that could care, so each
+	 * re-scans under the GIL.  Reaping is deliberately not done here; the
+	 * re-scanner claims the zombie itself, atomically under the GIL, so only
+	 * the first re-scanner reaps it -- the rest either re-park (a wait-for-any,
+	 * waitlid 0) or return ESRCH (a wait for this specific lid).  Waking only
+	 * ONE was wrong: a wait-for-any blocker could be woken first, reap the
+	 * zombie, and leave a blocker waiting for THIS lid parked forever, since
+	 * this is the only call that would ever wake it.
 	 */
 	int i;
 
@@ -332,7 +334,7 @@ lwp_wake_waiters(int dead_lid)
 			l->wake_err = 0;
 			l->waitlid = -1;
 			pthread_cond_signal(&l->cond);
-			break; /* one waiter; it claims the zombie on wake */
+			/* no break: wake all matching waiters (see above) */
 		}
 	}
 

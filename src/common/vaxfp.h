@@ -124,7 +124,11 @@ static uint32_t vfp_pack_f_ovf(Vfp x, int *ovf)
 	sig=x.sig; exp=x.exp;
 	vfp_round_sig(&sig,&exp,VAXFP_FBITS_F);
 	e = exp + 192;
-	if(e>255){ *ovf=1; return x.sign?0xffff8000u:0xffff7f00u; } /* overflow: ~huge */
+	/* The value returned on overflow is a DEAD placeholder: every caller checks
+	 * *ovf and faults (RESERVED/overflow) before storing, and the vector path
+	 * overwrites r with vec_default_result, so these bits are never observed.
+	 * (They are not a valid max-magnitude encoding -- see vfp_pack_{d,g}_ovf. */
+	if(e>255){ *ovf=1; return x.sign?0xffff8000u:0xffff7f00u; } /* overflow: dead, see above */
 	if(e<1){  *ovf=-1; return 0; }			   /* underflow -> +0 */
 	{ uint32_t frac=(uint32_t)((sig>>40)&0x7fffff);
 	  uint32_t bits=((uint32_t)x.sign<<15)|((uint32_t)e<<7)|((frac>>16)&0x7f);

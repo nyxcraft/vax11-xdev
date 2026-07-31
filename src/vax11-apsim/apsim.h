@@ -190,7 +190,12 @@ union semun_h {
 
 /* ---- shared types (cross-module; the ISA/FP types live in apsim_core.c) - */
 struct glwp {
-	int lid, state;
+	int lid;
+	/* state is read by GIL-holding threads (lwp_alloc/lwp_by_lid/
+	 * sigs_pending_any) while a PARKED thread writes its own LWP_RUN holding
+	 * only Gil_mtx (not the GIL) -- disjoint locks, so make it atomic to keep
+	 * the read/write defined rather than a C11 data race. */
+	_Atomic int state;
 	int unpark;	  /* unpark token: an unpark arrived before the park */
 	int64_t deadline; /* timed-park absolute wake (ms), -1 = none */
 	int detached;

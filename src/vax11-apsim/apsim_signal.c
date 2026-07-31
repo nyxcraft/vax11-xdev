@@ -350,7 +350,9 @@ sig_pipe_init(void)
 		if (h >= 0) {
 			close(p[i]);
 			p[i] = h;
-		}
+		} else
+			fcntl(p[i], F_SETFD, FD_CLOEXEC); /* keep CLOEXEC even if the
+							  * relocation to >=300 failed */
 
 		fcntl(p[i], F_SETFL, fcntl(p[i], F_GETFL, 0) | O_NONBLOCK);
 	}
@@ -1734,8 +1736,11 @@ pt_tracer_op(int op, int pid, uint32_t addr, uint32_t data, long *prv)
 		for (k = 0; k < 132 && k + 4 <= data; k += 4)
 			w32(addr + k, 0);
 
-		w32(addr + 0, (uint32_t)t->stopsig);
-		w32(addr + 4, (uint32_t)t->stopcode);
+		if (0 + 4 <= data)			/* respect the tracer's size */
+			w32(addr + 0, (uint32_t)t->stopsig);
+
+		if (4 + 4 <= data)
+			w32(addr + 4, (uint32_t)t->stopcode);
 
 		if (128 + 4 <= data)
 			w32(addr + 128, 1); /* psi_lwpid */

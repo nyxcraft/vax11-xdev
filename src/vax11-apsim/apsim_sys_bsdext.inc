@@ -202,13 +202,12 @@
 				break;
 			}
 
-			/* preadv: size the buffer from the iovecs, read once, scatter */
-			if (iov_gather(iovp, n, &total) == NULL) {
-				e = ENOMEM;
-				break;
-			}
-
-			buf = malloc((size_t)total ? (size_t)total : 1);
+			/* preadv: iov_gather both sizes AND allocates the buffer, so
+			 * read straight into it and scatter back.  It also copies the
+			 * current iovec bytes, which pread overwrites -- harmless, and
+			 * it avoids the second malloc (and the leak) of gathering only
+			 * to size and then allocating again. */
+			buf = iov_gather(iovp, n, &total);
 
 			if (!buf) {
 				e = ENOMEM;
@@ -294,6 +293,8 @@
 
 			if (rv < 0)
 				e = errno;
+			else
+				dir_close(rv); /* `to' may have held a stale dir snapshot */
 
 			break;
 

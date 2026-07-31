@@ -539,6 +539,8 @@
 
 			if (rv < 0)
 				e = errno;
+			else
+				dir_close(rv); /* the new fd may have held a stale dir snapshot */
 
 			break;
 		}
@@ -548,6 +550,8 @@
 
 			if (rv < 0)
 				e = errno;
+			else
+				dir_close(rv); /* newd may have held a stale dir snapshot */
 
 			break;
 
@@ -626,6 +630,8 @@
 
 				if (rv < 0)
 					e = errno;
+				else if (cmd == 0 || cmd == 12) /* F_DUPFD[_CLOEXEC]: new fd */
+					dir_close(rv);	/* drop any stale dir snapshot */
 
 				break;
 			}
@@ -643,6 +649,8 @@
 
 			if (rv < 0)
 				e = errno;
+			else if (cmd == 0) /* F_DUPFD: new fd may hold a stale dir snapshot */
+				dir_close(rv);
 
 			break;
 		}
