@@ -107,4 +107,24 @@ r=$("$C2" -r < "$tmp/big.s" 2>/dev/null | grep -cE '(^|:)[[:space:]]*(sobgtr|sob
 	&& ok sobasm "and the guarded output assembles" \
 	|| bad sobasm "$(grep -m1 . "$tmp/bae")"
 
+# c2 is universe-INDEPENDENT: it rewrites VAX assembly into VAX assembly using
+# only base-ISA instructions (aoblss, sobgeq, ...) valid on every VAX and in
+# every era, and it neither reads $VAX11_UNIVERSE nor needs a universe.  So one
+# c2-optimized program, linked and run for a spread of universes, must compute
+# the same answer -- the object format is as's job (--std) and the runtime era
+# ld's (__univ), both downstream of c2.  (a.out here, not -melf, so ld converts
+# to each era's native format.)
+"$CC" < "$tmp/l.c" 2>/dev/null | "$C2" 2>/dev/null > "$tmp/u2.s"
+"$AS" -o "$tmp/u2.o" "$tmp/u2.s" 2>/dev/null
+"$AS" -o "$tmp/ustart.o" "$tmp/start.s" 2>/dev/null
+uneutral=yes
+for v in 32v sys3 3bsd bsd42 bsd43 bsd43tahoe ultrix net2; do
+	"$LD" --universe="$v" -o "$tmp/u.$v" -e start "$tmp/ustart.o" "$tmp/u2.o" 2>/dev/null
+	"$SIM" --universe="$v" "$tmp/u.$v" >/dev/null 2>&1
+	[ $? = 40 ] || { uneutral="$v changed the answer"; break; }
+done
+[ "$uneutral" = yes ] \
+	&& ok universe "the optimized loop computes 40 under 32v..net2 alike (era-neutral)" \
+	|| bad universe "$uneutral"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail
