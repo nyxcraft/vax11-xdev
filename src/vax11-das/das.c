@@ -869,19 +869,24 @@ static int decode(long o, uint32_t addr, char *buf)
  * nlist_disk (12 bytes) + a string table (a 4-byte total-size prefix,
  * followed by NUL-terminated names; n_strx==0 means no name, else it's a
  * byte offset from the start of the string table block). */
-static void readsyms(long symoff, uint32_t symsize, long stroff)
+static void readsyms(long symoff, uint32_t symsize, long stroff, long objend)
 {
 	int i, esz, n;
 	/* Pre-4.0 (VAX 32V/3BSD) objects use a 16-byte nlist with the name
 	 * stored INLINE in an 8-char field (null-padded, truncated) and NO
-	 * string table -- the file ends right after the symtab.  The 12-byte
-	 * string-table nlist arrived in 4.0BSD (its own /lib/crt0.o is already
-	 * new-format; 3BSD's are old); only the old/lib relics are old.  4.0+ uses a
-	 * 12-byte nlist whose first word is a string-table offset, with the
-	 * string table following.  Detect the old layout by the absence of a
-	 * string table (nothing, or <4 bytes -- the strtab length word -- after
-	 * the symtab) combined with a symtab size divisible by 16. */
-	int old = symsize>0 && (FLEN-(symoff+(long)symsize))<4 && symsize%16==0;
+	 * string table -- the symtab is the last thing in the OBJECT.  The
+	 * 12-byte string-table nlist arrived in 4.0BSD (its own /lib/crt0.o is
+	 * already new-format; 3BSD's are old); only the old/lib relics are old.
+	 * 4.0+ uses a 12-byte nlist whose first word is a string-table offset,
+	 * with the string table following.  Detect the old layout by the absence
+	 * of a string table (nothing, or <4 bytes -- the strtab length word --
+	 * after the symtab) combined with a symtab size divisible by 16.
+	 *
+	 * `objend' is the end of THIS object, not the file: for an archive member
+	 * the next member follows the symtab, so testing against the whole file's
+	 * FLEN read every non-last 32V/3BSD member's 16-byte inline symtab as the
+	 * 12-byte string-table form -- garbage names and a wrong text boundary. */
+	int old = symsize>0 && (objend-(symoff+(long)symsize))<4 && symsize%16==0;
 	esz = old ? 16 : 12;
 	n = symsize/esz;
 	free(Sym);
@@ -1804,7 +1809,7 @@ static int bss_order_ok(const char *buf)
 static int symcmp(const void *a, const void *b)
 { return strcmp(Sym[*(const int*)a].name, Sym[*(const int*)b].name); }
 
-static void do_object(long base, char *what, FILE *out, int linked)
+static void do_object(long base, long objend, char *what, FILE *out, int linked)
 {
 	uint32_t magic=w32(base), text=w32(base+4), data=w32(base+8), bss=w32(base+12),
 		 syms=w32(base+16), trsize=w32(base+24), drsize=w32(base+28);
@@ -1818,7 +1823,7 @@ static void do_object(long base, char *what, FILE *out, int linked)
 	HasReloc = trsize||drsize;
 	readrel(RT, trsize/8, &Trel, &NTrel);
 	readrel(RD, drsize/8, &Drel, &NDrel);
-	readsyms(SYMOFF, syms, STROFF);
+	readsyms(SYMOFF, syms, STROFF, objend);
 	/* A kernel is linked in VAX system space (0x80000000+); normalize its
 	 * segment-relative symbol values and entry to das's 0-based per-segment
 	 * model so markcode/labels work unchanged.  No-op for user images. */
@@ -2253,13 +2258,13 @@ static void do_aout_split(char *stem, int tostdout)
 	HasReloc = trsize||drsize;
 	readrel(RT, trsize/8, &Trel, &NTrel);
 	readrel(RD, drsize/8, &Drel, &NDrel);
-	readsyms(SYMOFF, syms, STROFF);
+	readsyms(SYMOFF, syms, STROFF, FLEN);
 	for(i=0;i<NSym;i++) if(BASETYPE(Sym[i].type)==N_FN && nfn<2048) fn[nfn++]=i;
 	for(i=1;i<nfn;i++){ int t=fn[i],j=i;
 		while(j>0 && Sym[fn[j-1]].value>Sym[t].value){ fn[j]=fn[j-1]; j--; }
 		fn[j]=t; }
 
-	if(nfn==0 || tostdout){ do_object(0, stem, stdout, tostdout); return; }
+	if(nfn==0 || tostdout){ do_object(0, FLEN, stem, stdout, tostdout); return; }
 
 	{ uint32_t bias = w32(20) & 0x80000000u; int j;	/* system-space kernel: normalize */
 	  if(bias) for(j=0;j<NSym;j++){ int bt=BASETYPE(Sym[j].type);
@@ -2330,7 +2335,7 @@ static void do_archive(char *stem, int tostdout)
 			uint32_t magic=w32(mbase);
 			if(magic==OMAGIC || magic==NMAGIC || magic==ZMAGIC){
 				FILE *out = tostdout ? stdout : openpart(stem, name, 0);
-				do_object(mbase, name, out, 0);
+				do_object(mbase, mbase+size, name, out, 0);
 				if(!tostdout) fclose(out);
 			}
 		}

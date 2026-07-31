@@ -1,0 +1,110 @@
+#!/bin/sh
+# vax11-das regression suite.
+#
+# das is the inverse of vax11-as, so the strongest thing to assert is a
+# ROUNDTRIP: assemble source, disassemble it in -a (reassemblable) mode, and
+# assemble THAT -- the two objects must be byte-identical.  A disassembler that
+# decoded an operand wrongly would produce assembly that reassembles to
+# different bytes, which nothing short of the roundtrip catches.  On top of that
+# we check the universe dimension: das must read every era's object format --
+# the pre-4.0 16-byte inline-name symbol table as well as the 4.0+ string-table
+# one -- including inside an archive, where the bug this suite was written for
+# lived.
+here=$(cd "$(dirname "$0")" && pwd); BIN=$(cd "$here/../../../bin" && pwd)
+AS="$BIN/vax11-as" DAS="$BIN/vax11-das" LD="$BIN/vax11-ld" AR="$BIN/vax11-ar"
+fail=0; tmp=$(mktemp -d) || exit 1; trap 'rm -rf "$tmp"' EXIT
+ok()  { printf '%-11s ok    %s\n' "$1" "$2"; }
+bad() { printf '%-11s FAIL  %s\n' "$1" "$2"; fail=1; }
+
+cat > "$tmp/rt.s" <<'EOF'
+	.globl	_add
+_add:	.word	0
+	addl3	4(ap),8(ap),r0
+	movl	r0,_acc
+	cmpl	r0,$10
+	jgtr	_big
+	pushal	_acc
+	calls	$1,_use
+	ret
+_big:	movl	$1,r1
+	ret
+	.data
+_acc:	.long	0
+	.byte	1,2,3,4
+EOF
+
+# ---- 1: roundtrip -- as -> das -a -> as is byte-identical -----------------
+"$AS" -o "$tmp/rt.o" "$tmp/rt.s" 2>/dev/null || { bad roundtrip "as failed"; }
+if [ -f "$tmp/rt.o" ]; then
+	"$DAS" -a "$tmp/rt.o" > "$tmp/rt.dis.s" 2>/dev/null
+	"$AS" -o "$tmp/rt2.o" "$tmp/rt.dis.s" 2>"$tmp/e"
+	if [ -f "$tmp/rt2.o" ] && cmp -s "$tmp/rt.o" "$tmp/rt2.o"; then
+		ok roundtrip "as -> das -a -> as reproduces the object byte for byte"
+	else
+		bad roundtrip "reassembly differs: $(head -1 "$tmp/e")"
+	fi
+fi
+
+# ---- 2: the disassembly names symbols and decodes operands ----------------
+out=$("$DAS" "$tmp/rt.o" 2>/dev/null)
+case $out in
+*_add:*addl3*_big:*) ok decode "labels (_add/_big) and instructions (addl3, ...) resolve";;
+*) bad decode "missing labels or instructions";;
+esac
+
+# ---- 3: a bare pre-4.0 object -- 16-byte INLINE-name symbol table ----------
+# --std=32v emits the pre-flexnames object: a 16-byte nlist with the name in the
+# entry and no string table.  das must read the inline name, not walk it as the
+# 12-byte string-table form.
+cat > "$tmp/g.s" <<'EOF'
+	.globl	_gfun
+_gfun:	.word	0
+	movl	$7,r0
+	ret
+EOF
+"$AS" --std=32v -o "$tmp/g.o" "$tmp/g.s" 2>/dev/null
+"$DAS" "$tmp/g.o" 2>/dev/null | grep -q '^_gfun:' \
+	&& ok oldsym "a 32V object's 16-byte inline-name symbol reads" \
+	|| bad oldsym "inline-name symbol not read"
+
+# ---- 4: pre-4.0 objects INSIDE an archive ---------------------------------
+# The bug this suite exists for: das tested "does the file end right after the
+# symtab" to spot the old format, which is false for every archive member but
+# the last -- so a non-last 32V/3BSD member's inline symtab was read as the
+# string-table form (garbage names, wrong text boundary).  The object end, not
+# the file end, is the right bound.  Two members, and BOTH must resolve _gfun.
+"$AS" --std=32v -o "$tmp/h.o" "$tmp/g.s" 2>/dev/null
+( cd "$tmp" && rm -f a32.a && "$AR" rc a32.a g.o h.o ) 2>/dev/null
+n=$("$DAS" -p "$tmp/a32.a" 2>/dev/null | grep -c '^_gfun:')
+[ "$n" = 2 ] \
+	&& ok ararchaic "both 32V archive members disassemble (object-end, not file-end)" \
+	|| bad ararchaic "only $n/2 members resolved _gfun"
+
+# ---- 5: the universe dimension -- das reads every era's native executable --
+# vax11-ld now writes each era's native format (OMAGIC/NMAGIC/ZMAGIC, and the
+# pre-4.0 inline symtab vs the 4.x string table).  das must disassemble all of
+# them and label their symbols.
+# Objects are universal (default format); ld converts the executable to native.
+cat > "$tmp/s.s" <<'EOF'
+	.globl	start
+	.globl	_gfun
+start:	.word	0
+	calls	$0,_gfun
+	ret
+_gfun:	.word	0
+	movl	$7,r0
+	ret
+EOF
+"$AS" -o "$tmp/s.o" "$tmp/s.s" 2>/dev/null
+eras=yes
+for u in sys3 32v 3bsd bsd42 bsd43; do
+	"$LD" --universe="$u" -o "$tmp/e.$u" -e start "$tmp/s.o" 2>/dev/null
+	{ "$DAS" "$tmp/e.$u" 2>/dev/null | grep -q '^start:' \
+	  && "$DAS" "$tmp/e.$u" 2>/dev/null | grep -q '^_gfun:'; } \
+		|| { eras="$u did not resolve start/_gfun"; break; }
+done
+[ "$eras" = yes ] \
+	&& ok universe "das disassembles ld's native output for sys3/32v/3bsd/bsd42/bsd43" \
+	|| bad universe "$eras"
+
+[ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail

@@ -14,7 +14,10 @@ $(TARGET): $(DEPS)
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -o $@ das.c
 
+check: $(TARGET)
+	@sh tests/run.sh
+
 clean:
 	rm -f $(TARGET)
 
-.PHONY: all clean
+.PHONY: all check clean

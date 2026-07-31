@@ -1,0 +1,117 @@
+# vax11-das — design
+
+This document explains what `vax11-das` is, the three input shapes it reads, the
+one thing it is strict about (round-tripping through `as`), and the universe
+dimension a disassembler has: reading every era's object format. For how to
+*use* it, see the [user guide](user-guide.md).
+
+The source is a single `das.c`; the instruction set comes from the shared
+`../common/vaxisa.h` (which pulls in `instrs`/`instrs.esc`), and the on-disk
+header/nlist layout from `../common/a.out.h` and the host's `ar.h`.
+
+---
+
+## 1. What it is
+
+`vax11-das` is the **inverse of `vax11-as`**: it reads a VAX object and prints
+the instructions back. It decodes through the *same* instruction tables the
+assembler encodes from (`vaxisa.h`), so the two agree by construction on operand
+forms, addressing modes, and the full ISA — G/H floating and the vector unit
+included. It reads the on-disk formats explicitly (`int32_t`/`uint32_t`, never a
+struct overlay of the host's own `long`), so it is correct on the LP64 host.
+
+---
+
+## 2. Three input shapes
+
+- **A bare object (`.o`)** disassembles to one listing.
+- **A linked `a.out`** is split back into per-object listings using the `N_FN`
+  file-name symbols `ld` leaves in the symbol table — each marks where an input
+  object's text began. With no `N_FN` boundaries it is one listing.
+- **An archive (`.a`)** disassembles each member to its own listing. Both archive
+  formats are handled: the 4.0+ portable `!<arch>\n` with the 60-byte ASCII
+  header (and the `__.SYMDEF` ranlib member skipped), and the pre-4.0 32V/3BSD
+  archive — 4-byte magic `0177545`, then a 32-byte **binary** header.
+
+Debugging symbols label functions (text), variables (data/bss), and branch and
+call targets. A single listing goes to stdout; when there are several to
+separate, each is written to its own `<stem>.<object>.dis` file, and `-p` forces
+them all to stdout instead.
+
+---
+
+## 3. The universe dimension: two symbol-table formats
+
+A disassembler answers to the **universe** exactly where the object format does,
+and for `das` that is the **symbol table**. The VAX object grew a new nlist
+shape across the releases (see the [as design](../vax11-as/docs/design.md) and
+`vaxobj.h`):
+
+- **pre-4.0 (32V/System III/3BSD)** — a **16-byte** nlist with the name stored
+  **inline** in an 8-char field, and *no* string table;
+- **4.0BSD and later** — a **12-byte** nlist whose first word is an offset into a
+  **string table** that follows the symbols.
+
+`das` reads both. Now that `vax11-ld` writes each era's *native* executable —
+OMAGIC/NMAGIC/ZMAGIC, and the pre-4.0 inline symtab for the early universes —
+this is not a museum concern: it is what `das e.sys3` versus `das e.bsd43` hit
+every time.
+
+The formats are told apart the way `vaxobj.h` does: a 4.0+ object has a string
+table (at least its 4-byte length word) after the symbols, and a pre-4.0 one has
+nothing. The subtlety `das` was **getting wrong** — and now gets right — is
+*which end* to measure against. Testing "does the file end right after the
+symtab" is fine for a bare object but false for every archive member except the
+last, where the next member follows: a non-last 32V/3BSD member's inline symtab
+was then read as the string-table form, yielding garbage names and a wrong text
+boundary. The bound is the **object's** end (for an archive member, its header's
+size field), not the file's — `readsyms` now takes it explicitly.
+
+---
+
+## 4. The round-trip guarantee
+
+Because `das` decodes from the assembler's own tables, its `-a` (reassemblable)
+output is a faithful inverse: **`as → das -a → as` reproduces the object byte for
+byte.** That is the strongest correctness statement available for a
+disassembler — a wrongly decoded operand produces assembly that reassembles to
+*different* bytes, which nothing short of the round-trip catches — and it is the
+first test in the suite. (Where two mnemonics share an opcode — `clrl`/`clrf`,
+or a `jxx` written as its real branch — `das` prints one spelling; it reassembles
+to the same bytes, so the round-trip still holds.)
+
+---
+
+## 5. What it does not read
+
+`das` reads VAX **a.out** — bare, linked, and archived. It does **not** decode
+**ELF** (the `vax11-as -melf` output, or `vax11-ld`'s ELF for the
+NetBSD/OpenBSD universes). Those carry the same VAX instructions, so the decoder
+would serve; what is missing is the ELF section-table front end that
+`vaxobj.h`/`nm`/`objdump` already have. It is a bounded addition, noted rather
+than pretended.
+
+---
+
+## 6. Testing
+
+`make check` (5 checks). **`roundtrip`** is the keystone: `as → das -a → as`
+byte-identical. **`decode`** confirms labels and instructions resolve.
+**`oldsym`** reads a bare 32V object's inline-name symbol; **`ararchaic`** reads
+*two* 32V objects inside an archive and requires both to resolve — the regression
+test for the object-end fix of §3. **`universe`** disassembles `vax11-ld`'s native
+output for `sys3`/`32v`/`3bsd`/`bsd42`/`bsd43` and requires the symbols to label.
+
+---
+
+## 7. For a maintainer
+
+- **Decode from `vaxisa.h`, always.** The agreement with `as` — and the
+  round-trip — depends on the one shared instruction table.
+- **The object end is not the file end.** Any format probe that walks off the
+  symtab must bound against the object (or archive member), or it breaks on all
+  but the last member.
+- **Both nlist shapes are live.** The pre-4.0 inline symtab is what the early
+  universes' native objects use; do not assume the 4.x string table.
+- **ELF is the open edge.** Adding it is a section-table reader in front of the
+  existing decoder, not a new disassembler.
