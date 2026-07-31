@@ -1047,4 +1047,44 @@ else
 	ok universe-bad "an unknown universe is rejected"
 fi
 
+# ---- pre-4.0 INPUT objects: ld reads the 16-byte inline-name symbol table ---
+# Intermediates are normally the one universal format, but `as --std=32v' emits a
+# pre-flexnames object (inline names in the entry, no string table, 512-byte data
+# rounding).  ld must read THAT input symtab, not only the 4.x string-table form.
+# --std=32v tells ld the input rounding, --universe=32v the runtime era; a data
+# reference (_msg) proves the object's own addresses resolved, not just linked.
+(cd "$tmp" && "$AS" --std=32v -o m32.o m.s && "$AS" --std=32v -o h32.o h.s) 2>/dev/null
+"$LD" --std=32v --universe=32v -o "$tmp/p32" -e _start "$tmp/m32.o" "$tmp/h32.o" 2>/dev/null
+[ "$(cd "$tmp" && "$SIM" --universe=32v p32 2>&1)" = "linked and running" ] \
+	&& ok oldin "ld reads a pre-4.0 (32V) input object's inline-name symbol table" \
+	|| bad oldin "SYS3-format input not linked/resolved"
+
+# ---- ELF universes: ELF inputs give an ELF executable that runs -------------
+# For NetBSD/OpenBSD the native format is ELF; ld emits it when the inputs are
+# ELF (vax11-as -melf), the companion to the a.out `native' test above.
+(cd "$tmp" && "$AS" -melf -o me.o m.s && "$AS" -melf -o he.o h.s) 2>/dev/null
+"$LD" --universe=netbsd -o "$tmp/pe" -e _start "$tmp/me.o" "$tmp/he.o" 2>/dev/null
+if [ "$(od -An -c -N4 "$tmp/pe" 2>/dev/null | tr -d ' ')" = "177ELF" ]; then
+	[ "$(cd "$tmp" && "$SIM" --universe=netbsd pe 2>&1)" = "linked and running" ] \
+		&& ok elfout "an ELF-universe link (netbsd, ELF inputs) is ELF and runs" \
+		|| bad elfout "ELF output did not run"
+else
+	bad elfout "ELF inputs did not produce an ELF executable"
+fi
+
+# ---- every universe links the same objects and runs ------------------------
+# The full sweep -- the classic a.out eras through the modern personalities --
+# each links and runs under apsim with that universe's kernel ABI.
+allu=yes
+for u in 32v sys3 svr2 3bsd bsd40 bsd41 bsd41c v8 v9 v10 bsd42 bsd43 bsd43tahoe \
+         net1 net2 bsd43reno bsd44 bsd44lite1 bsd44lite2 ultrix \
+         netbsdaout netbsd15elf netbsd openbsd openbsdelf openbsd64; do
+	"$LD" --universe="$u" -o "$tmp/au" -e _start "$tmp/m.o" "$tmp/h.o" 2>/dev/null
+	[ "$(cd "$tmp" && "$SIM" --universe="$u" au 2>&1)" = "linked and running" ] \
+		|| { allu="$u"; break; }
+done
+[ "$allu" = yes ] \
+	&& ok alluniv "all 26 universes link the same objects and run under apsim" \
+	|| bad alluniv "universe $allu did not link+run"
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"; exit $fail
