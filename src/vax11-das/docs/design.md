@@ -99,11 +99,14 @@ form already works. Two shapes:
   `movl _d,r0` does too). The result is as fully symbolised as an a.out `.o`.
 - **A linked image** (`ld`'s ELF) has **no section headers** — only PT_LOAD
   program segments and, typically, no symbol table. das takes the executable and
-  writable LOAD segments from the program header, and — because that executable
-  LOAD maps from file offset 0 (the ELF header and program headers, with the code
-  at the entry) — disassembles the text **from the entry**, so the preamble is not
-  decoded as instructions. Stripped, so the labels are synthetic, but the code
-  decodes.
+  writable LOAD segments from the program header. The executable LOAD maps from
+  file offset 0, which includes the ELF header and the program-header table, so
+  das **skips exactly that preamble** — its end is `phoff + phnum·phentsize` —
+  and disassembles the rest; `markcode`'s entry-following and linear sweep then
+  sort code from data over the whole code region. Skipping the *header* rather
+  than everything up to the *entry* is deliberate: the entry is one point, and a
+  routine placed before it (one the entry calls) is still code and must still be
+  disassembled. Stripped, so the labels are synthetic, but all the code decodes.
 
 Symbols are kept in file order because relocation indices reference them there;
 section symbols carry an empty name and so label nothing.

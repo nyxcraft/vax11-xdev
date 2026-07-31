@@ -30,7 +30,8 @@ G/H floating and the vector unit included — and the `-a` output round-trips:
   (NetBSD/OpenBSD) through an ELF front end that fills the same globals — the
   decoder is unchanged. A relocatable object is fully symbolised (external and
   section RELA relocs both resolve); a linked, stripped image (PT_LOAD, no
-  sections) is disassembled from its entry.
+  sections) is disassembled past its ELF-header preamble (so code before the
+  entry is kept, not just from the entry on).
 
 ## Documentation
 

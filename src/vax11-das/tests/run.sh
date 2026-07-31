@@ -132,20 +132,28 @@ esac
 
 # ---- 7: ELF32-VAX linked image (ld, program headers, stripped) ------------
 # A linked ELF has no section headers -- only PT_LOAD segments and no symbols.
-# das takes the segments from the program header and disassembles the text from
-# the entry (past the ELF header the load segment maps), so the code decodes.
+# das takes the segments from the program header and disassembles the text past
+# the ELF-header preamble the load segment maps (phoff+phnum*phentsize), NOT from
+# the entry -- so a routine placed BEFORE the entry is still decoded.  _early
+# (its distinctive `mnegl') sits ahead of the entry _start; both must appear.
 cat > "$tmp/x.s" <<'EOF'
-	.globl	_ext
-_ext:	.word	0
-	movl	$9,r0
+	.globl	_early
+	.globl	_start
+_early:	.word	0
+	mnegl	$5,r0
+	ret
+_start:	.word	0
+	calls	$0,_early
 	ret
 EOF
 "$AS" -melf -o "$tmp/x.elf" "$tmp/x.s" 2>/dev/null
-if "$LD" --universe=netbsd -o "$tmp/lk.elf" "$tmp/e.elf" "$tmp/x.elf" 2>/dev/null \
+if "$LD" --universe=netbsd -e _start -o "$tmp/lk.elf" "$tmp/x.elf" 2>/dev/null \
    && [ "$(od -An -c -N4 "$tmp/lk.elf" | tr -d ' ')" = "177ELF" ]; then
-	"$DAS" "$tmp/lk.elf" 2>/dev/null | grep -qE '[[:space:]](calls|movl|ret)([[:space:]]|$)' \
-		&& ok elflink "a linked (stripped) ELF disassembles its code from the entry" \
-		|| bad elflink "linked ELF code not decoded"
+	d=$("$DAS" "$tmp/lk.elf" 2>/dev/null)
+	{ printf '%s' "$d" | grep -qE '[[:space:]]mnegl[[:space:]]' \
+	  && printf '%s' "$d" | grep -qE '[[:space:]]calls[[:space:]]'; } \
+		&& ok elflink "a linked stripped ELF decodes its code, including before the entry" \
+		|| bad elflink "linked ELF code not fully decoded (pre-entry _early missing?)"
 else
 	ok elflink "skipped (ld produced no ELF)"
 fi

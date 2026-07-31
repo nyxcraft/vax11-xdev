@@ -2403,11 +2403,14 @@ static void elf_object(char *stem)
 	 * only PT_LOAD program segments, and no symbol table.  Take the segments
 	 * from the program header instead: the executable LOAD is text, the
 	 * writable one data (its memsz beyond filesz is bss).  The executable LOAD
-	 * maps from its p_offset, which for a small image is file 0 -- the ELF
-	 * header and program headers -- with the CODE at the entry; disassemble
-	 * from the entry so that preamble is not decoded as instructions. */
+	 * maps from its p_offset -- often file 0, which includes the ELF header and
+	 * the program-header table.  Skip EXACTLY that preamble (its end is
+	 * phoff + phnum*phentsize), not "up to the entry": the entry is only one
+	 * point, and code placed before it must still be disassembled.  markcode's
+	 * entry-following and linear sweep then sort code from data over the rest. */
 	if(txsh<0){
 		long phoff=w32(28); int phentsize=w16(42), phnum=w16(44), p;
+		uint32_t hdrend = (uint32_t)phoff + (uint32_t)phnum*(uint32_t)phentsize;
 		for(p=0;p<phnum;p++){
 			long ph=phoff+(long)p*phentsize; uint32_t pt,poff,pva,pfsz,pmsz,pfl;
 			if(ph+32>FLEN) break;
@@ -2415,7 +2418,8 @@ static void elf_object(char *stem)
 			pfsz=w32(ph+16); pmsz=w32(ph+20); pfl=w32(ph+24);
 			if(pt!=1 /*PT_LOAD*/) continue;
 			if((pfl&1 /*PF_X*/) && text_sz==0){
-				uint32_t pre = (entry_va>=pva && entry_va-pva<pfsz) ? entry_va-pva : 0;
+				uint32_t pre = (poff<hdrend) ? hdrend-poff : 0;
+				if(pre>pfsz) pre=pfsz;
 				text_off=poff+pre; text_sz=pfsz-pre; text_addr=pva+pre;
 			} else if((pfl&2 /*PF_W*/) && data_sz==0){
 				data_off=poff; data_sz=pfsz; data_addr=pva;
@@ -2498,7 +2502,10 @@ static void elf_object(char *stem)
 	}
 
 	{
-		long entry = (txsh>=0) ? (long)entry_va-text_addr : 0;
+		/* the entry, in das's 0-based text address (0 for a relocatable
+		 * object, whose e_entry and .text sh_addr are both 0; the real
+		 * offset for a linked image) -- markcode seeds its walk here. */
+		long entry = (entry_va>=(uint32_t)text_addr) ? (long)(entry_va-(uint32_t)text_addr) : 0;
 		Mark = text_sz>0 ? calloc(text_sz,1) : 0;
 		Targ = text_sz>0 ? calloc(text_sz,1) : 0;
 		markcode(Tbase, (uint32_t)text_sz, (uint32_t)entry, !HasReloc);

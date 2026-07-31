@@ -52,7 +52,7 @@ nlist and the 4.0BSD+ string-table nlist — so it disassembles the native outpu
 of every universe `vax11-ld` targets. It also reads **ELF32-VAX** (the
 `vax11-as -melf` output and `vax11-ld`'s ELF for the NetBSD/OpenBSD universes):
 a relocatable object comes out fully symbolised, a linked stripped image is
-disassembled from its entry (see the design document).
+disassembled past its ELF-header preamble (see the design document).
 
 ---
 
