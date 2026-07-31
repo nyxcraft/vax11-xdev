@@ -553,22 +553,37 @@ print_one(FILE *f, const struct ar_member *m)
 static void
 extract_one(FILE *f, const struct ar_member *m)
 {
-	FILE *out = fopen(m->name, "wb");
+	/* Extract under the member's BASENAME only.  A member name is normally a
+	 * bare filename, but a hostile archive can carry "../x" or "/abs/x" (via
+	 * the long-name `#1/' form or the old 14-char names), and writing it
+	 * verbatim would let it drop files outside the current directory.  Taking
+	 * the basename neutralizes both a leading "/" and any "../" path. */
+	const char *slash = strrchr(m->name, '/');
+	const char *name = slash ? slash + 1 : m->name;
+	FILE *out;
+
+	if (!*name || !strcmp(name, ".") || !strcmp(name, "..")) {
+		fprintf(stderr, "%s: skipping member with unsafe name '%s'\n",
+			Prog, m->name);
+		return;
+	}
+
+	out = fopen(name, "wb");
 
 	if (!out)
-		die("%s: %s", m->name, strerror(errno));
+		die("%s: %s", name, strerror(errno));
 
 	copy_out(f, m, out);
 	fclose(out);
 
 	if (m->mode)
-		chmod(m->name, (mode_t)(m->mode & 07777));
+		chmod(name, (mode_t)(m->mode & 07777));
 
 	if (Preserve && m->date) { /* -o: give the file back the member's date */
 		struct utimbuf ut;
 
 		ut.actime = ut.modtime = (time_t)m->date;
-		utime(m->name, &ut);
+		utime(name, &ut);
 	}
 
 	if (Verbose)

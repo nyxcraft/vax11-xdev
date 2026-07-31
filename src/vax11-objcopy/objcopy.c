@@ -150,7 +150,11 @@ main(int argc, char **argv)
 		 * virtual address with the gaps between them zero -- the ELF
 		 * analogue of a.out's text+data extract. */
 		if (Ofmt && !strcmp(Ofmt, "binary")) {
-			uint32_t lo = 0xffffffffu, hi = 0;
+			/* 64-bit so an attacker's p_vaddr+p_filesz cannot wrap the
+			 * span: a segment whose 32-bit va+fz wrapped would leave `hi'
+			 * short of it, and the memcpy below would then write past the
+			 * allocated image. */
+			uint64_t lo = 0xffffffffu, hi = 0;
 			unsigned char *img;
 			long k;
 			FILE *o;
@@ -161,8 +165,8 @@ main(int argc, char **argv)
 				if (p + VO_PHDRSZ > n || vo_le32(d + p) != 1)
 					continue; /* PT_LOAD only */
 
-				uint32_t va = vo_le32(d + p + 8);
-				uint32_t fz = vo_le32(d + p + 16);
+				uint64_t va = vo_le32(d + p + 8);
+				uint64_t fz = vo_le32(d + p + 16);
 
 				if (va < lo)
 					lo = va;
@@ -182,11 +186,14 @@ main(int argc, char **argv)
 				if (p + VO_PHDRSZ > n || vo_le32(d + p) != 1)
 					continue;
 
-				uint32_t va = vo_le32(d + p + 8);
+				uint64_t va = vo_le32(d + p + 8);
 				uint32_t off = vo_le32(d + p + 4);
 				uint32_t fz = vo_le32(d + p + 16);
 
-				if ((long)off + fz <= n)
+				/* Bound BOTH ends: source within the file, and dest
+				 * within the allocated [lo,hi) image. */
+				if ((long)off + fz <= n && va >= lo
+				    && (va - lo) + fz <= (hi - lo))
 					memcpy(img + (va - lo), d + off, fz);
 			}
 

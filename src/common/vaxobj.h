@@ -186,7 +186,8 @@ static inline int
 vo_detect(const unsigned char *d, long n, struct vo_exec *e)
 {
 	uint32_t m32, m16, stamp, mmag = 0;
-	long txt;
+	long txt = 0;	/* the ZMAGIC/exec text-file offset; 0 on the midtag path,
+			 * which must never reach the txt-using discriminator below */
 
 	memset(e, 0, sizeof *e);
 
@@ -299,7 +300,7 @@ vo_detect(const unsigned char *d, long n, struct vo_exec *e)
 	 * length runs to the end of the file.  A System III object has no
 	 * string table at all, so what sits at that offset is whatever came
 	 * next, and it almost never looks like a plausible length. */
-	if (e->fmt == VO_AOUT_BSD && e->syms && !(e->syms % VO_NL_SYS3)
+	if (e->fmt == VO_AOUT_BSD && !e->midtag && e->syms && !(e->syms % VO_NL_SYS3)
 	    && !vo_badmag(m16)) {
 		long so = txt + (long)e->text + (long)e->data + (long)e->trsize
 			  + (long)e->drsize + (long)e->syms;
@@ -333,7 +334,7 @@ vo_detect(const unsigned char *d, long n, struct vo_exec *e)
 		if (e->syms % (uint32_t)stride || e->stroff > n) {
 			int other = (e->fmt == VO_AOUT_BSD) ? VO_NL_SYS3 : VO_NL_BSD;
 
-			if (!(e->syms % (uint32_t)other) && e->stroff <= n
+			if (!e->midtag && !(e->syms % (uint32_t)other) && e->stroff <= n
 			    && !vo_badmag(e->fmt == VO_AOUT_BSD ? m16 : m32)) {
 				e->fmt = (e->fmt == VO_AOUT_BSD) ? VO_AOUT_SYS3
 								 : VO_AOUT_BSD;
@@ -344,6 +345,16 @@ vo_detect(const unsigned char *d, long n, struct vo_exec *e)
 				return 0;
 		}
 	}
+
+	/* The header's declared extents must fit the file.  The size test above
+	 * runs only when a_syms != 0; without this net, an a.out with a_syms == 0
+	 * and a huge a_text is accepted, and a consumer (strip, objcopy, size)
+	 * that trusts txtoff+a_text+a_data as a copy length reads -- or writes --
+	 * off the end of the mapped file.  symoff = txtoff+text+data+trsize+drsize
+	 * is the end of everything before the symbols, computed in 64-bit so the
+	 * 32-bit header fields cannot wrap it. */
+	if (e->symoff > n || e->stroff > n)
+		return 0;
 
 	return 1;
 }

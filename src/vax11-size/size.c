@@ -232,8 +232,9 @@ do_archive(const unsigned char *d, long n, const char *file)
 
 	if (!memcmp(d, AR_MAGIC, AR_SMAGIC))
 		first = AR_SMAGIC;
-	else if (!memcmp(d, AR_SYSV1MAG, AR_SYSV1MAGZ))
-		/* ar_syms is an ENTRY COUNT (AT&T 5.0 ar.h), each entry 12 bytes */
+	else if (n >= AR_S1_HDRSZ && !memcmp(d, AR_SYSV1MAG, AR_SYSV1MAGZ))
+		/* ENTRY COUNT (AT&T 5.0 ar.h), 12 bytes each; the n>=AR_S1_HDRSZ
+		 * guard makes the d[24..27] read below in bounds (magic = 4 bytes) */
 		fmt = AR_SYSV1,
 		first = AR_S1_HDRSZ
 			+ (long)(((uint32_t)d[24] << 24) | ((uint32_t)d[25] << 16)

@@ -103,5 +103,33 @@ else
 	printf '%-11s skip  no NetBSD sets fetched\n' weakobj
 fi
 
+# ---- malformed objects must be REJECTED, not crash ------------------------
+# nm reads untrusted objects; the shared vaxobj.h reader must reject a header
+# whose declared extents do not fit the file rather than let a consumer index
+# past the buffer.  Each of these once crashed (ASan) before vo_detect gained
+# the unconditional extent check and the midtag discriminator guard.
+if command -v python3 >/dev/null 2>&1; then
+	python3 - "$tmp" <<'PY'
+import struct, sys, os
+d = sys.argv[1]
+# a.out, a_syms=0 but a_text=0x10000000 (huge) -- the a_syms==0 extent gap
+open(d+"/m1.o","wb").write(struct.pack('<8I',0o407,0x10000000,0,0,0,0,8,0))
+# midtag-ish first word 07 01 01 07 with a_syms=16 -- the uninitialized-txt path
+open(d+"/m2.o","wb").write(bytes([7,1,1,7])+struct.pack('<7I',0,0,0,16,0,0,0)+b'\0'*40)
+# a.out with a huge a_trsize (relocation extent past EOF)
+open(d+"/m3.o","wb").write(struct.pack('<8I',0o407,0,0,0,0,0,0x40000000,0))
+PY
+	mok=yes
+	for f in m1 m2 m3; do
+		"$NM" "$tmp/$f.o" >/dev/null 2>&1; rc=$?
+		[ "$rc" -lt 128 ] || { mok="$f crashed (signal $((rc-128)))"; break; }
+	done
+	[ "$mok" = yes ] \
+		&& ok malformed "malformed objects are rejected without crashing" \
+		|| bad malformed "$mok"
+else
+	printf '%-11s skip  no python3 to craft fixtures\n' malformed
+fi
+
 [ "$fail" = 0 ] && echo "ALL PASS" || echo "FAILURES"
 exit $fail
