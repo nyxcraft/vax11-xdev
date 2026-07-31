@@ -23,11 +23,14 @@ makes it *cross* and one universe-aware.
   interesting case to be wrong.
 - **Universe-aware, on two axes.** `--universe=ERA`/`-u ERA` (or the
   `VAX11_UNIVERSE` the `vax11-universe` command exports) is the **runtime era**:
-  cc propagates it to the passes through the environment, so `ld` stamps
-  `__univ`, `cpp` takes its source era, and the binary runs *as* that era
-  against the one universal `vax11-libc`. `--std=ERA` is the separate **object
-  format** axis (byte-exact reproduction), forwarded to `as` and `ld`. The
-  format never tracks the universe — the universal libc links one format.
+  cc propagates it to the passes through the environment, so `ld` stamps `__univ`
+  (making the binary *behave* as that era against the one universal `vax11-libc`)
+  **and writes the executable in that era's native format** — OMAGIC/NMAGIC/
+  ZMAGIC, the era's data page and symbol-table shape — so the target's own kernel
+  loads it. The intermediate objects and the libc stay one universal format so
+  they link; only the final image goes native. `--std=ERA` is the separate
+  intermediate-**object** format axis (byte-exact reproduction), never derived
+  from the universe.
 - **The CSRG line, with `-J`.** SCCS 4.21, plus 4.3BSD-Quasijarus's `-J` (jumps,
   not relaxed branches), and `$TMPDIR` for intermediates.
 

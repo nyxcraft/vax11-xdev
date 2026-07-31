@@ -128,11 +128,14 @@ static long	Nrelsite;
 static const char *Soname;	/* -soname: what the library calls itself */
 static int	   Shared;	/* -shared: emit ET_DYN, not an executable */
 static uint32_t Omagic = 0407;
+static int	Magic_explicit;	/* -N/-n/-z given: keep it, do not derive from era */
+static int	Sys3syms;	/* emit 8-char inline-name symbols (pre-flexnames era) */
 
 /* The VAX page is 512 bytes, and that is what decides the data address for
  * NMAGIC and ZMAGIC -- not the host's page size, which is a different number on
  * every machine this cross-toolchain runs on.  Getting it from the host would
- * produce a file that loads on the builder and nowhere else. */
+ * produce a file that loads on the builder and nowhere else.  3BSD and 4.x
+ * round the data segment to 1024 instead; that page comes from the era below. */
 #define VAX_NBPG 512
 
 /* The ELF segment alignment.  Not VAX_NBPG: that is the a.out page, which
@@ -786,6 +789,7 @@ static uint32_t Tsize, Dsize, Bsize, Tbase, Dstart;
  * dispatch the few calls whose ABI moved between releases.  There are no
  * per-universe libraries.  Universe == -1 means no universe was selected. */
 static long Universe = -1;
+static long Univ_round = 0;	/* the target era's data-page mask, for NATIVE output */
 
 /* --std=NAME: the data-page rounding the INPUT objects were assembled from --
  * an object-format property that must match the vax11-as --std that produced
@@ -2139,16 +2143,23 @@ main(int argc, char **argv)
 		}
 		else if (!strncmp(a, "--std=", 6))
 			Datbase_mask = univ_find(a + 6)->round;
-		else if (!strncmp(a, "--universe=", 11))
-			Universe = univ_find(a + 11)->id;
-		else if ((!strcmp(a, "--universe") || !strcmp(a, "-u")) && i + 1 < argc)
-			Universe = univ_find(argv[++i])->id;
-		else if (!strcmp(a, "-N"))
-			Omagic = 0407; /* impure: data packed straight after text */
-		else if (!strcmp(a, "-n"))
-			Omagic = 0410; /* read-only text; data on the next page */
-		else if (!strcmp(a, "-z"))
-			Omagic = 0413; /* demand paged; text starts at file 1024 */
+		else if (!strncmp(a, "--universe=", 11)) {
+			const struct univrec *u = univ_find(a + 11);
+			Universe = u->id; Univ_round = u->round;
+		}
+		else if ((!strcmp(a, "--universe") || !strcmp(a, "-u")) && i + 1 < argc) {
+			const struct univrec *u = univ_find(argv[++i]);
+			Universe = u->id; Univ_round = u->round;
+		}
+		else if (!strcmp(a, "-N")) {
+			Omagic = 0407; Magic_explicit = 1; /* impure: data packed after text */
+		}
+		else if (!strcmp(a, "-n")) {
+			Omagic = 0410; Magic_explicit = 1; /* read-only text; data next page */
+		}
+		else if (!strcmp(a, "-z")) {
+			Omagic = 0413; Magic_explicit = 1; /* demand paged; text at file 1024 */
+		}
 		else if (!strncmp(a, "-L", 2) && nlib < 16)
 			snprintf(libdir[nlib++], 256, "%s", a[2] ? a + 2 : argv[++i]);
 		else if (!strncmp(a, "-l", 2)) {
@@ -2200,8 +2211,10 @@ main(int argc, char **argv)
 	 * in the environment.  An explicit --universe/-u always wins. */
 	if (Universe < 0) {
 		const char *e = getenv("VAX11_UNIVERSE");
-		if (e && *e)
-			Universe = univ_find(e)->id;
+		if (e && *e) {
+			const struct univrec *u = univ_find(e);
+			Universe = u->id; Univ_round = u->round;
+		}
 	}
 
 	/* Stamp the universe in: __univ is an absolute symbol whose value IS the
@@ -2218,6 +2231,31 @@ main(int argc, char **argv)
 		g = add_gsym("__univ");
 		Gsym[g].defined = 1;
 		Gsym[g].value = (uint32_t)Universe;
+	}
+
+	/* Convert the final image to the target era's NATIVE executable format.
+	 * The universal objects all link at OMAGIC with BSD string-table symbols;
+	 * the executable, though, must be what the target's own kernel loads and
+	 * its own nm reads.  Magic and symbol shape moved together across the
+	 * releases -- checked against each era's real /bin and its a.out.h:
+	 *
+	 *   sys3, svr2         OMAGIC 0407, 8-char inline-name symbols
+	 *   32v (v7), 3bsd     NMAGIC 0410, 8-char inline-name symbols
+	 *   4.0BSD and later   ZMAGIC 0413, string-table symbols (kept ever since)
+	 *
+	 * 4.0BSD is the divide: it brought demand paging and the flexible-name
+	 * (n_strx) symbol table.  An explicit -N/-n/-z overrides the magic; a
+	 * relocatable object (-r) is an intermediate and stays universal.  The
+	 * data page is 512 for 32V/System III, 1024 for 3BSD and 4.x (Univ_round,
+	 * below).  ELF universes never reach here -- elf_link() has returned. */
+	if (Universe >= 0 && !Magic_explicit && !Rflag) {
+		if (Universe <= UNIV_SVR2)		/* System III (3), V.2 (5) */
+			Omagic = 0407;
+		else if (Universe < UNIV_BSD40)		/* V7/32V (7), 3BSD (30) */
+			Omagic = 0410;
+		else					/* 4.0BSD and everything after */
+			Omagic = 0413;
+		Sys3syms = (Universe < UNIV_BSD40);
 	}
 
 	/* One format per link.  Mixing them would need a converter in the
@@ -2239,9 +2277,22 @@ main(int argc, char **argv)
 
 	/* Where data begins in ADDRESS space.  OMAGIC packs it against the text;
 	 * the other two round up to a page, and the gap is real -- a symbol in
-	 * data is at the rounded address, so relocation has to use it too. */
-	Dstart = (Omagic == 0407) ? Tbase + Tsize
-				  : (Tbase + Tsize + VAX_NBPG - 1) & ~(VAX_NBPG - 1u);
+	 * data is at the rounded address, so relocation has to use it too.  The
+	 * page is the target era's: 512 for 32V/System III, 1024 for 3BSD and 4.x
+	 * (Univ_round is 0x1FF for the 512-byte eras, 0x3FF or 0 otherwise).  With
+	 * no universe selected it stays the plain VAX page, as it always was. */
+	{
+		/* ZMAGIC always rounds to the 1024-byte page, as every 4.x ld
+		 * did; an NMAGIC page is 1024 only for 3BSD (Univ_round 0x3FF),
+		 * else the 512-byte VAX page -- which is also the default when no
+		 * era was selected.  apsim's loader rounds by the identical rule. */
+		uint32_t page = (Omagic == 0413) ? 1024u
+			      : (Universe >= 0 && Univ_round != 0x1FF) ? 1024u
+			      : (uint32_t)VAX_NBPG;
+
+		Dstart = (Omagic == 0407) ? Tbase + Tsize
+					  : (Tbase + Tsize + page - 1) & ~(page - 1u);
+	}
 
 	for (i = 0; i < Nobj; i++) {
 		Obj[i].dbase = Dstart + Dsize;
@@ -2464,19 +2515,19 @@ main(int argc, char **argv)
 		unsigned char h[VO_EXECSZ];
 		unsigned char *syms = NULL;
 		char *strs = NULL;
-		long symn = 0, strn = 4;
+		int stride = Sys3syms ? VO_NL_SYS3 : VO_NL_BSD;
+		long symn = 0, strn = Sys3syms ? 0 : 4;
 
 		if (!Sflag) {
 			int k;
 
-			syms = malloc((size_t)Ngsym * VO_NL_BSD + 1);
-			strs = malloc(64 + (size_t)Ngsym * 260);
+			syms = malloc((size_t)Ngsym * stride + 1);
+			strs = Sys3syms ? NULL : malloc(64 + (size_t)Ngsym * 260);
 
-			if (!syms || !strs)
+			if (!syms || (!Sys3syms && !strs))
 				die("out of memory");
 
 			for (k = 0; k < Ngsym; k++) {
-				size_t l = strlen(Gsym[k].name) + 1;
 				unsigned char ty;
 				uint32_t val;
 
@@ -2506,24 +2557,50 @@ main(int argc, char **argv)
 					val = 0;
 				}
 
-				ple32(syms + symn, (uint32_t)strn);
-				syms[symn + 4] = ty;
-				syms[symn + 5] = 0;
-				syms[symn + 6] = syms[symn + 7] = 0;
-				ple32(syms + symn + 8, val);
-				memcpy(strs + strn, Gsym[k].name, l);
-				strn += (long)l;
-				symn += VO_NL_BSD;
+				if (Sys3syms) {
+					/* Pre-flexnames nlist: 8 bytes of name IN
+					 * the entry, NUL-padded and truncated to 8
+					 * as the era's own ld did, then no string
+					 * table at all. */
+					size_t nl = strlen(Gsym[k].name);
+
+					memset(syms + symn, 0, VO_S3_NAMSZ);
+					memcpy(syms + symn, Gsym[k].name,
+					       nl < VO_S3_NAMSZ ? nl : VO_S3_NAMSZ);
+					syms[symn + 8] = ty;
+					syms[symn + 9] = 0;
+					syms[symn + 10] = syms[symn + 11] = 0; /* n_desc */
+					ple32(syms + symn + 12, val);
+				} else {
+					size_t l = strlen(Gsym[k].name) + 1;
+
+					ple32(syms + symn, (uint32_t)strn);
+					syms[symn + 4] = ty;
+					syms[symn + 5] = 0;
+					syms[symn + 6] = syms[symn + 7] = 0;
+					ple32(syms + symn + 8, val);
+					memcpy(strs + strn, Gsym[k].name, l);
+					strn += (long)l;
+				}
+				symn += stride;
 			}
 
-			ple32((unsigned char *)strs, (uint32_t)strn);
+			if (!Sys3syms)
+				ple32((unsigned char *)strs, (uint32_t)strn);
 		}
 		else
 			strn = 0;
 
 		memset(h, 0, sizeof h);
+		/* ZMAGIC rounds the text segment up to the 1024-byte page, so the
+		 * data that follows starts on a page boundary in the FILE -- which
+		 * is what a demand-paging kernel maps, as every 4.x ld arranged.
+		 * The data VA (Dstart) is already that same rounded value, so this
+		 * only pads the text in the file and records the padded a_text;
+		 * NMAGIC/OMAGIC keep the actual size. */
+		uint32_t a_text = (Omagic == 0413) ? ((Tsize + 1023u) & ~1023u) : Tsize;
 		ple32(h, Omagic);
-		ple32(h + 4, Tsize);
+		ple32(h + 4, a_text);
 		ple32(h + 8, Dsize);
 		ple32(h + 12, Bsize);
 		ple32(h + 16, (uint32_t)symn);
@@ -2549,6 +2626,12 @@ main(int argc, char **argv)
 		}
 
 		fwrite(text, 1, (size_t)Tsize, out);
+		{
+			long tp = (long)a_text - (long)Tsize; /* ZMAGIC text pad */
+
+			while (tp-- > 0)
+				fputc(0, out);
+		}
 		fwrite(data, 1, (size_t)Dsize, out);
 
 		if (ntrel + ndrel)

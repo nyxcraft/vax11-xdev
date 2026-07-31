@@ -72,15 +72,18 @@ passes it down to every pass through the environment, so:
 
 - **`ld`** stamps the era id into the image (`__univ`), which the one universal
   `vax11-libc` reads to dispatch, at run time, the calls whose ABI changed
-  between releases — this is what makes the binary behave as that era;
+  between releases — this is what makes the binary *behave* as that era — and
+  writes the executable in that era's **native format** (its magic, data page
+  and symbol-table shape), so the target's own kernel loads it and its own `nm`
+  reads it: System III OMAGIC, V7/32V and 3BSD NMAGIC, 4.0BSD-onward ZMAGIC;
 - **`cpp`** takes its source era from it (the "missing endif" check);
 - **`apsim`**, when you run the result, uses it as the emulated-kernel ABI.
 
-The object format does **not** change with the universe — the universal libc
-links one format regardless — so a `--universe=32v` build is an ordinary,
-universal-format program that runs *as* 32V. Names are the canonical universes
-and their historical aliases: `32v`, `sys3`, `3bsd`, `bsd42`, `bsd43`, `ultrix`,
-`net2`, `netbsd`, `openbsd`, … (`vax11-universe --list` shows them all).
+The **intermediate** objects (and the libc) stay one universal format so they
+all link together; only the final executable is converted to the era's native
+format — universal in, native out. Names are the canonical universes and their
+historical aliases: `32v`, `sys3`, `3bsd`, `bsd42`, `bsd43`, `ultrix`, `net2`,
+`netbsd`, `openbsd`, … (`vax11-universe --list` shows them all).
 
 ```
 vax11-universe bsd43            # export VAX11_UNIVERSE=bsd43 for the shell

@@ -84,48 +84,53 @@ and it routes each to the pass that owns it.
 
 ### The runtime era — `--universe` / `-u` / `$VAX11_UNIVERSE`
 
-This is what makes a binary *behave* like its era: the value `ld` stamps into the
-image as the absolute symbol **`__univ`**, which crt0 copies into a cell the
-**one universal `vax11-libc`** reads to dispatch, at run time, the few calls
-whose ABI moved between releases. It is also `cpp`'s source era (the one
-behaviour cpp varies, the "missing endif" check that 4.2BSD introduced) and
-`apsim`'s emulated-kernel personality.
+This is what makes a binary *behave* like its era and load on it. `ld` stamps
+the era into the image as the absolute symbol **`__univ`**, which crt0 copies
+into a cell the **one universal `vax11-libc`** reads to dispatch, at run time,
+the few calls whose ABI moved between releases; and `ld` writes the final
+executable in that era's **native format** (see §4.1). It is also `cpp`'s source
+era (the "missing endif" check that 4.2BSD introduced) and `apsim`'s
+emulated-kernel personality.
 
 cc resolves this era from `--universe=E`/`-u E`, or from the `VAX11_UNIVERSE`
 that the `vax11-universe` command exports, and **propagates it to every child
 through the environment** — the same variable `cpp`, `ld` and `apsim` already
 read. That is the whole mechanism: cc sets `VAX11_UNIVERSE` for its children (an
 explicit flag overriding whatever was inherited) and each pass takes what it
-needs from it. `cpp` gets its era, `ld` stamps `__univ`, and the result runs as
-that era against the universal libc.
+needs from it. `cpp` gets its era, `ld` stamps `__univ` and emits native, and
+the result is an era-`E` binary that runs on era-`E`.
 
 ### The object format — `--std`
 
-`--std=E` is the *other* axis: the a.out object format — magic, page rounding,
-symbol-table shape — that a period `as` produced and that `ld` must match. It is
-a byte-exact **reproduction** knob, forwarded to `as` (the format it emits) and
-`ld` (the format it writes). It is **explicit only**; cc never derives it from
-the universe.
+`--std=E` is the *other* axis: the a.out format of the **intermediate objects** —
+the magic, page rounding and symbol shape a period `as` *emitted* and `ld` reads
+back. It is a byte-exact **reproduction** knob, forwarded to `as` and `ld`, and
+**explicit only**; cc never derives it from the universe. It is about the objects
+going *in*, not the executable coming *out*.
 
-### Why the format must NOT track the universe
+### 4.1 Two layers: universal objects, native executable
 
-`vax11-libc` is **designed universal**: one `libc.a`, in one object format,
-whose era-specific behaviour is the run-time `__univ` dispatch, not the a.out
-layout. If cc emitted, say, 32V-format objects (magic `0410`, 512-byte data
-rounding) whenever the universe was 32V, those objects would no longer link
-against that one universal library — a mix of `0407` and `0410` inputs does not
-produce a working image. So the universe is deliberately kept a *runtime*
-property: `as` ignores `$VAX11_UNIVERSE` for the format and stays uniform, and a
-`vax11-cc --universe=32v` build produces universal-format objects, links the
-universal libc, and behaves as 32V because `__univ` says so. `--std` remains for
-the separate task of reproducing a specific era's object bytes, where you supply
-era-consistent crt0 and libc yourself.
+`vax11-libc` is **designed universal**: one `libc.a`, in one object format
+(OMAGIC, BSD string-table symbols), whose era-specific behaviour is the run-time
+`__univ` dispatch, not the a.out layout. Every object — the libc, crt0, and
+what cc compiles — stays that one format, because a link mixes them and a mix of
+`0407` and `0410`, or of two data roundings, does not produce a working image.
+So `as` **ignores** `$VAX11_UNIVERSE` for the format and emits universal objects
+whatever the universe.
+
+The **executable**, though, has to be what the target era's own kernel loads and
+its own `nm` reads. So `ld`, at the final link, **converts** the universal
+objects into the era's native format — System III's OMAGIC with 8-char
+inline-name symbols, V7/32V and 3BSD's NMAGIC, 4.0BSD-onward ZMAGIC with a
+string table, each with that era's data page — while stamping `__univ` so the
+universal libc still makes the era's system calls. Universal in, native out; the
+conversion happens once, at the end, where nothing links against the result.
 
 This is the model the whole pipeline shares: **`--universe`/`-u`/`$VAX11_UNIVERSE`
-= the runtime era; `--std` = the object format.** On `ld` the two are visibly
-distinct; on `as` there is only the format axis, so it accepts `--universe`/`-u`
-as spellings of `--std` (never the environment); `cpp` has only the source-era
-axis, so for it the two name the same thing.
+= the runtime era (and the executable's native format); `--std` = the
+intermediate object format.** On `as` there is only the object-format axis, so it
+takes `--universe`/`-u` as spellings of `--std` (never the environment); `cpp`
+has only the source-era axis, so for it the two name the same thing.
 
 ---
 

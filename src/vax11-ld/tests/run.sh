@@ -158,11 +158,43 @@ b=$("$NM" "$tmp/pgn" | awk '$3=="_msg"{print $1}')
 	&& ok pagealign "data packed at $a for 0407, page-rounded to $b for 0410" \
 	|| bad pagealign "0407 $a, 0410 $b"
 
-# ---- 14: ZMAGIC puts the text at file offset 1024 -----------------------
+# ---- 14: ZMAGIC is the native 4.x layout ------------------------------
+# The header pads out to file offset 1024, AND the text is rounded up to the
+# 1024-byte page so the data that follows starts page-aligned in the FILE --
+# which is what a demand-paging kernel maps, exactly as every real 4.x ld did
+# (their a_text is a multiple of 1024 too).  So the 0413 file is larger than
+# the 0407 one by the header pad (1024-32=992) plus that text padding.
+at407=$(od -An -tu4 -j4 -N4 "$tmp/pgN" | tr -d ' ')
+at413=$(od -An -tu4 -j4 -N4 "$tmp/pgz" | tr -d ' ')
 s407=$(stat -c%s "$tmp/pgN"); s413=$(stat -c%s "$tmp/pgz")
-[ "$((s413 - s407))" = 992 ] \
-	&& ok zmagic "0413 file is 992 bytes larger: the header pad to 1024" \
-	|| bad zmagic "difference is $((s413 - s407)), want 992"
+tpad=$((at413 - at407))		# the padding ZMAGIC added to reach the page
+{ [ "$((at413 % 1024))" = 0 ] && [ "$((s413 - s407))" = "$((992 + tpad))" ]; } \
+	&& ok zmagic "ZMAGIC pads text to a page (a_text=$at413), data page-aligned in file" \
+	|| bad zmagic "a_text=$at413 (mod1024=$((at413 % 1024))), size diff $((s413-s407)) want $((992+tpad))"
+
+# ---- 14b: --universe emits the target era's NATIVE executable format -----
+# The universal objects link uniformly (0407, BSD string-table symbols); the
+# FINAL image is converted to what the target's own kernel loads and its own nm
+# reads.  Magic and symbol shape moved together across the releases: System III
+# is OMAGIC with 8-char inline-name symbols, V7/32V and 3BSD are NMAGIC with the
+# same, and 4.0BSD onward is ZMAGIC with a string table.  Checked against each
+# era's real /bin, and that every one still RUNS under apsim.
+# Magic is compared as the raw first two bytes (LE): 0701=0407, 0801=0410,
+# 0b01=0413 -- portable, no hex-to-octal printf that dash would choke on.
+OD="$BIN/vax11-objdump"
+natfmt=yes
+for row in sys3:0701:sys3 32v:0801:sys3 3bsd:0801:sys3 bsd42:0b01:bsd bsd43:0b01:bsd; do
+	u=${row%%:*}; rest=${row#*:}; wm=${rest%%:*}; wf=${rest#*:}
+	"$LD" --universe="$u" -o "$tmp/nat" -e _start "$tmp/m.o" "$tmp/h.o" 2>/dev/null
+	gm=$(od -An -tx1 -N2 "$tmp/nat" | tr -d ' ')
+	gf=$("$OD" -f "$tmp/nat" 2>/dev/null | grep -oE 'sys3|bsd' | head -1)
+	r=$("$SIM" --universe="$u" "$tmp/nat" 2>/dev/null)
+	{ [ "$gm" = "$wm" ] && [ "$gf" = "$wf" ] && [ "$r" = "linked and running" ]; } \
+		|| { natfmt="$u wanted $wm/$wf got $gm/$gf run=[$r]"; break; }
+done
+[ "$natfmt" = yes ] \
+	&& ok native "sys3=OMAGIC/32v/3bsd=NMAGIC+inline names, 4.2/4.3=ZMAGIC+strtab; all run" \
+	|| bad native "$natfmt"
 
 # ---- 15: -r output is RELINKABLE, and the result runs -------------------
 # The only test of a relocatable output worth having.  An intermediate can keep

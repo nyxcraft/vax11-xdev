@@ -279,26 +279,25 @@ load_aout(const char *path)
 	}
 
 	/* text at VA 0; data follows.  OMAGIC packs data right after text; NMAGIC/
-	 * ZMAGIC round the data VA up to the era's logical page.  Most eras use
-	 * NBPG=512, but 3BSD's PAGSIZ is NBPG*CLSIZE=1024 and its ld rounds data
-	 * to 1024 (PAGRND=0x3FF) -- so the loader must round the same, or for any
-	 * binary whose text sits in the 512-but-not-1024 zone the data/bss land
-	 * 512 low and the .comm symbols ld places just past bss fault on first
-	 * touch (e.g. cerror's `movl r0,_errno').  32V (PAGRND=0777) stays 512.
+	 * ZMAGIC round the data VA up to the era's logical page, and the loader
+	 * must round exactly as the linker did or the .comm symbols ld places just
+	 * past bss fault on first touch (e.g. cerror's `movl r0,_errno').
 	 *
-	 * That 1024-byte page belongs to the real 3BSD/4.0/4.1 ld, so it applies
-	 * only when that era was chosen EXPLICITLY (VAX11_UNIVERSE).  An image with
-	 * no universe set is auto-dated from its syscalls -- which cannot tell a
-	 * real 4.1 binary (1024) from one this toolchain's own ld built (it rounds
-	 * data to the 512-byte VAX page, VAX_NBPG, regardless of era) -- so the
-	 * auto path takes 512, and loader and linker agree.  Everything normal is
-	 * OMAGIC anyway; only an explicit -n/-z reaches this rounding. */
+	 * vax11-ld now emits each era's NATIVE page: 512 for 32V/System III/V.2,
+	 * 1024 for 3BSD and 4.x -- the same 1024 the real 3BSD/4.x ld used.  So:
+	 *   - ZMAGIC is 4.x by construction, so it is 1024 whatever set the era,
+	 *     including the auto path (the magic itself dates it);
+	 *   - an NMAGIC data page needs the era to tell 32V (512) from 3BSD (1024),
+	 *     so 1024 applies when 3BSD/4.x was chosen explicitly, and the auto
+	 *     path (which cannot tell them apart) keeps the 512-byte VAX page.
+	 * OMAGIC, still the commonest, rounds nothing. */
 	for (i = 0; i < im.text; i++)
 		wb(i, b[im.toff + i]);
 
 	{
-		uint32_t pgrnd = (!KernAuto && (Kern == 30 || Kern == 41))
-				 ? 1023u : 511u; /* explicit 3BSD/4.0/4.1 -> 1024 */
+		uint32_t pgrnd = (im.magic == ZMAGIC
+				  || (!KernAuto && (Kern == 30 || Kern >= 41)))
+				 ? 1023u : 511u;
 		datava = (im.magic == OMAGIC) ? im.text
 					      : ((im.text + pgrnd) & ~pgrnd);
 	}

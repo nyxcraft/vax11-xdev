@@ -73,15 +73,38 @@ scanning path.
     -z   0413  ZMAGIC, demand paged, text at file offset 1024
 
 The magic is **not a label** — it decides where data lives. For `0410` and
-`0413` the data address is rounded up to **512**, the VAX page. Taking that
-from the host's page size instead would produce a file that loads on the
-machine that built it and nowhere else.
+`0413` the data address is rounded up to a page. Taking that from the host's
+page size instead would produce a file that loads on the machine that built it
+and nowhere else.
 
 The rounding has to reach relocation too, not just the header: a data symbol
 sits at the rounded address, so a linker that wrote the magic byte and kept the
 `0407` layout emits a program that links, loads, and reads the wrong bytes. The
 test checks a data symbol's address moves from `0x28` to `0x200`, and runs all
 three under the simulator.
+
+## The universe: a native executable, from universal objects
+
+The inputs — the libc, crt0, everything `vax11-cc` compiles — are one universal
+format (`0407`, BSD string-table symbols), so they all link together; the era is
+carried only as the `__univ` value stamped in (see [the libc universe
+design](../vax11-libc/) — one `libc.a` dispatches on it at run time). But the
+**executable** has to be what the target era's own kernel loads, so `--universe`
+(or `$VAX11_UNIVERSE`) makes ld convert the final image to that era's **native
+format** — magic, data page, and symbol-table shape together, measured against
+each era's real `/bin` and its `a.out.h`:
+
+| era | magic | data page | symbols |
+|---|---|---|---|
+| System III, System V.2 | `0407` OMAGIC | packed | 8-char inline names |
+| V7 / 32V, 3BSD | `0410` NMAGIC | 512 / 1024 | 8-char inline names |
+| 4.0BSD and later | `0413` ZMAGIC | 1024 | string table |
+
+ZMAGIC also rounds the text segment up to the page so the data starts
+page-aligned in the file — what a demand-paging kernel maps, exactly as the real
+4.x ld did. `apsim`'s loader rounds by the identical rule, so what ld writes is
+what the target loads. `-N`/`-n`/`-z` override the magic; `-r` output is a
+relocatable object and stays universal, as do all the intermediates.
 
 ## `-r`, relocatable output
 
@@ -108,9 +131,9 @@ version's bug: `pushab _msg` came back as `pushab 60`.
 
 ## Not yet
 
-Output is BSD-format regardless of the inputs' flavour; converting afterwards is
-[`vax11-objcopy`](../vax11-objcopy/)'s job. **ELF linking is not attempted** —
-see below.
+The a.out output covers the classic universes (V7 through 4.4BSD and Ultrix);
+the NetBSD/OpenBSD a.out variants (MID-tagged QMAGIC) are not reproduced — their
+ELF form is the usual modern path. **ELF linking is not attempted** — see below.
 
 ## ELF
 
