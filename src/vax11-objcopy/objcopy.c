@@ -31,6 +31,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "vaxobj.h"
 #include "vaxelfw.h"
@@ -225,17 +226,32 @@ main(int argc, char **argv)
 				allocd = 1;
 		}
 
-		snprintf(tmp, sizeof tmp, "%s.objcopy.tmp", dst);
+		{
+			/* fresh unique file in dst's dir (O_CREAT|O_EXCL), no
+			 * planted name/symlink truncated; every op checked */
+			int fd;
 
-		if (!(o = fopen(tmp, "wb")))
-			die("%s: %s", tmp, strerror(errno));
-
-		fwrite(eo, 1, (size_t)eon, o);
-		fclose(o);
-		chmod(tmp, sb.st_mode & 07777);
-
-		if (rename(tmp, dst) != 0)
-			die("%s: %s", dst, strerror(errno));
+			if (snprintf(tmp, sizeof tmp, "%s.objcopyXXXXXX", dst)
+			    >= (int)sizeof tmp)
+				die("%s: name too long", dst);
+			if ((fd = mkstemp(tmp)) < 0)
+				die("%s: %s", tmp, strerror(errno));
+			if (!(o = fdopen(fd, "wb"))) {
+				close(fd); unlink(tmp);
+				die("%s: %s", tmp, strerror(errno));
+			}
+			if (fwrite(eo, 1, (size_t)eon, o) != (size_t)eon
+			    || fflush(o) != 0
+			    || fchmod(fd, sb.st_mode & 07777) != 0
+			    || fclose(o) != 0) {
+				unlink(tmp);
+				die("%s: %s", tmp, strerror(errno));
+			}
+			if (rename(tmp, dst) != 0) {
+				unlink(tmp);
+				die("%s: %s", dst, strerror(errno));
+			}
+		}
 
 		if (allocd)
 			free(eo);
@@ -409,19 +425,26 @@ main(int argc, char **argv)
 	{
 		char tmp[1200];
 		FILE *o;
+		int fd;
 
-		snprintf(tmp, sizeof tmp, "%s.objcopy.tmp", dst);
-		o = fopen(tmp, "wb");
-
-		if (!o)
+		if (snprintf(tmp, sizeof tmp, "%s.objcopyXXXXXX", dst) >= (int)sizeof tmp)
+			die("%s: name too long", dst);
+		if ((fd = mkstemp(tmp)) < 0)		/* O_CREAT|O_EXCL: no symlink */
 			die("%s: %s", tmp, strerror(errno));
-
-		fwrite(out, 1, (size_t)outn, o);
-		fclose(o);
-		chmod(tmp, sb.st_mode & 07777);
-
-		if (rename(tmp, dst) != 0)
+		if (!(o = fdopen(fd, "wb"))) {
+			close(fd); unlink(tmp);
+			die("%s: %s", tmp, strerror(errno));
+		}
+		if (fwrite(out, 1, (size_t)outn, o) != (size_t)outn
+		    || fflush(o) != 0 || fchmod(fd, sb.st_mode & 07777) != 0
+		    || fclose(o) != 0) {
+			unlink(tmp);
+			die("%s: %s", tmp, strerror(errno));
+		}
+		if (rename(tmp, dst) != 0) {
+			unlink(tmp);
 			die("%s: %s", dst, strerror(errno));
+		}
 	}
 
 	if (ncollide)

@@ -57,25 +57,39 @@ ple32(unsigned char *p, uint32_t v)
 	p[3] = (unsigned char)(v >> 24);
 }
 
-/* Write `out' over `path' atomically, preserving the file's mode. */
+/* Write `out' over `path' atomically, preserving the file's mode.  The temp is
+ * a fresh unique file in the target's own directory (mkstemp = O_CREAT|O_EXCL),
+ * so a local peer cannot pre-plant the name or a symlink for us to truncate.
+ * Every output operation is checked: a short write or a close-time error must
+ * never be renamed over the original as though it had succeeded. */
 static void
 write_inplace(const char *path, const unsigned char *out, long outn, int mode)
 {
 	char tmp[1200];
+	int fd;
 	FILE *o;
 
-	snprintf(tmp, sizeof tmp, "%s.strip.tmp", path);
-	o = fopen(tmp, "wb");
-
-	if (!o)
+	if (snprintf(tmp, sizeof tmp, "%s.stripXXXXXX", path) >= (int)sizeof tmp)
+		die("%s: name too long", path);
+	fd = mkstemp(tmp);
+	if (fd < 0)
 		die("%s: %s", tmp, strerror(errno));
-
-	fwrite(out, 1, (size_t)outn, o);
-	fclose(o);
-	chmod(tmp, mode);
-
-	if (rename(tmp, path) != 0)
+	o = fdopen(fd, "wb");
+	if (!o) {
+		close(fd);
+		unlink(tmp);
+		die("%s: %s", tmp, strerror(errno));
+	}
+	if (fwrite(out, 1, (size_t)outn, o) != (size_t)outn
+	    || fflush(o) != 0 || fchmod(fd, mode & 07777) != 0
+	    || fclose(o) != 0) {
+		unlink(tmp);
+		die("%s: %s", tmp, strerror(errno));
+	}
+	if (rename(tmp, path) != 0) {
+		unlink(tmp);
 		die("%s: %s", path, strerror(errno));
+	}
 }
 
 /* Keep this symbol?  -d keeps everything but debugger entries; -x keeps only
