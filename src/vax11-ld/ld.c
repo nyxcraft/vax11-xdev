@@ -193,6 +193,7 @@ struct gsym {
 };
 
 static struct gsym Gsym[8192];
+#define GSYM_CAP ((int)(sizeof Gsym / sizeof *Gsym))	/* Ngsym is kept below this */
 static int	   Ngsym;
 
 static int
@@ -1157,13 +1158,17 @@ elf_hash(const char *s)
 	return h;
 }
 
+#define DYNSTR_CAP 65536	/* .dynstr capacity; a link needing more is rejected */
 static long
-dyn_str(char *str, long *strn, const char *name)
+dyn_str(char *str, long cap, long *strn, const char *name)
 {
 	long at = *strn;
+	long len = (long)strlen(name) + 1;
 
-	strcpy(str + at, name);
-	*strn = at + (long)strlen(name) + 1;
+	if (at < 0 || len > cap - at)		/* reject rather than overrun */
+		die("dynamic string table overflow");
+	memcpy(str + at, name, (size_t)len);
+	*strn = at + len;
 	return at;
 }
 
@@ -1205,8 +1210,10 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base, unsigned char *img)
 {
 	int	  i, k, nsym = 1, nbucket;
 	long	  strn = 1, ndyn = 0, needoff[32], sonoff = 0;
-	int	  impsym[4096], impg[4096], datsym[4096], datg[4096];
-	int	  copysym[4096], copyg[4096], ncopy = 0;
+	/* at most one entry per global; sized to the Gsym table (which caps
+	 * Ngsym), so a valid large link cannot overrun them. */
+	int	  impsym[GSYM_CAP], impg[GSYM_CAP], datsym[GSYM_CAP], datg[GSYM_CAP];
+	int	  copysym[GSYM_CAP], copyg[GSYM_CAP], ncopy = 0;
 	unsigned char *rela, *plt, *got;
 	uint32_t  gotaddr, pltaddr;
 	char	 *str;
@@ -1217,7 +1224,7 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base, unsigned char *img)
 
 	/* Sized generously and once: the whole trailer is small next to the
 	 * image, and growing it later would mean re-deriving every offset. */
-	str = calloc(1, 65536);
+	str = calloc(1, DYNSTR_CAP);
 	sym = calloc((size_t)Ngsym + 1, VO_ELFSYMSZ);
 
 	if (!str || !sym)
@@ -1237,7 +1244,7 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base, unsigned char *img)
 			continue;
 
 		e = sym + (long)nsym * VO_ELFSYMSZ;
-		ple32(e, (uint32_t)dyn_str(str, &strn, Gsym[i].name));
+		ple32(e, (uint32_t)dyn_str(str, DYNSTR_CAP, &strn, Gsym[i].name));
 		ple32(e + 4, 0);		/* the loader supplies it */
 		ple32(e + 8, 0);
 		e[12] = (1 << 4);		/* STB_GLOBAL, STT_NOTYPE */
@@ -1268,7 +1275,7 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base, unsigned char *img)
 			continue;
 
 		e = sym + (long)nsym * VO_ELFSYMSZ;
-		ple32(e, (uint32_t)dyn_str(str, &strn, Gsym[i].name));
+		ple32(e, (uint32_t)dyn_str(str, DYNSTR_CAP, &strn, Gsym[i].name));
 		ple32(e + 4, Gsym[i].value);
 		ple32(e + 8, Gsym[i].size);
 		e[12] = (1 << 4);	/* STB_GLOBAL, STT_NOTYPE */
@@ -1299,12 +1306,12 @@ build_dyn(struct dynimg *d, long imgsz, uint32_t base, unsigned char *img)
 	 * quiet: the file loads, and DT_NEEDED reads back a one-letter
 	 * library. */
 	for (k = 0; k < Nneeded; k++)
-		needoff[k] = dyn_str(str, &strn, Needed[k]);
+		needoff[k] = dyn_str(str, DYNSTR_CAP, &strn, Needed[k]);
 
 	/* Into .dynstr with everything else, and BEFORE any offset is taken
 	 * from strn -- the same trap the library names fell into. */
 	if (Soname)
-		sonoff = dyn_str(str, &strn, Soname);
+		sonoff = dyn_str(str, DYNSTR_CAP, &strn, Soname);
 
 	nbucket = nsym < 4 ? 1 : nsym / 4;
 	bucket = calloc((size_t)nbucket, sizeof *bucket);
