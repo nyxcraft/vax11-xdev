@@ -432,7 +432,7 @@ rwprint(int rw)
 			if (flag)
 				printf("|");
 			++flag;
-			printf(rwnames[i]);
+			printf("%s", rwnames[i]);
 		}
 	}
 }

@@ -489,7 +489,7 @@ prcook(int cookie)
 			if (flag)
 				printf("|");
 			++flag;
-			printf(cnames[i]);
+			printf("%s", cnames[i]);
 		}
 	}
 }
