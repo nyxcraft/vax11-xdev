@@ -97,8 +97,15 @@ ves_strip(const unsigned char *d, long n, const struct vo_exec *e,
 		long sh = shoff + i * shent;
 		uint32_t ty = vo_le32(d + sh + 4), fl = vo_le32(d + sh + 8);
 		uint32_t nmo = vo_le32(d + sh);
-		const char *nm = (nmbase && nmbase + (long)nmo < n)
-				 ? (const char *)(d + nmbase + nmo) : "";
+		const char *nm = "";
+
+		/* Only treat the name as a C string once a terminating NUL is
+		 * proven to occur before the file ends -- otherwise the strcmp/
+		 * strncmp in ves_isdebug() would read past the mapped input. */
+		if (nmbase && nmbase + (long)nmo < n
+		    && memchr(d + nmbase + nmo, 0,
+			      (size_t)(n - nmbase - (long)nmo)))
+			nm = (const char *)(d + nmbase + nmo);
 
 		if (i == e->shstrndx || (fl & VO_SHF_ALLOC))
 			continue;
@@ -200,6 +207,10 @@ ves_strip(const unsigned char *d, long n, const struct vo_exec *e,
 		return -1;
 	}
 
+	if (cut < 0 || cut > n) {	/* a dropped section's offset was bogus */
+		free(drop); free(newidx); free(newoff); free(placed); free(o);
+		return -1;
+	}
 	memcpy(o, d, (size_t)cut);
 	cur = cut;
 
@@ -241,9 +252,24 @@ ves_strip(const unsigned char *d, long n, const struct vo_exec *e,
 			     sz = (long)vo_le32(d + sh + 20),
 			     al = (long)vo_le32(d + sh + 32);
 
+			/* Source must lie inside the input; alignment must be a
+			 * sane power of two; and after aligning, the destination
+			 * must lie inside the output (allocated to n bytes).
+			 * Reject a malformed section rather than read or write
+			 * past either buffer. */
+			if (of < 0 || sz < 0 || of > n || sz > n - of
+			    || (al > 1 && ((al & (al - 1)) != 0 || al > n))) {
+				free(drop); free(newidx); free(newoff);
+				free(placed); free(o);
+				return -1;
+			}
 			if (al > 1)
 				cur = (cur + al - 1) & ~(al - 1);
-
+			if (cur < 0 || sz > n - cur) {
+				free(drop); free(newidx); free(newoff);
+				free(placed); free(o);
+				return -1;
+			}
 			memcpy(o + cur, d + of, (size_t)sz);
 			newoff[best] = cur;
 			placed[best] = 1;
