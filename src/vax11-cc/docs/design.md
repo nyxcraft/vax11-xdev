@@ -38,15 +38,28 @@ sources, in order (see the header for the detail):
    `VAX11_C2`, `VAX11_AS`, `VAX11_LD`, `VAX11_CRT0`, `VAX11_MCRT0`,
    `VAX11_GCRT0`) — what a build system or the test harness uses;
 2. **`VAX11_TOOLDIR`**, a directory holding the passes;
-3. **our own location** — `argv[0]`, or `/proc/self/exe` when we were found on
-   `PATH` — with the passes as siblings.
+3. **our own location** — `/proc/self/exe`, falling back to `argv[0]` where there
+   is no `/proc`. Because `/proc/self/exe` follows a symlink to the *real*
+   binary, the install's links (the `vax11-*` names in `bin/`, and the plain
+   `as`/`cc`/`ld` names beside the tools) all resolve to the actual driver, so
+   its passes — its siblings — are found wherever it truly lives, whether it was
+   reached through `PATH` or by an explicit path to a link.
 
 There is **deliberately no fallback path**, "because a fallback is just a
 hardcoded path that waits until the interesting case to be wrong." The pass
 names are built from *our own* basename up to its last `-`, so `vax11-cc` runs
-`vax11-cpp`/`vax11-pcc`/…, and a copy installed as `foo-cc` runs `foo-cpp` — two
-toolchains side by side can never be crossed. The compiler proper is spelled
-`pcc` here (its name in this repository) rather than Berkeley's `ccom`.
+`vax11-cpp`/`vax11-pcc`/…, and a *copy* installed as `foo-cc` (its own
+`/proc/self/exe`) runs `foo-cpp` — two toolchains side by side can never be
+crossed. The compiler proper is spelled `pcc` here (its name in this repository)
+rather than Berkeley's `ccom`.
+
+The **crt0, the library and the headers** are located the same self-relative
+way, not compiled in: the startup is `<dir>/lib/crt0.o`; cc adds `-L<dir>/lib`
+after the user's `-L` so `ld` resolves `-lc` from the installed `libc.a`, and
+`-I<dir>/include` after the user's `-I` so `cpp` finds the matched target
+headers. An installed cc thus compiles and links with no `-I`/`-L` of its own,
+while each remains overridable — `VAX11_CRT0` for the startup, an explicit
+`-L`/`-I` searched ahead of the built-in one.
 
 The test suite pins all of this: it points a pass at `/bin/false` and requires
 the failure (proving cc ran *that* pass, not merely *a* pass), builds a fake
@@ -138,9 +151,10 @@ has only the source-era axis, so for it the two name the same thing.
 
 Linking is the driver's other half, and the part nothing else in the tree
 exercises — the bootstrap links by hand, and the `pcc` suite uses its own
-`start.s`. cc emits `ld -X <crt0> [--std=E] [-o out] <objects> -lc` (or `-lc_p`
-under `-p`), with `<crt0>` chosen by profiling (`crt0.o` / `mcrt0.o` / `gcrt0.o`)
-and located like any other pass. The suite builds a tiny self-contained universe
+`start.s`. cc emits `ld -X <crt0> [--std=E] [-o out] <objects> -L<libdir> -lc`
+(or `-lc_p` under `-p`), with `<crt0>` chosen by profiling (`crt0.o` / `mcrt0.o`
+/ `gcrt0.o`) and taken, like `libc.a`, from the `lib/` beside the installed
+driver. The suite builds a tiny self-contained universe
 — a crt0 that calls `main` and a one-file libc of `write`/`exit` `chmk` stubs —
 drives cc all the way to a binary, and runs it under `apsim`, so a mislinked
 image shows up as the wrong answer rather than merely a non-zero status.
@@ -165,8 +179,9 @@ the property the universal libc depends on.
 
 ## 7. For a maintainer
 
-- **No compiled-in paths, ever.** The passes are found relative to cc; a
-  fallback path is a latent bug. The `nopaths` test guards it.
+- **No compiled-in paths, ever.** The passes, the crt0, `libc.a` and the headers
+  are all found relative to cc's real location; a fallback path is a latent bug.
+  The `nopaths` test guards it.
 - **The universe is runtime, the `--std` is format.** Keep them apart. cc
   propagates the universe via `$VAX11_UNIVERSE` and forwards `--std` explicitly;
   do not make cc (or `as`) derive the object format from the environment, or

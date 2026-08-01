@@ -72,7 +72,16 @@ tp_init(const char *av0)
 	const char *dash;
 	char *env;
 
-	if (!strchr(av0, '/')) { /* found on PATH: ask the kernel instead */
+	/* Resolve to the real executable rather than the name we were invoked
+	 * by.  /proc/self/exe follows a symlink to its target, so the install's
+	 * plain-name links (cc -> vax11-cc) and its prefixed links both resolve
+	 * to the actual binary -- and its sibling passes, its lib/ and its
+	 * include/ are then found relative to where it truly lives, however it
+	 * was reached (by PATH, or by an explicit path to a link).  A real
+	 * *copy* under a new family name is its own /proc/self/exe, so copying
+	 * the driver to foo-cc still drives foo-cpp/foo-pcc.  argv[0] is the
+	 * fallback for when the kernel cannot tell us (no /proc). */
+	{
 		ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
 
 		if (n > 0) {
@@ -132,6 +141,24 @@ tp_tool(const char *var, const char *name)
 		return env;
 
 	return tp_cat(Tp_dir, Tp_prefix, name);
+}
+
+/* Resolve a lib-dir artifact (crt0.o, and the -L/-I search roots): $VAR wins,
+ * else <dir><sub><name>.  Unlike a pass this carries no family prefix and is
+ * not a sibling of the binaries but sits under <dir>lib/ or <dir>include/, the
+ * ordinary place for a library and its headers.  A driver installed as
+ * <prefix>/share/vax11-xdev/vax11-cc thus finds its crt0.o and libc.a in
+ * <prefix>/share/vax11-xdev/lib and its headers in .../include, all relative
+ * to itself -- the same self-location the passes use, no compiled-in path. */
+static char *
+tp_lib(const char *var, const char *sub, const char *name)
+{
+	char *env = getenv(var);
+
+	if (var && env && *env)
+		return env;
+
+	return tp_cat(Tp_dir, sub, name);
 }
 
 #endif /* TOOLPATH_H */

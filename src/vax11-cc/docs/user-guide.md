@@ -50,16 +50,22 @@ target. `file.s` is assembled; `file.o` is passed to the linker.
 ## 3. The pipeline and where the passes come from
 
 `cpp → pcc → c2 → as → ld`, with the crt0 startup object and `-lc` on the link.
-cc does **not** carry compiled-in paths to any of these. It finds each one, in
-order of preference:
+cc carries **no compiled-in paths**. It resolves its own real location through
+`/proc/self/exe` — so the install's plain-name and `vax11-*` links both resolve
+to the actual driver — and finds everything relative to that:
 
-1. its environment variable — `VAX11_CPP`, `VAX11_CCOM`, `VAX11_C2`, `VAX11_AS`,
-   `VAX11_LD`, `VAX11_CRT0` (and `VAX11_MCRT0`/`VAX11_GCRT0` for profiling);
-2. `VAX11_TOOLDIR`;
-3. otherwise a sibling of `vax11-cc` itself, sharing its `vax11-` prefix.
+1. each **pass** — its environment variable (`VAX11_CPP`, `VAX11_CCOM`,
+   `VAX11_C2`, `VAX11_AS`, `VAX11_LD`), else `VAX11_TOOLDIR`, else a sibling
+   sharing the `vax11-` prefix;
+2. the **crt0** — `VAX11_CRT0` (`VAX11_MCRT0`/`VAX11_GCRT0` for profiling), else
+   `lib/crt0.o` beside it;
+3. the **library and headers** — `-L<dir>/lib` (so `-lc` resolves the installed
+   `libc.a`) and `-I<dir>/include` (the matched target headers), each added after
+   your own `-L`/`-I` so yours are searched first.
 
-So an installed `vax11-cc` runs the `vax11-*` passes beside it, and the build/
-test harness overrides any pass through its variable.
+So an installed `vax11-cc` compiles and links with nothing but a source file —
+the passes, `libc.a`, `crt0.o` and the headers are all found beside it — and the
+build or test harness can still override any of them through its variable.
 
 ---
 
@@ -126,6 +132,7 @@ install layout.
 ## 8. Examples
 
 ```
+vax11-cc -o hello hello.c             # compile+link; headers and libc found beside cc
 vax11-cc -c foo.c                     # compile to foo.o
 vax11-cc -O -S foo.c                  # optimised assembly, foo.s
 vax11-cc -E -DDEBUG -I. foo.c         # preprocess only

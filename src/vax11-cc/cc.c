@@ -55,13 +55,13 @@ main(argc, argv)
 	c2    = tp_tool("VAX11_C2",    "c2");
 	as    = tp_tool("VAX11_AS",    "as");
 	ld    = tp_tool("VAX11_LD",    "ld");
-	crt0  = tp_tool("VAX11_CRT0",  "crt0.o");
+	crt0  = tp_lib("VAX11_CRT0", "lib/", "crt0.o");
 
-	/* ld adds up to 6 fixed args (-X crt0 --std -o out -lc); 10 is spare */
+	/* ld adds up to 7 fixed args (-X crt0 --std -o out -Ldir -lc); 10 is spare */
 	av = (char **)calloc(argc+10, sizeof (char **));
 	clist = (char **)calloc(argc, sizeof (char **));
-	llist = (char **)calloc(argc, sizeof (char **));
-	plist = (char **)calloc(argc, sizeof (char **));
+	llist = (char **)calloc(argc+2, sizeof (char **));	/* +default -L */
+	plist = (char **)calloc(argc+2, sizeof (char **));	/* +default -I */
 	for (i = 1; i < argc; i++) {
 		if (*argv[i] == '-') switch (argv[i][1]) {
 
@@ -129,9 +129,9 @@ main(argc, argv)
 			continue;
 		case 'p':
 			proflag++;
-			crt0 = tp_tool("VAX11_MCRT0", "mcrt0.o");
+			crt0 = tp_lib("VAX11_MCRT0", "lib/", "mcrt0.o");
 			if (argv[i][2] == 'g')
-				crt0 = tp_tool("VAX11_GCRT0", "gcrt0.o");
+				crt0 = tp_lib("VAX11_GCRT0", "lib/", "gcrt0.o");
 			continue;
 		case 'f':
 			fflag++;
@@ -205,6 +205,10 @@ main(argc, argv)
 				nxo++;
 		}
 	}
+	/* Our own <tooldir>/include holds the target headers -- added after the
+	 * user's -I so their directories are searched first, and cpp appends its
+	 * own built-in defaults after this. */
+	plist[np++] = tp_cat("-I", Tp_dir, "include");
 	/* Propagate an explicit --universe/-u to every child through the
 	 * environment -- the same VAX11_UNIVERSE that vax11-universe exports and
 	 * cpp (its era), ld (the __univ it stamps) and apsim all read.  This is
@@ -371,6 +375,9 @@ nocom:
 		}
 		while (i < nl)
 			av[na++] = llist[i++];
+		/* Our own <tooldir>/lib holds libc.a -- searched after the user's
+		 * -L directories, which precede it in llist. */
+		av[na++] = tp_cat("-L", Tp_dir, "lib");
 		if (proflag)
 			av[na++] = "-lc_p";
 		else
