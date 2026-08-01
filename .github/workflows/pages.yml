@@ -15,6 +15,7 @@ on:
       - 'README.md'
       - 'NOTES.md'
       - 'src/**/*.md'
+      - 'docs/**/*.md'
       - 'gh-pages/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
