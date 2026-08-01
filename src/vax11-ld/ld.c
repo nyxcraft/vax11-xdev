@@ -619,7 +619,12 @@ struct shsym {
 static struct shsym *Shsym;
 static long	     Nshsym;
 
-static uint32_t
+/* Map a virtual address to a file offset through the program headers.  Returns
+ * -1 (a distinct failure, NOT offset 0) if no PT_LOAD segment covers the
+ * address or that segment does not itself lie inside the file -- so a caller
+ * can tell "not mapped" from a legitimate offset 0, and every returned offset
+ * is guaranteed to index within d[0..n). */
+static long
 sh_addr2off(const unsigned char *d, long n, uint32_t addr)
 {
 	long phoff = (long)vo_le32(d + 28), i;
@@ -637,11 +642,14 @@ sh_addr2off(const unsigned char *d, long n, uint32_t addr)
 		va = vo_le32(d + p + 8);
 		fsz = vo_le32(d + p + 16);
 
+		if ((long)off + fsz > n)	/* segment not wholly in the file */
+			continue;
+
 		if (ty == 1 && addr >= va && addr - va < fsz)
-			return off + (addr - va);
+			return (long)off + (addr - va);
 	}
 
-	return 0;
+	return -1;
 }
 
 static void
@@ -652,7 +660,7 @@ load_shlib(const char *path, const char *want)
 	unsigned char *d;
 	long n, phoff, i, dynoff = 0, dynsz = 0, nsym = 0;
 	uint32_t symtab = 0, strtab = 0, hash = 0, soname = 0;
-	uint32_t symoff, stroff;
+	long symoff, stroff, hashoff;
 	int phnum, phent;
 
 	if (!f)
@@ -690,6 +698,8 @@ load_shlib(const char *path, const char *want)
 
 	if (!dynsz)
 		die("%s: no PT_DYNAMIC", path);
+	if (dynoff < 0 || dynsz < 0 || dynoff + dynsz > n)
+		die("%s: PT_DYNAMIC lies outside the file", path);
 
 	for (i = 0; i + 8 <= dynsz; i += 8) {
 		uint32_t tag = vo_le32(d + dynoff + i);
@@ -708,7 +718,10 @@ load_shlib(const char *path, const char *want)
 
 	symoff = sh_addr2off(d, n, symtab);
 	stroff = sh_addr2off(d, n, strtab);
-	nsym = (long)vo_le32(d + sh_addr2off(d, n, hash) + 4); /* nchain */
+	hashoff = sh_addr2off(d, n, hash);
+	if (symoff < 0 || stroff < 0 || hashoff < 0 || hashoff + 8 > n)
+		die("%s: a dynamic table address is not mapped in the file", path);
+	nsym = (long)vo_le32(d + hashoff + 4); /* nchain */
 
 	for (i = 1; i < nsym; i++) {
 		long e = symoff + i * VO_ELFSYMSZ;
