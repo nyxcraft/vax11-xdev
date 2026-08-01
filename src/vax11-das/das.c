@@ -43,6 +43,11 @@ static int w8(long off){
 	return F[off];
 }
 
+/* Longest symbol name das will carry.  Names come from an untrusted string
+ * table, so the copy is capped -- this keeps the fixed operand and instruction
+ * buffers below from being overrun by a malformed object's over-long name. */
+#define DAS_MAXSYM 48
+
 /* malloc that never returns NULL: a malformed object can name a huge symbol or
  * relocation count, and an unchecked malloc failure would be a NULL write. */
 static void *xmalloc(size_t n){
@@ -143,7 +148,7 @@ static int relexp(long wo, int32_t addend, char *fmt, char *out)
 {
 	struct rel *r=relat(wo);
 	if(r && r->ext && r->symnum<(unsigned)NSym){
-		char s[64];
+		char s[256];
 		if(addend) sprintf(s,"%s+%d",Sym[r->symnum].name,addend);
 		else strcpy(s,Sym[r->symnum].name);
 		sprintf(out,fmt,s);
@@ -267,7 +272,7 @@ static char *nearestlabel(uint32_t val, int seg, uint32_t *base)
  * `.L<targ>' when targ falls in a known segment; else null. */
 static char *orsynth(uint32_t targ)
 {
-	char *l; uint32_t base; static char b[48]; int seg;
+	char *l; uint32_t base; static char b[96]; int seg;
 	if((l=labelat(targ,N_TEXT))!=0) return l;
 	if((l=labelat(targ,N_DATA))!=0) return l;
 	if((l=labelat(targ,N_BSS))!=0) return l;
@@ -348,7 +353,7 @@ static int label_feasible(uint32_t targ)
 
 static char *relanchor(uint32_t targ, struct rel *r)
 {
-	static char b[64];
+	static char b[256];
 	char *l; uint32_t base; int segwant, wantext;
 	if(!r || r->ext) return orsynth(targ);
 	wantext = r->symnum & 1;
@@ -509,7 +514,7 @@ static int minwidth(int32_t d)
 
 static void fmtindexed(int access, int type, long *po, uint32_t *paddr, char *out, int idxreg)
 {
-	char base[64];
+	char base[256];
 	fmtoperand(access, type, po, paddr, base);
 	sprintf(out, "%s[%s]", base, regname(idxreg));
 }
@@ -551,7 +556,7 @@ static void fmtoperand(int access, int type, long *po, uint32_t *paddr, char *ou
 	case 7: sprintf(out, "-(%s)", regname(reg)); break;
 	case 8:
 		if(reg==15){			/* $literal */
-			long wo=*po; int n=tybytes(type); int32_t v; char rel[64];
+			long wo=*po; int n=tybytes(type); int32_t v; char rel[256];
 			OpImmediate=1;
 			if(n==4) v=(int32_t)w32(wo); else if(n==2) v=(short)w16(wo);
 			else if(n==1) v=(signed char)w8(wo); else v=(int32_t)w32(wo); /* 8-byte: low 4 shown */
@@ -601,7 +606,7 @@ static void fmtoperand(int access, int type, long *po, uint32_t *paddr, char *ou
 		break;
 	case 9:
 		if(reg==15){			/* *$absolute */
-			long wo=*po; uint32_t v=w32(wo); char rel[64], *l;
+			long wo=*po; uint32_t v=w32(wo); char rel[256], *l;
 			struct rel *r9;
 			*po+=4; *paddr+=4;
 			OpAddrValid=1; OpAddrValue=v;
@@ -623,7 +628,7 @@ static void fmtoperand(int access, int type, long *po, uint32_t *paddr, char *ou
 	case 10: case 12: case 14: {		/* byte/word/long displacement (or PC-relative) */
 		int dn = mode==10?1:mode==12?2:4;
 		char sc = dn==1?'b':dn==2?'w':'l';
-		long wo=*po; int32_t d; uint32_t targ; char rel[64], *l, fmt[24];
+		long wo=*po; int32_t d; uint32_t targ; char rel[256], *l, fmt[24];
 		if(dn==1) d=(signed char)w8(wo); else if(dn==2) d=(short)w16(wo); else d=(int32_t)w32(wo);
 		*po+=dn; *paddr+=dn;
 		if(reg==15){			/* PC-relative */
@@ -705,7 +710,7 @@ static void fmtoperand(int access, int type, long *po, uint32_t *paddr, char *ou
 	case 11: case 13: case 15: {		/* displacement deferred */
 		int dn = mode==11?1:mode==13?2:4;
 		char sc = dn==1?'b':dn==2?'w':'l';
-		long wo=*po; int32_t d; uint32_t targ; char rel[64], *l, fmt[24];
+		long wo=*po; int32_t d; uint32_t targ; char rel[256], *l, fmt[24];
 		if(dn==1) d=(signed char)w8(wo); else if(dn==2) d=(short)w16(wo); else d=(int32_t)w32(wo);
 		*po+=dn; *paddr+=dn;
 		if(reg==15){
@@ -745,7 +750,7 @@ static int decode(long o, uint32_t addr, char *buf)
 	int op = w8(o);
 	struct opdef *od;
 	long po; uint32_t paddr;
-	char args[6][64]; int i;
+	char args[6][256]; int i;
 	int litvalid[6]; int32_t litval[6];
 	int addrvalid[6]; uint32_t addrval[6]; int extreloc[6];
 
@@ -952,7 +957,17 @@ static void readsyms(long symoff, uint32_t symsize, long stroff, long objend)
 			type = w8(r+4);
 			value = w32(r+8);
 			nameoff = stroff+strx;
-			Sym[NSym].name = strx && nameoff<FLEN ? (char *)&F[nameoff] : "";
+			/* strx is untrusted: a negative one made &F[nameoff] read
+			 * before the image, and a name near the end of an object
+			 * with no trailing NUL had none.  F is NUL-terminated at
+			 * FLEN, so copy at most DAS_MAXSYM bytes (stopping at that
+			 * NUL) into a bounded C string -- also capping the length
+			 * so the fixed operand/label buffers cannot be overrun. */
+			if(strx && nameoff>=0 && nameoff<FLEN){
+				char *nm=xmalloc(DAS_MAXSYM+1); long k=0;
+				while(k<DAS_MAXSYM && F[nameoff+k]){ nm[k]=(char)F[nameoff+k]; k++; }
+				nm[k]='\0'; Sym[NSym].name=nm;
+			} else Sym[NSym].name="";
 		}
 		Sym[NSym].type = type;
 		Sym[NSym].value = value;
@@ -1079,7 +1094,7 @@ static unsigned char *Targ;	/* per text byte: a branch/jsb/case target lands her
  * prefer "no mask" when first tried. */
 static int trial_walk(long tbase, uint32_t start, uint32_t a1, int maxsteps, int *bad)
 {
-	uint32_t pc=start; char buf[160]; int steps=0;
+	uint32_t pc=start; char buf[512]; int steps=0;
 	*bad=0;
 	while(steps<maxsteps && pc<a1){
 		int len=decode(tbase+pc, pc, buf);
@@ -1155,7 +1170,7 @@ static int NCasetab;
 static void markcode(long tbase, uint32_t a1, uint32_t entry, int linked)
 {
 	uint32_t *q; int qn=0, qi=0, i, qmax;
-	char buf[160];
+	char buf[512];
 	unsigned char *symb;
 	NCasetab=0;
 	if(a1==0 || !Mark || !Targ) return;
@@ -1394,7 +1409,7 @@ static void markdata(void)
 	long vbase = Dbase - Daddr;	/* file offset of unified address 0 */
 	uint32_t dend = Daddr + Dsize;
 	uint32_t *q; int qn=0, qi=0, qmax;
-	char buf[160];
+	char buf[512];
 	if(Dsize==0 || !DMark) return;
 	qmax = Dsize + 64;
 	q = malloc(sizeof(uint32_t)*qmax);
@@ -1478,7 +1493,7 @@ static void markdata(void)
 static void disasm_text(long tbase, uint32_t a0, uint32_t a1, FILE *out)
 {
 	uint32_t addr=a0;
-	char buf[160];
+	char buf[512];
 	while(addr<a1){
 		int len, i;
 		struct rel *r;
@@ -1493,7 +1508,7 @@ static void disasm_text(long tbase, uint32_t a0, uint32_t a1, FILE *out)
 			int ct;
 			for(ct=0;ct<NCasetab;ct++) if(Casetab[ct].start==addr) break;
 			if(ct<NCasetab && Casetab[ct].n>0 && addr+(uint32_t)Casetab[ct].n*2<=a1){
-				char tb[64], te[64];
+				char tb[256], te[256];
 				uint32_t ts=Casetab[ct].start;
 				char *l=labelat(ts,N_TEXT);
 				if(!l){ add_aux(ts); l=synthname(ts); }
@@ -1535,7 +1550,7 @@ static void disasm_text(long tbase, uint32_t a0, uint32_t a1, FILE *out)
 			 * next to it). */
 			if(r){
 				int n = r->len==2?4 : r->len==1?2 : 1;
-				char sym[64]; uint32_t val = n==4?w32(tbase+addr) : n==2?w16(tbase+addr) : w8(tbase+addr);
+				char sym[256]; uint32_t val = n==4?w32(tbase+addr) : n==2?w16(tbase+addr) : w8(tbase+addr);
 				char *dir = n==4?".long" : n==2?".word":".byte";
 				if(r->ext && r->symnum<(unsigned)NSym){
 					if((int32_t)val) sprintf(sym,"%s+%d",Sym[r->symnum].name,(int32_t)val);
@@ -1585,7 +1600,7 @@ static void disasm_text(long tbase, uint32_t a0, uint32_t a1, FILE *out)
 					struct rel *r2 = relat(tbase+addr+i);
 					if(r2){
 						int n = r2->len==2?4 : r2->len==1?2 : 1;
-						char sym[64];
+						char sym[256];
 						uint32_t val = n==4?w32(tbase+addr+i) : n==2?w16(tbase+addr+i) : w8(tbase+addr+i);
 						char *dir = n==4?".long" : n==2?".word":".byte";
 						if(r2->ext && r2->symnum<(unsigned)NSym){
@@ -1634,7 +1649,7 @@ static int NoEndLabels;
 static void disasm_data(long dbase, uint32_t a0, uint32_t size, FILE *out)
 {
 	uint32_t addr=a0, end=a0+size;
-	char sym[64], ibuf[160];
+	char sym[256], ibuf[512];
 	while(addr<end){
 		long wo = dbase+(addr-a0);
 		struct rel *r;
