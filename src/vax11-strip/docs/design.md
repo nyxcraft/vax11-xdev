@@ -57,7 +57,10 @@ suite checks the names that come back, not merely that names come back. For the
 
 The header's `a_syms` is rewritten to the kept size, and `a_trsize`/`a_drsize` are
 zeroed (a partially-stripped object is still not relinkable). The file is written
-to a temp and `rename`d over the original with its mode preserved.
+to a securely-created temp (`mkstemp` in the original's own directory, so no
+attacker-planted name or symlink is followed) and `rename`d over the original
+with its mode preserved; every write, flush, chmod and close is checked, so a
+short write is never renamed over the input as a success.
 
 ---
 

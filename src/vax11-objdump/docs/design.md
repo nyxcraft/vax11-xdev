@@ -83,7 +83,10 @@ notice. `das` grew an `-O` flag that prints in objdump's layout; the suite strip
 both listings to their instruction text and requires them identical. `das` is
 a.out only, so `-d` on an ELF says so plainly instead of failing raw. objdump
 locates `das` beside its own binary (`$VAX11_DAS` overrides, `$PATH` last),
-because a disassembly silently missing is worse than one that fails loudly.
+because a disassembly silently missing is worse than one that fails loudly. It
+spawns `das` with `fork`/`execlp` and an argument vector — never through a shell
+— so a pathname or `$VAX11_DAS` holding quotes or shell metacharacters is passed
+through literally and cannot be interpreted as a command.
 
 ---
 

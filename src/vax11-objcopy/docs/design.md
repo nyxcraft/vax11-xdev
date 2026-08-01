@@ -94,9 +94,11 @@ zero — the ELF analogue of the a.out extract, and the one flag whose ELF case 
 missing until this audit. It is validated by confirming the image spans exactly
 the `PT_LOAD` range and every segment's bytes land at the right offset.
 
-Every path that produces a full object (a conversion or a strip) writes to a temp
-file and `rename`s it over the target with the input's mode, so an in-place
-operation is atomic and mode-preserving; the raw-extract paths write the named
+Every path that produces a full object (a conversion or a strip) writes to a
+securely-created temp (`mkstemp` in the target's own directory — no planted name
+or symlink is followed) and `rename`s it over the target with the input's mode,
+so an in-place operation is atomic and mode-preserving; every write, flush, chmod
+and close is checked before the rename. The raw-extract paths write the named
 output directly.
 
 ---
