@@ -161,6 +161,20 @@ vax_write_elf(const unsigned char *d, long n, const struct vo_exec *e,
 
 			vo_reloc_at(d, rb + j, &r);
 			nb = 1 << r.length;
+
+			/* the addend lives in this segment's own bytes, and
+			 * r.address is input-controlled -- require the whole
+			 * nb-byte field to lie inside the segment (hence inside
+			 * the file image).  Reject a malformed relocation rather
+			 * than read past the end. */
+			{
+				long segoff = e->txtoff + (i ? (long)e->text : 0);
+				long seglen = i ? (long)e->data : (long)e->text;
+
+				if ((long)r.address + nb > seglen
+				    || segoff + (long)r.address + nb > n)
+					return -1;
+			}
 			addend = (nb == 4)   ? (int32_t)vo_le32(d + e->txtoff
 						+ (i ? e->text : 0) + r.address)
 				 : (nb == 2) ? (int16_t)vo_le16(d + e->txtoff
