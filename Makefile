@@ -45,8 +45,39 @@ check test: all
 check-san: vax11-as
 	$(MAKE) -C src/vax11-apsim check-san
 
+# ---- install -------------------------------------------------------------
+# Everything lands under $(DESTDIR)$(PREFIX):
+#   share/vax11-xdev/vax11-<tool>   the tool binaries (the real files)
+#   share/vax11-xdev/bin/<tool>     -> ../vax11-<tool>  (plain names: as, cc, ld, ...)
+#   bin/vax11-<tool>                -> ../share/vax11-xdev/vax11-<tool>
+# Put $(PREFIX)/bin on PATH to get the tools under their vax11-* names, or
+# $(PREFIX)/share/vax11-xdev/bin to get them under their plain (as, cc, ld, ...)
+# names as a drop-in VAX cross-toolchain bin dir.  Links are relative, so the
+# whole tree relocates (DESTDIR staging, package moves) without breaking.
+PREFIX  ?= /usr/local
+DESTDIR ?=
+INSTALL ?= install
+
+pkgdir = $(DESTDIR)$(PREFIX)/share/vax11-xdev
+bindir = $(DESTDIR)$(PREFIX)/bin
+
+install: all
+	$(INSTALL) -d "$(pkgdir)" "$(pkgdir)/bin" "$(bindir)"
+	@for t in $(TOOLS); do \
+		echo "  install $$t"; \
+		$(INSTALL) -m 0755 bin/$$t "$(pkgdir)/$$t" || exit 1; \
+		ln -sf "../share/vax11-xdev/$$t" "$(bindir)/$$t"; \
+		ln -sf "../$$t" "$(pkgdir)/bin/$${t#vax11-}"; \
+	done
+
+uninstall:
+	@for t in $(TOOLS); do \
+		rm -f "$(pkgdir)/$$t" "$(pkgdir)/bin/$${t#vax11-}" "$(bindir)/$$t"; \
+	done
+	-rmdir "$(pkgdir)/bin" "$(pkgdir)" 2>/dev/null || true
+
 clean:
 	@for t in $(TOOLS); do $(MAKE) -C src/$$t clean; done
 	rm -rf bin
 
-.PHONY: all clean check test check-san $(TOOLS)
+.PHONY: all clean check test check-san install uninstall $(TOOLS)
