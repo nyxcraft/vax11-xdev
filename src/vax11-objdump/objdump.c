@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 #include "vaxar.h"
 #include "vaxobj.h"
@@ -63,19 +64,47 @@ find_das(const char *argv0)
 /* Hand the file to vax11-das in its objdump-compatible mode and pass the
  * result through.  Not a second decoder: there is exactly one, and this is the
  * reason objdump has no -d of its own to drift from it.  das's own banner
- * lines are dropped -- objdump has already printed its header. */
+ * lines are dropped -- objdump has already printed its header.
+ *
+ * das is spawned with a real argument vector via fork/execlp -- no shell -- so
+ * a pathname or $VAX11_DAS containing quotes or shell metacharacters is passed
+ * through literally and cannot be interpreted.  (execlp keeps the historical
+ * PATH search for a bare "vax11-das"; an absolute/relative path is used as-is.) */
 static void
 disassemble(const char *path)
 {
-	char cmd[2600];
+	int fds[2];
+	pid_t pid;
+	int status;
 	FILE *p;
 	char line[1024];
 
-	snprintf(cmd, sizeof cmd, "'%s' -O '%s'", Daspath, path);
-	p = popen(cmd, "r");
-
+	if (pipe(fds) != 0) {
+		fprintf(stderr, "%s: cannot run %s\n", Prog, Daspath);
+		return;
+	}
+	pid = fork();
+	if (pid < 0) {
+		fprintf(stderr, "%s: cannot run %s\n", Prog, Daspath);
+		close(fds[0]);
+		close(fds[1]);
+		return;
+	}
+	if (pid == 0) {			/* child: stdout -> pipe, exec das (no shell) */
+		close(fds[0]);
+		if (fds[1] != STDOUT_FILENO) {
+			dup2(fds[1], STDOUT_FILENO);
+			close(fds[1]);
+		}
+		execlp(Daspath, Daspath, "-O", path, (char *)NULL);
+		_exit(127);
+	}
+	close(fds[1]);
+	p = fdopen(fds[0], "r");
 	if (!p) {
 		fprintf(stderr, "%s: cannot run %s\n", Prog, Daspath);
+		close(fds[0]);
+		waitpid(pid, &status, 0);
 		return;
 	}
 
@@ -86,7 +115,9 @@ disassemble(const char *path)
 		    && strncmp(line, ".data", 5))
 			fputs(line, stdout);
 
-	if (pclose(p) != 0)
+	fclose(p);
+	if (waitpid(pid, &status, 0) < 0 || !WIFEXITED(status)
+	    || WEXITSTATUS(status) != 0)
 		fprintf(stderr, "%s: %s failed on %s\n", Prog, Daspath, path);
 }
 

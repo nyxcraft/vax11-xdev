@@ -49,6 +49,18 @@ python3 "$here/mksys3.py" "$tmp/sys3.o"
 "$OD" -d "$tmp/s.o" | grep -q 'Disassembly of section' \
 	&& ok disasm "-d produced a disassembly" || bad disasm "-d produced nothing"
 
+# ---- 6b: -d spawns das without a shell, so the filename is never a command
+# das runs via fork/execlp with an argv, not popen(sh -c ...).  A pathname
+# holding quotes and shell metacharacters must be opened literally, never
+# interpreted -- a malicious object *filename* was otherwise enough to run code.
+evil="x';touch PWNED;echo '.o"		# a slash-free name; PWNED would land in tmp
+if ( cd "$tmp" && cp s.o "$evil" \
+     && "$OD" -d "$evil" | grep -q 'Disassembly of section' && [ ! -e PWNED ] ); then
+	ok inject "a quoted/metacharacter filename is opened, not executed"
+else
+	bad inject "the filename reached a shell (or the object did not decode)"
+fi
+
 # ---- 7: the two das modes DECODE the same, and differ only in layout ----
 # This is the whole reason objdump has no decoder of its own.  If -O ever
 # changed what was decoded rather than how it prints, there would be two
