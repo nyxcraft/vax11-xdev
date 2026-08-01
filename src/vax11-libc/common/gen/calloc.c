@@ -12,6 +12,10 @@ unsigned num, size;
 	register int *q;
 	register m;
 
+	/* reject count*size that would wrap the 32-bit product, which would
+	 * otherwise under-allocate and then clear the wrong amount */
+	if (size != 0 && num > ((unsigned)-1) / size)
+		return (NULL);
 	num *= size;
 	mp = malloc(num);
 	if(mp == NULL)

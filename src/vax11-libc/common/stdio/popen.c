@@ -3,7 +3,8 @@
 #define	tst(a,b)	(*mode == 'r'? (b) : (a))
 #define	RDR	0
 #define	WTR	1
-static	int	popen_pid[20];
+#define	NPOPEN	20
+static	int	popen_pid[NPOPEN];
 
 FILE *
 popen(cmd,mode)
@@ -17,6 +18,11 @@ char	*mode;
 		return NULL;
 	myside = tst(p[WTR], p[RDR]);
 	hisside = tst(p[RDR], p[WTR]);
+	if(myside < 0 || myside >= NPOPEN) {	/* cannot record this pid */
+		close(p[0]);
+		close(p[1]);
+		return NULL;
+	}
 	if((pid = fork()) == 0) {
 		/* myside and hisside reverse roles in child */
 		close(myside);
@@ -25,8 +31,11 @@ char	*mode;
 		execl("/bin/sh", "sh", "-c", cmd, 0);
 		_exit(1);
 	}
-	if(pid == -1)
+	if(pid == -1) {
+		close(myside);			/* fork failed: leak neither end */
+		close(hisside);
 		return NULL;
+	}
 	popen_pid[myside] = pid;
 	close(hisside);
 	return(fdopen(myside, mode));
@@ -40,6 +49,8 @@ FILE *ptr;
 
 	f = fileno(ptr);
 	fclose(ptr);
+	if(f < 0 || f >= NPOPEN)		/* not a stream popen() tracked */
+		return -1;
 	istat = signal(SIGINT, SIG_IGN);
 	qstat = signal(SIGQUIT, SIG_IGN);
 	hstat = signal(SIGHUP, SIG_IGN);
