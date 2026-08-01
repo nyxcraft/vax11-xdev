@@ -926,11 +926,12 @@ register char *p;
 {
 	int filok, inctype;
 	register char *cp;
-	char **dirp, *nfil;
+	char **dirp, *nfil, *lim;
 	char filname[BUFSIZ];
 
 	p = skipbl(p);
 	cp = filname;
+	lim = filname + sizeof filname - 1;	/* reject over-long include names */
 	if (*inp++ == '<') { /* special <> syntax */
 		inctype = 1;
 		++flslvl; /* prevent macro expansion */
@@ -950,23 +951,29 @@ register char *p;
 			if (*inp == '.' && !intss())
 				*inp = '#';
 #endif
-			while (inp < p)
+			while (inp < p) {
+				if (cp >= lim) {
+					pperror("include file name too long");
+					exit(exfail);
+				}
 				*cp++ = *inp++;
+			}
 		}
 		--flslvl; /* reenable macro expansion */
 	}
 	else if (inp[-1] == '"') { /* regular "" syntax */
 		inctype = 0;
-#ifdef gimpel
 		while (inp < p) {
+			if (cp >= lim) {
+				pperror("include file name too long");
+				exit(exfail);
+			}
+#ifdef gimpel
 			if (*inp == '.' && !intss())
 				*inp = '#';
+#endif
 			*cp++ = *inp++;
 		}
-#else
-		while (inp < p)
-			*cp++ = *inp++;
-#endif
 		if (*--cp == '"')
 			*cp = '\0';
 	}
@@ -1063,6 +1070,7 @@ char *p;
 	struct symtab *np;
 	char *oldval;
 	char *space, *newspace;
+	size_t spacecap;	/* current capacity of the growable macro-body buffer */
 	char *formal[MAXFRM]; /* formal[n] is name of nth formal */
 	char formtxt[BUFSIZ]; /* space for formal names */
 	int opt_passcom = passcom;
@@ -1149,11 +1157,34 @@ char *p;
 		passcom = opt_passcom;
 		return (p);
 	}
+	spacecap = BUFSIZ;
 	*psav++ = '\0';
 	for (;;) { /* accumulate definition until linefeed */
 		outp = inp = p;
 		p = cotoken(p);
 		pin = inp;
+		/* Grow the body buffer so this token cannot overflow it.  One
+		 * iteration writes at most the token's own bytes, each possibly
+		 * paired with a WARN marker, plus a few trailing bytes -- bound
+		 * by 2*len+16.  (Historically this was a fixed BUFSIZ malloc that
+		 * a long #define body would overrun.) */
+		{
+			size_t need = (p > pin ? 2 * (size_t)(p - pin) : 0) + 16;
+			if (psav + need > space + spacecap) {
+				size_t off = psav - space;
+				while (spacecap - off < need)
+					spacecap += spacecap;
+				newspace = realloc(space, spacecap);
+				if (newspace == NULL) {
+					pperror("too much defining");
+					free(space);
+					passcom = opt_passcom;
+					return (p);
+				}
+				space = newspace;
+				psav = space + off;
+			}
+		}
 		if (*pin == '\\' && pin[1] == '\n') {
 			putc('\n', fout);
 			continue;
@@ -1428,9 +1459,17 @@ register char *s;
 
 	/* make definition look exactly like end of #define line */
 	/* copy to avoid running off end of world when param list is at end */
-	p = buf;
-	while (*p++ = *s++)
-		;
+	{
+		char *lim = buf + sizeof buf - 4; /* room for the " 1"/'\n' tail */
+		p = buf;
+		while ((*p = *s++)) {
+			if (p >= lim) {		/* reject rather than overrun buf */
+				pperror("-D definition too long");
+				exit(exfail);
+			}
+			p++;
+		}
+	}
 	p = buf;
 	while (isid(*p++))
 		; /* skip first identifier */
@@ -1663,10 +1702,16 @@ subst(register char *p, struct symtab *sp)
 						--params;
 						break;
 					}
-					while (inp < p)
+					while (inp < p) {
+						/* bound BEFORE the write (the old check
+						 * fired only after overrunning acttxt) */
+						if (ca >= &acttxt[BUFSIZ] - 1) {
+							pperror("%s: actuals too long",
+								sp->name);
+							exit(exfail);
+						}
 						*ca++ = *inp++;
-					if (ca > &acttxt[BUFSIZ])
-						pperror("%s: actuals too long", sp->name);
+					}
 				}
 				if (pa >= &actual[MAXFRM])
 					ppwarn(match, sp->name);
